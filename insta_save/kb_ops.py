@@ -457,12 +457,20 @@ def ops_violations(before: list, after: list, *, widen_tables: set, items: dict)
             problems.append(
                 f"entry {node_id} ({node.type}) lost facts when converted: {sorted(lost)}"
             )
+    # What an entry already said was accepted when it was written, so converting it to a row
+    # may restate it even where the item's own summary no longer carries it.
+    accepted: dict = {}
+    for node_id in removed:
+        node = old[node_id][0]
+        for key in _own_link_keys(node):
+            accepted[key] = accepted.get(key, "") + "\n" + _subtree_text(node)
     for node in fresh:
         keys = _own_link_keys(node)
         item = next((i for i in map(lambda k: _item_by_key(items, k), keys) if i), None)
         if item is None:
             continue
-        invented = kb_guard.ungrounded(_subtree_text(node), _source(item))
+        known = "\n".join(accepted.get(k, "") for k in keys)
+        invented = kb_guard.ungrounded(_subtree_text(node), _source(item) + known)
         if invented:
             problems.append(
                 f"new {node.type} for item {item['source_id']} states ungrounded {sorted(invented)}"

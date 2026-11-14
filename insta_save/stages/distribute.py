@@ -12,13 +12,17 @@ import logging
 import re
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from insta_save import kb_ops, kb_tree
 from insta_save.adapters.notion import (
+    get_blocks_deep,
     get_knowledge_page,
     get_page_blocks,
+    get_page_boundary,
     query_items_for_rebuild,
+    query_items_on_page,
     query_routed_for_target,
     remove_knowledge_relation,
     replace_section_blocks,
@@ -31,6 +35,8 @@ from insta_save.adapters.notion import (
 from insta_save.backends import claude_p
 from insta_save.backends.base import TerminalBackendError, is_terminal_error
 from insta_save.backends.sanitize import scrub_fabricated
+from insta_save.kb_guard import load_user_blocks
+from insta_save.kb_tree import build_tree, classify, content_region, tree_from_json, tree_to_json
 from insta_save.markdown_blocks import (
     blocks_to_markdown,
     indented_bullets,
@@ -271,6 +277,8 @@ _QUICK_ACCESS_MARKER = "Quick Access"
 
 _STAGED_FILES = (
     "batch.json",
+    "current.json",
+    "review.txt",
     "current.md",
     "prompt.txt",
     "proposed.md",
@@ -320,17 +328,110 @@ def _content_blocks(blocks) -> list:
     return []
 
 
-def _routing_tags_for(routes, target) -> set:
-    """Tags whose routes.json target is this page — the bucketing axis. Derived from the
-    live routing config, so there is no second place to keep in sync."""
-    return {tag for tag, page in routes.by_tag if page == target}
+_FILL_ATTEMPTS = 3  # 1 initial + 2 retries for a transient or malformed reply
+_RETRY_BACKOFF_S = 2.0
+_SLOT = re.compile(r"\{(page_name|boundary|numbering|page|items|widen_tables)\}")
 
 
-def prepare(env, *, target, routes, vocab, budgets, version) -> int:
+def _fill_template(template, values) -> str:
+    """Substitute the prompt's slots in one pass. Sequential `str.replace` would re-scan text the
+    page itself supplied, and the templates hold literal JSON braces, so `str.format` is out."""
+    return _SLOT.sub(lambda match: values[match.group(1)], template)
+
+
+def _page_lines(nodes, depth, out) -> None:
+    for node in nodes:
+        mark = f"[{node.id}]" if node.id else "[new]"
+        if node.provenance == "user":
+            mark += " (yours)"
+        indent = "  " * depth
+        if node.type == "table":
+            out.append(f"{indent}{mark} [table]")
+            for row in node.children:
+                row_mark = f"[{row.id}]" if row.id else "[new]"
+                if row.provenance == "user":
+                    row_mark += " (yours)"
+                out.append(f"{indent}  {row_mark} {kb_tree._render_cells(row)}")
+            continue
+        out.append(f"{indent}{mark} {kb_tree.render([replace(node, children=[])])}")
+        _page_lines(node.children, depth + 1, out)
+
+
+def _page_for_prompt(nodes) -> str:
+    if not nodes:
+        return "(empty — this page has no content yet)"
+    lines: list = []
+    _page_lines(nodes, 0, lines)
+    return "\n".join(lines)
+
+
+def _tree_numbering_hint(nodes) -> str:
+    """Mirror the page's own heading convention. Some pages number their headings (`1 Foundations`,
+    `2.3 …`) and some do not; a mismatch reads as a different author. On a numbered page, name the
+    NEXT number: a new section has no neighbour to copy from."""
+    numbers = []
+    for node in nodes:
+        if node.type == "heading_1":
+            text = kb_tree.plain_text(node).strip()
+            leading = text.split()[0].split(".")[0] if text else ""
+            if leading.isdigit():
+                numbers.append(int(leading))
+    if not numbers:
+        return "this page does not number its headings — do not add numbers"
+    return (
+        f"this page numbers its headings — mirror the same scheme; "
+        f"the next top-level number is {max(numbers) + 1}"
+    )
+
+
+def _fill_call(prompt, model, *, call, sleep, label, check):
+    """One model call, parsed and validated by `check`. Retries transient failures AND a reply
+    that is malformed or breaks a guard (claude-p is non-deterministic and usually succeeds on
+    retry). A terminal error — auth expiry, usage limit — raises immediately."""
+    last = None
+    for attempt in range(1, _FILL_ATTEMPTS + 1):
+        try:
+            return check(call(prompt, model))
+        except Exception as exc:  # noqa: BLE001 — classify, then retry or stop
+            if is_terminal_error(exc):
+                raise TerminalBackendError(
+                    f"claude-p hit a terminal error during distribute ({label}): {exc}"
+                ) from exc
+            last = exc
+            log.warning(
+                "distribute.fill: attempt %d/%d failed for %s — %s",
+                attempt,
+                _FILL_ATTEMPTS,
+                label,
+                exc,
+            )
+            if attempt < _FILL_ATTEMPTS:
+                sleep(_RETRY_BACKOFF_S * attempt)
+    raise RuntimeError(f"distribute.fill: {label} failed after {_FILL_ATTEMPTS} attempts: {last}")
+
+
+def prepare(
+    env,
+    *,
+    target,
+    routes,
+    vocab,
+    budgets,
+    version,
+    refuse_pages=(),
+    stage_empty=False,
+) -> int:
     """Stage one target page for fill. Writes nothing to the page.
 
     Reconciles items already related to the page (proven folded in -> Distributed, no model
-    call), then stages the rest. Returns the number of items staged; 0 means nothing left."""
+    call), then stages the rest with the page read as a classified block tree. Returns the
+    number of items staged; 0 means nothing left. `stage_empty` stages the page even then, for
+    a table-only pass."""
+    if target in refuse_pages:
+        raise RuntimeError(
+            f"distribute: {target!r} holds only your own material and is listed in "
+            "distribute.refuse_pages — nothing is filed into it"
+        )
     page_id = get_knowledge_page(env, target)
     _clear_staging(env, target)
     items = query_routed_for_target(env, target)
@@ -344,41 +445,215 @@ def prepare(env, *, target, routes, vocab, budgets, version) -> int:
         )
 
     pending = [i for i in items if page_id not in i.get("knowledge_base", [])]
-    if not pending:
+    if not pending and not stage_empty:
         log.info("distribute.prepare: nothing pending for %s", target)
         return 0
 
-    blocks = get_page_blocks(env, page_id)
-    current_md = blocks_to_markdown(_content_blocks(blocks))
-    read_only = read_only_sections(blocks)
+    # An item belongs to the page once it is related to it or already Distributed: its link on
+    # the page then marks a block as ISA's. A merely Routed item's link on a user's block does not.
+    on_page = [
+        i
+        for i in query_items_on_page(env, target, page_id)
+        if page_id in i.get("knowledge_base", []) or i.get("status") == "Distributed"
+    ]
+    region = content_region(build_tree(get_blocks_deep(env, page_id)))
+    classify(
+        region,
+        page_item_links={i["ig_link"] for i in on_page if i.get("ig_link")},
+        user_blocks=load_user_blocks(env.kb_user_blocks, target),
+    )
     d = staging_dir(env, target)
     (d / "batch.json").write_text(
         json.dumps(
             {
                 "target": target,
                 "page_id": page_id,
+                "boundary": get_page_boundary(env, page_id),
                 "items": pending,
-                "read_only_sections": read_only,
+                "page_items": on_page,
             },
             ensure_ascii=False,
             indent=2,
         ),
         encoding="utf-8",
     )
-    (d / "current.md").write_text(current_md, encoding="utf-8")
+    (d / "current.json").write_text(
+        json.dumps({"region": tree_to_json(region)}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     log.info("distribute.prepare: staged %d items for %s", len(pending), target)
-    if read_only:
-        log.info(
-            "distribute.prepare: %s has %d read-only section(s) the model must not rewrite: %s",
-            target,
-            len(read_only),
-            ", ".join(read_only),
-        )
     return len(pending)
 
 
-_FILL_ATTEMPTS = 3  # 1 initial + 2 retries for a transient or malformed reply
-_RETRY_BACKOFF_S = 2.0
+def _unified(current_text, proposed_text) -> str:
+    lines = list(
+        difflib.unified_diff(
+            current_text.splitlines(),
+            proposed_text.splitlines(),
+            fromfile="current",
+            tofile="proposed",
+            lineterm="",
+        )
+    )
+    return "\n".join(lines) if lines else "no changes proposed"
+
+
+def _routing_tags_for(routes, target) -> set:
+    """Tags whose routes.json target is this page — the bucketing axis. Derived from the
+    live routing config, so there is no second place to keep in sync."""
+    return {tag for tag, page in routes.by_tag if page == target}
+
+
+def fill(
+    env,
+    *,
+    target,
+    routes,
+    vocab,
+    budgets,
+    model,
+    template,
+    tables_template,
+    widen_tables=(),
+    tables_only=False,
+    call=None,
+    sleep=time.sleep,
+) -> dict:
+    """Place the staged items on the page as ops, then run the table pass, and stage the result
+    for review. Writes nothing to Notion.
+
+    Returns {"calls", "placed", "skipped", "tables", "failed_chunks"}."""
+    call = call or claude_p.consolidate
+    d = staging_dir(env, target)
+    batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
+    current = tree_from_json(json.loads((d / "current.json").read_text(encoding="utf-8"))["region"])
+    pending = {i["source_id"]: i for i in batch["items"]}
+    items = {i["source_id"]: i for i in batch.get("page_items", [])} | pending
+    widen = frozenset(widen_tables)
+
+    chunks = []
+    if not tables_only:
+        buckets = bucket_items(
+            batch["items"],
+            _routing_tags_for(routes, target),
+            vocab.content_types,
+            max_items=budgets.max_items,
+            char_budget=budgets.char_budget,
+        )
+        chunks = chunk_buckets(
+            buckets, max_items=budgets.max_items, char_budget=budgets.char_budget
+        )
+
+    running, ops, skipped, prompts = current, [], [], []
+    chunks_done = failed_chunks = 0
+    for index, chunk in enumerate(chunks, start=1):
+        label = f"{target} call {index}/{len(chunks)}"
+        chunk_ids = {i["source_id"] for b in chunk for i in b.items if i.get("source_id")}
+        prompt = _fill_template(
+            template,
+            {
+                "page_name": target,
+                "boundary": batch.get("boundary") or "no boundary recorded",
+                "numbering": _tree_numbering_hint(running),
+                "page": _page_for_prompt(running),
+                "items": _render_buckets(chunk),
+            },
+        )
+        prompts.append(prompt)
+
+        def check(text, running=running, chunk_ids=chunk_ids):
+            new_ops, new_skipped = kb_ops.parse_placement(
+                text, tree=running, item_ids=chunk_ids, widen_tables=widen
+            )
+            after = kb_ops.apply_placement(running, new_ops, items)
+            problems = kb_ops.ops_violations(current, after, widen_tables=widen, items=items)
+            if problems:
+                raise ValueError("distribute reply: " + "; ".join(problems))
+            return new_ops, new_skipped, after
+
+        try:
+            new_ops, new_skipped, running = _fill_call(
+                prompt, model, call=call, sleep=sleep, label=label, check=check
+            )
+        except RuntimeError as exc:
+            # A chunk that exhausts its retries must not discard the chunks that succeeded: its
+            # items appear in no op, so apply leaves them Routed for a later run. With nothing
+            # staged yet there is no partial result worth keeping, so the first chunk fails loudly.
+            if not chunks_done:
+                raise
+            failed_chunks += 1
+            log.warning(
+                "distribute.fill: %s — keeping the %d chunk(s) that succeeded; its items stay "
+                "Routed for a later run: %s",
+                label,
+                chunks_done,
+                exc,
+            )
+            continue
+        chunks_done += 1
+        ops += new_ops
+        skipped += new_skipped
+
+    tables = {"tables": [], "widen": []}
+    calls = len(chunks)
+    if chunks_done or tables_only or not chunks:
+        calls += 1
+        prompt = _fill_template(
+            tables_template,
+            {
+                "page_name": target,
+                "page": _page_for_prompt(running),
+                "widen_tables": "\n".join(f"- {t}" for t in sorted(widen)) or "(none)",
+            },
+        )
+        prompts.append(prompt)
+
+        def check_tables(text, running=running):
+            parsed = kb_ops.parse_tables(text, tree=running, widen_tables=widen)
+            after = kb_ops.apply_tables(running, parsed, items)
+            problems = kb_ops.ops_violations(current, after, widen_tables=widen, items=items)
+            if problems:
+                raise ValueError("distribute table reply: " + "; ".join(problems))
+            return parsed, after
+
+        try:
+            tables, running = _fill_call(
+                prompt,
+                model,
+                call=call,
+                sleep=sleep,
+                label=f"{target} table pass",
+                check=check_tables,
+            )
+        except RuntimeError as exc:
+            if tables_only or not chunks_done:
+                raise
+            failed_chunks += 1
+            log.warning("distribute.fill: table pass failed, keeping the placements: %s", exc)
+
+    (d / "prompt.txt").write_text("\n\n=== NEXT CALL ===\n\n".join(prompts), encoding="utf-8")
+    (d / "proposal.json").write_text(
+        json.dumps(
+            {"ops": ops, "skipped": skipped, "tables": tables}, ensure_ascii=False, indent=2
+        ),
+        encoding="utf-8",
+    )
+    (d / "review.txt").write_text(kb_tree.render(running), encoding="utf-8")
+    (d / "diff.txt").write_text(
+        _unified(kb_tree.render(current), kb_tree.render(running)), encoding="utf-8"
+    )
+    return {
+        "calls": calls,
+        "placed": len(ops),
+        "skipped": len(skipped),
+        "tables": len(tables["tables"]) + len(tables["widen"]),
+        "failed_chunks": failed_chunks,
+    }
+
+
+
+
+
 
 
 def _numbering_hint(current_md) -> str:
@@ -528,195 +803,12 @@ def _check_reply(body, folded, dropped, skipped, links_by_id, read_only=()) -> N
 _HREF_RE = re.compile(r"\]\((https?://[^)]+)\)")
 
 
-def _dropped_links(running_md, body) -> list:
-    """Source links the reply removed from a section that already had them.
-
-    fill chains chunks: each reply is merged into the running body, so a later chunk that
-    rewrites a section an earlier chunk created replaces it wholesale. Per-chunk validation
-    cannot see that — the link was in the EARLIER chunk's body — so the loss only surfaced at
-    apply, where the items were left Routed and had to be paid for again (2 of 17 on one live
-    page, 1 of 47 on another). Sections the reply does not return are untouched and ignored."""
-    current = dict(split_sections(running_md))
-    missing = []
-    for heading, proposed in split_sections(body):
-        before = current.get(heading)
-        if before is None:
-            continue
-        missing += [
-            href for href in _HREF_RE.findall(before) if href not in set(_HREF_RE.findall(proposed))
-        ]
-    return missing
 
 
-def _fill_chunk(prompt, model, *, call, sleep, label, links_by_id, read_only=(), running_md=""):
-    """One consolidation call, parsed and validated. Retries transient failures AND a
-    malformed or wrong-shaped proposal (claude-p is non-deterministic and usually succeeds
-    on retry). A terminal error — auth expiry, usage limit — raises immediately; retrying
-    those within a run is pointless."""
-    last = None
-    for attempt in range(1, _FILL_ATTEMPTS + 1):
-        try:
-            body, folded, dropped, skipped = parse_proposal(call(prompt, model))
-            _check_reply(body, folded, dropped, skipped, links_by_id, read_only)
-            lost = _dropped_links(running_md, body)
-            if lost:
-                raise ValueError(
-                    f"distribute reply: rewriting a section dropped source link(s) "
-                    f"{sorted(set(lost))} that were already on it — reproduce the whole section, "
-                    f"including the entries you are keeping"
-                )
-            return body, folded, dropped, skipped
-        except Exception as exc:  # noqa: BLE001 — classify, then retry or stop
-            if is_terminal_error(exc):
-                raise TerminalBackendError(
-                    f"claude-p hit a terminal error during distribute ({label}): {exc}"
-                ) from exc
-            last = exc
-            log.warning(
-                "distribute.fill: attempt %d/%d failed for %s — %s",
-                attempt,
-                _FILL_ATTEMPTS,
-                label,
-                exc,
-            )
-            if attempt < _FILL_ATTEMPTS:
-                sleep(_RETRY_BACKOFF_S * attempt)
-    raise RuntimeError(f"distribute.fill: {label} failed after {_FILL_ATTEMPTS} attempts: {last}")
 
 
-def _scrub(body_md, items, current_md) -> str:
-    """Strip URLs and version tokens absent from the sources, one line at a time.
-
-    scrub_fabricated's tidy regexes (collapsing empty parens, space-before-punctuation) run
-    over the WHOLE cleaned text whenever anything was removed. Run over a multi-line body,
-    that rewrites hand-written lines that had nothing fabricated on them at all
-    (`useEffect()` -> `useEffect`, `3 : 1` -> `3: 1`) — enough to make an echoed untouched
-    section look different from the current page and get rewritten. Scrubbing line by line
-    confines that side effect to only the lines actually cleaned.
-
-    The CURRENT page body is part of the source text: without it, legitimate pre-existing
-    links in prose the model reproduced would be removed as if it had invented them."""
-    parts = [current_md]
-    for item in items:
-        parts += [item.get("title"), item.get("summary"), item.get("ig_link")]
-    source = " ".join(p for p in parts if p)
-
-    removed_all, cleaned_lines = [], []
-    for line in body_md.splitlines():
-        cleaned, removed = scrub_fabricated(line, source)
-        if removed:
-            removed_all += removed
-            # A line that was only a fabricated URL scrubs down to a bare bullet, which would be
-            # written to the page as debris. Drop a scrubbed line with no word characters left.
-            # (A line still holding a dangling `[label]` whose target was removed survives — the
-            # wrapper is scrub_fabricated's to strip, which is shared with enrich. See tasks.md.)
-            if re.search(r"\w", cleaned):
-                cleaned_lines.append(cleaned.rstrip())
-        else:
-            cleaned_lines.append(line)
-    if not removed_all:
-        return body_md
-
-    result = "\n".join(cleaned_lines)
-    if body_md.endswith("\n"):
-        result += "\n"
-    log.info("distribute.fill: scrubbed fabricated tokens — %s", removed_all)
-    return result
 
 
-def fill(
-    env, *, target, routes, vocab, budgets, model, template, call=None, sleep=time.sleep
-) -> dict:
-    """Consolidate the staged items into the page and stage the proposal for review.
-    Writes nothing to Notion. Returns {"calls", "folded", "dropped"}."""
-    call = call or claude_p.consolidate
-    d = staging_dir(env, target)
-    batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
-    current_md = (d / "current.md").read_text(encoding="utf-8")
-    # Fixed for the whole run: it describes the ORIGINAL page, so a section the model itself
-    # adds in one chunk stays revisable by the next.
-    read_only = batch.get("read_only_sections") or []
-
-    buckets = bucket_items(
-        batch["items"],
-        _routing_tags_for(routes, target),
-        vocab.content_types,
-        max_items=budgets.max_items,
-        char_budget=budgets.char_budget,
-    )
-    chunks = chunk_buckets(buckets, max_items=budgets.max_items, char_budget=budgets.char_budget)
-
-    running, folded, dropped, skipped, prompts = current_md, [], [], [], []
-    chunks_done = failed_chunks = 0
-    for index, chunk in enumerate(chunks, start=1):
-        links_by_id = {
-            item["source_id"]: item.get("ig_link")
-            for bucket in chunk
-            for item in bucket.items
-            if item.get("source_id") is not None
-        }
-        prompt = render_prompt(
-            template, target=target, current_md=running, buckets=chunk, read_only=read_only
-        )
-        prompts.append(prompt)
-        try:
-            body, chunk_folded, chunk_dropped, chunk_skipped = _fill_chunk(
-                prompt,
-                model,
-                call=call,
-                sleep=sleep,
-                label=f"{target} call {index}/{len(chunks)}",
-                links_by_id=links_by_id,
-                read_only=read_only,
-                running_md=running,
-            )
-        except RuntimeError as exc:
-            # A chunk that exhausts its retries used to abort the whole target, throwing away
-            # every earlier chunk's work — a 6-call page lost 5 good calls to its last one.
-            # Keep what succeeded: the failed chunk's items appear in no trailer list, so apply
-            # leaves them Routed and a later run picks them up. With nothing staged yet there is
-            # no partial result worth keeping, so the first chunk still fails loudly.
-            if not chunks_done:
-                raise
-            failed_chunks += 1
-            log.warning(
-                "distribute.fill: %s — keeping the %d chunk(s) that succeeded; its items stay "
-                "Routed for a later run: %s",
-                f"{target} call {index}/{len(chunks)}",
-                chunks_done,
-                exc,
-            )
-            continue
-        chunks_done += 1
-        folded += chunk_folded
-        dropped += chunk_dropped
-        skipped += chunk_skipped
-        # Scrub THIS chunk's reply before merging: scrubbing the final merged body would
-        # run scrub_fabricated's tidy regexes over sections the model never touched.
-        body = _scrub(body, batch["items"], running)
-        # Chain on the MERGED body: the next call must see the whole page as it now stands,
-        # not just the sections the previous call happened to touch.
-        running = merge_sections(running, body)
-
-    proposed_md = running
-    (d / "prompt.txt").write_text("\n\n=== NEXT CALL ===\n\n".join(prompts), encoding="utf-8")
-    (d / "proposed.md").write_text(proposed_md, encoding="utf-8")
-    (d / "proposal.json").write_text(
-        json.dumps(
-            {"folded": folded, "dropped": dropped, "skipped": skipped},
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    (d / "diff.txt").write_text(render_diff(current_md, proposed_md), encoding="utf-8")
-    return {
-        "calls": len(chunks),
-        "folded": len(folded),
-        "dropped": len(dropped),
-        "skipped": len(skipped),
-        "failed_chunks": failed_chunks,
-    }
 
 
 # Fallback note for an item the model reports as skipped without giving a reason — it
@@ -759,15 +851,6 @@ def _unshowable_kinds(content) -> list:
     return kinds
 
 
-def read_only_sections(blocks) -> list:
-    """Headings whose section holds blocks the markdown round-trip cannot represent, in page
-    order. Rewriting such a section would delete what blocks_to_markdown never rendered, so the
-    prompt names them and the model appends a new section instead of reusing them."""
-    return [
-        heading
-        for heading, (_, content) in _section_spans(blocks).items()
-        if _unshowable_kinds(content)
-    ]
 
 
 def _refuse_unshowable(blocks, ops) -> None:

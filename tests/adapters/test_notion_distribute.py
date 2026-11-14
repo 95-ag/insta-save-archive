@@ -665,3 +665,25 @@ def test_query_items_on_page_dedupes(monkeypatch):
     branches = [b for b in flt["or"] if "and" in b]
     assert sorted(b["and"][1]["select"]["equals"] for b in branches) == ["Distributed", "Routed"]
     assert all(b["and"][0]["select"]["equals"] == "Painting" for b in branches)
+
+
+def _rich(text):
+    return {"type": "rich_text", "rich_text": [{"plain_text": text}] if text else []}
+
+
+def _boundary_client(props):
+    page = {"id": "p1", "properties": props}
+    return types.SimpleNamespace(pages=types.SimpleNamespace(retrieve=lambda page_id: page))
+
+
+def test_get_page_boundary_joins_the_test_and_what_the_page_owns(monkeypatch):
+    props = {"Boundary": _rich("Is it about oil paint?"), "Boundary owns": _rich("oils, glazing")}
+    _patch(monkeypatch, _boundary_client(props))
+    assert notion.get_page_boundary(_Env(), "p1") == (
+        "Is it about oil paint?\nOwns: oils, glazing"
+    )
+
+
+def test_get_page_boundary_is_none_when_the_page_has_none(monkeypatch):
+    _patch(monkeypatch, _boundary_client({"Boundary": _rich(""), "Boundary owns": _rich("")}))
+    assert notion.get_page_boundary(_Env(), "p1") is None

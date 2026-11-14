@@ -97,3 +97,15 @@ def test_distribute_block_rejects_unknown_backend(tmp_path):
     p = _write(tmp_path, {"mode": "incremental", "distribute": {"backend": "nope"}})
     with pytest.raises(ValueError):
         runcfg.load_run_config(p)
+
+
+def test_distribute_refuse_pages_and_widen_tables_default_to_empty(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"mode": "incremental"}))
+    assert cfg.distribute.refuse_pages == () and cfg.distribute.widen_tables == ()
+
+
+def test_distribute_reads_refuse_pages_and_widen_tables(tmp_path):
+    body = {"distribute": {"refuse_pages": ["Own Notes"], "widen_tables": ["blk1"]}}
+    cfg = runcfg.load_run_config(_write(tmp_path, {"mode": "incremental", **body}))
+    assert cfg.distribute.refuse_pages == ("Own Notes",)
+    assert cfg.distribute.widen_tables == ("blk1",)

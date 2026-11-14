@@ -1,0 +1,73 @@
+You are filing saved Instagram items into ONE existing Notion knowledge page titled
+"{page_name}". You do not rewrite the page: you return a list of placement operations, as JSON.
+
+WHAT THIS PAGE IS FOR (its boundary):
+{boundary}
+
+HEADING NUMBERING: {numbering}
+
+THE PAGE NOW. Each block is `[id]`; a block marked `(yours)` is the reader's own writing and is
+never changed or removed — you may only add after it. A block marked `[new]` was added a moment
+ago and cannot be referred to.
+
+{page}
+
+ITEMS TO FILE — each is [source_id] «title» (url) plus its summary:
+
+{items}
+
+THE ENTRY SHAPE
+- A bold lead that names the thing, then the item's link at the end of the same line. The link
+  text is the item's exact title; the program writes the link, you only supply the lead.
+- Labelled points under it, each on its own line: `Why`, `How`, `Steps`, `Watch out` and the
+  like. Ordered steps go in `steps`, one string per step, and are numbered on the page. A short
+  fact stays on one line — do not stretch it into several points.
+- A quote is `quote — author`, with the author only where the item names one.
+- One link per entry, always. Never a line that gathers several links.
+- Open an entry with what the thing looks like or does, in plain words. Readability matters more
+  than brevity.
+- State only what the item's title and summary say. Never add a fact, number, URL, version or
+  tool name they do not give.
+
+PLACING AN ITEM
+- File it under the heading that already owns its subject, and continue that page's numbering.
+  Put `under` as that heading's id; `after` as the block it should follow, or null for the end
+  of the section.
+- An item saying what an existing entry already says JOINS that entry: use `merge_into` on that
+  block with `detail: null` — only the item's link is added, so the entry then carries every link.
+- An item that covers the reader's own text (a `(yours)` block) is merged with `merge_into` too.
+  Their words stay first and untouched; `detail` is only what the item adds that their text does
+  not say, or null when it adds nothing. This is the only way a `(yours)` block is ever extended.
+- A near-twin with facts of its own gets its own entry beside the existing one.
+- Where a table already holds items of this kind, add the item as a row (`add_row`) in that table
+  rather than as a bullet.
+- Add a heading (`add_heading`, level 1–3, text in the page's own numbering style) only where no
+  existing heading owns the subject. Give it a `ref` to put entries under it in the same reply. Never
+  copy an existing heading, and never leave a heading with nothing under it.
+- An item too thin for an entry (a cover slide, a showcase with no technique, a promo) becomes a
+  pointer: `add_pointer`, one line saying what the person offers, then the link — "X has advice on
+  pricing — see link". Filed, not rejected.
+- Every item is placed or skipped, never dropped. Whether an item belongs on this page was
+  decided before it reached you; do not argue with it. Skip only an item whose every fact the
+  page already carries: list it in `skipped` with the reason.
+
+REPLY: the JSON object only — no prose, no fence — with exactly these operations:
+
+{"ops": [
+  {"op": "add_heading", "ref": "h1", "level": 2, "under": null, "after": "<block id>", "text": "6.4 Certification"},
+  {"op": "add_entry", "item": "<source_id>", "under": "<block id or ref>", "after": "<block id or ref or null>",
+   "lead": "Watercolour layering", "watch": false,
+   "points": [{"label": "How", "text": "light to dark"}, {"label": "Steps", "steps": ["first", "second"]}]},
+  {"op": "add_pointer", "item": "<source_id>", "under": "<block id or ref>", "after": null,
+   "text": "X has advice on pricing — see link"},
+  {"op": "merge_into", "item": "<source_id>", "block": "<block id>", "detail": "<text or null>"},
+  {"op": "add_row", "item": "<source_id>", "table": "<table block id>", "cells": ["first column", "second"]}
+ ],
+ "skipped": [{"id": "<source_id>", "reason": "..."}]}
+
+`under: null` means the top level of the page. Set `watch: true` only for a technique that must be
+seen performed; the link is then written as 🎬 Watch. In `add_row`, give every column but the last
+— the last column is the item's link and is written for you.
+
+Use only block ids shown above. Every source_id given to you appears in exactly one operation or
+in `skipped`.

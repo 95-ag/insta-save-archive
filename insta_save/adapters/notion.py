@@ -644,6 +644,22 @@ def get_knowledge_page(env: EnvConfig, name: str) -> str:
     return matches[0]
 
 
+def get_page_boundary(env: EnvConfig, page_id: str) -> str | None:
+    """The page's `Boundary` test and `Boundary owns` text, joined; None when it has neither.
+
+    Pages without boundaries exist (workspaces, archived notes), so absence is not an error."""
+    validate_notion(env)
+    props = Client(auth=env.notion_token).pages.retrieve(page_id).get("properties", {})
+
+    def _text(name):
+        spans = props.get(name, {}).get("rich_text", [])
+        return "".join(s.get("plain_text", "") for s in spans).strip() or None
+
+    test, owns = _text("Boundary"), _text("Boundary owns")
+    parts = [test, f"Owns: {owns}" if owns else None]
+    return "\n".join(p for p in parts if p) or None
+
+
 def get_page_blocks(env: EnvConfig, page_id: str) -> list:
     """Every child block of a page, paginated (Notion caps a listing at 100)."""
     validate_notion(env)

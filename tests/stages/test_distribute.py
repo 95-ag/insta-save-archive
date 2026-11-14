@@ -2,6 +2,7 @@ import copy
 import json
 import re
 import types
+from pathlib import Path
 
 import pytest
 
@@ -258,6 +259,7 @@ class _Env:
     notion_token = "t"
     notion_database_id = "db"
     notion_knowledge_database_id = "kdb"
+    kb_user_blocks = "no-such-guard-file.json"
 
 
 class _Vocab:
@@ -291,19 +293,6 @@ def _bullet(text, bid):
     }
 
 
-def _patch_prepare(monkeypatch, *, items, blocks=(), distributed=None):
-    monkeypatch.setattr(dist, "get_knowledge_page", lambda env, name: "kp")
-    monkeypatch.setattr(dist, "query_routed_for_target", lambda env, target: list(items))
-    monkeypatch.setattr(dist, "get_page_blocks", lambda env, pid: list(blocks))
-
-    def _write_distributed(env, pid, version, notes=None):
-        # `distributed or []` breaks when the caller passes an empty list (falsy) as the
-        # sink to record into — it silently appends to a throwaway list instead. Guard on
-        # identity with the default instead.
-        if distributed is not None:
-            distributed.append(pid)
-
-    monkeypatch.setattr(dist, "write_distributed", _write_distributed)
 
 
 ROUTES = Routes(
@@ -311,90 +300,16 @@ ROUTES = Routes(
 )
 
 
-def test_prepare_stages_pending_items(tmp_path, monkeypatch):
-    env = _env(tmp_path)
-    _patch_prepare(
-        monkeypatch,
-        items=[_item("a", ["fitness-workouts"])],
-        blocks=[_h1("Workouts"), _bullet("old", "b1")],
-    )
-    n = dist.prepare(
-        env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-    )
-    d = dist.staging_dir(env, "Page A")
-    assert n == 1
-    assert json.loads((d / "batch.json").read_text())["page_id"] == "kp"
-    assert (d / "current.md").read_text() == "# Workouts\n- old"
 
 
-def test_prepare_reconciles_already_related_items(tmp_path, monkeypatch):
-    env = _env(tmp_path)
-    done = _item("a", ["fitness-workouts"])
-    done["knowledge_base"] = ["kp"]
-    distributed = []
-    _patch_prepare(monkeypatch, items=[done], distributed=distributed)
-    assert (
-        dist.prepare(
-            env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-        )
-        == 0
-    )
-    assert distributed == ["p-a"]
 
 
-def test_prepare_returns_zero_when_nothing_is_pending(tmp_path, monkeypatch):
-    env = _env(tmp_path)
-    _patch_prepare(monkeypatch, items=[])
-    assert (
-        dist.prepare(
-            env, target="Page B", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-        )
-        == 0
-    )
 
 
-def test_prepare_clears_a_stale_proposal_from_a_previous_cycle(tmp_path, monkeypatch):
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    for name in ("proposed.md", "proposal.json", "diff.txt", "prompt.txt"):
-        (d / name).write_text("stale", encoding="utf-8")
-    _patch_prepare(
-        monkeypatch,
-        items=[_item("a", ["fitness-workouts"])],
-        blocks=[_h1("Workouts"), _bullet("old", "b1")],
-    )
-    dist.prepare(
-        env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-    )
-    for name in ("proposed.md", "proposal.json", "diff.txt", "prompt.txt"):
-        assert not (d / name).exists()
-    assert (d / "batch.json").exists() and (d / "current.md").exists()
 
 
-def test_prepare_clears_staging_even_when_nothing_is_pending(tmp_path, monkeypatch):
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    (d / "batch.json").write_text("stale", encoding="utf-8")
-    (d / "proposal.json").write_text("stale", encoding="utf-8")
-    _patch_prepare(monkeypatch, items=[])
-    assert (
-        dist.prepare(
-            env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-        )
-        == 0
-    )
-    assert not (d / "batch.json").exists() and not (d / "proposal.json").exists()
 
 
-def test_prepare_leaves_unrelated_files_in_the_staging_dir(tmp_path, monkeypatch):
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    (d / "notes.txt").write_text("keep me", encoding="utf-8")
-    _patch_prepare(monkeypatch, items=[])
-    dist.prepare(
-        env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-    )
-    assert (d / "notes.txt").read_text(encoding="utf-8") == "keep me"
 
 
 def test_content_blocks_starts_at_the_first_h1():
@@ -418,160 +333,18 @@ TEMPLATE = (
 )
 
 
-def _fill_env(tmp_path, monkeypatch, items, current_md, read_only=()):
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    (d / "batch.json").write_text(
-        json.dumps(
-            {
-                "target": "Page A",
-                "page_id": "kp",
-                "items": items,
-                "read_only_sections": list(read_only),
-            }
-        ),
-        encoding="utf-8",
-    )
-    (d / "current.md").write_text(current_md, encoding="utf-8")
-    return env, d
 
 
-def test_fill_stages_the_proposal_and_diff(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "# Workouts\n- old")
-    reply = '# Workouts\n- new\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```'
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda prompt, model: reply,
-    )
-    assert out == {
-        "calls": 1,
-        "folded": 1,
-        "dropped": 0,
-        "skipped": 0,
-        "failed_chunks": 0,
-    }
-    assert (d / "proposed.md").read_text() == "# Workouts\n- new\n🔗 [t-a](https://ig/a)"
-    assert json.loads((d / "proposal.json").read_text())["folded"] == ["a"]
-    assert "+- new" in (d / "diff.txt").read_text()
 
 
-def test_fill_chains_over_budget_calls_on_the_merged_body(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["mobility-posture"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "")
-    seen = []
-    replies = [
-        '# Workouts\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        '# Mobility\n- b\n🔗 [t-b](https://ig/b)\n\n```json\n{"folded": ["b"]}\n```',
-    ]
-
-    def _call(prompt, model):
-        seen.append(prompt)
-        return replies[len(seen) - 1]
-
-    budgets = types.SimpleNamespace(max_items=1, char_budget=10000)
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=budgets,
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-    )
-    assert out["calls"] == 2
-    assert "- a" in seen[1]  # the second call sees the first call's merged body
-    assert (d / "proposed.md").read_text() == (
-        "# Workouts\n- a\n🔗 [t-a](https://ig/a)\n# Mobility\n- b\n🔗 [t-b](https://ig/b)"
-    )
 
 
-def test_fill_retries_a_malformed_proposal(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            "no trailer here",
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: next(replies),
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
 
 
-def test_fill_stops_immediately_on_a_terminal_backend_error(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-
-    def _boom(prompt, model):
-        raise RuntimeError("OAuth token has expired")
-
-    with pytest.raises(TerminalBackendError):
-        dist.fill(
-            env,
-            target="Page A",
-            routes=ROUTES,
-            vocab=_Vocab(),
-            budgets=_Budgets(),
-            model="m",
-            template=TEMPLATE,
-            call=_boom,
-            sleep=lambda s: None,
-        )
 
 
-def test_fill_scrubs_a_fabricated_url(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "")
-    reply = (
-        "# W\n- see https://invented.example.com now\n🔗 [t-a](https://ig/a)"
-        '\n\n```json\n{"folded": ["a"]}\n```'
-    )
-    dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: reply,
-    )
-    assert "invented.example.com" not in (d / "proposed.md").read_text()
 
 
-def test_fill_keeps_a_link_that_came_from_an_item(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "")
-    reply = '# W\n- [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```'
-    dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: reply,
-    )
-    assert "https://ig/a" in (d / "proposed.md").read_text()
 
 
 def test_render_prompt_fills_every_placeholder():
@@ -684,456 +457,36 @@ def test_prompt_requires_every_id_in_exactly_one_trailer_list():
     assert "exactly ONE of the three lists" in text
 
 
-def test_fill_leaves_an_untouched_section_byte_identical(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    current_md = "# Workouts\n- old\n# Other\n- call useEffect() on mount\n- ratio 3 : 1"
-    env, d = _fill_env(tmp_path, monkeypatch, items, current_md)
-    reply = '# Workouts\n- new\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```'
-    dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: reply,
-    )
-    proposed = (d / "proposed.md").read_text()
-    assert "# Other\n- call useEffect() on mount\n- ratio 3 : 1" in proposed
-    assert "Other" not in (d / "diff.txt").read_text()
 
 
-def test_fill_leaves_an_echoed_untouched_section_byte_identical(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    current_md = "# Workouts\n- old\n# Other\n- call useEffect() on mount\n- ratio 3 : 1"
-    env, d = _fill_env(tmp_path, monkeypatch, items, current_md)
-    reply = (
-        "# Workouts\n- new\n🔗 [t-a](https://ig/a)"
-        "\n# Other\n- call useEffect() on mount\n- ratio 3 : 1"
-        '\n\n```json\n{"folded": ["a"]}\n```'
-    )
-    dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: reply,
-    )
-    proposed = (d / "proposed.md").read_text()
-    assert "# Other\n- call useEffect() on mount\n- ratio 3 : 1" in proposed
-    assert "Other" not in (d / "diff.txt").read_text()
 
 
-def test_fill_scrub_leaves_unrelated_lines_in_the_same_section_byte_identical(
-    tmp_path, monkeypatch
-):
-    items = [_item("a", ["fitness-workouts"])]
-    current_md = "# Main\n- call useEffect() on mount\n- ratio 3 : 1"
-    env, d = _fill_env(tmp_path, monkeypatch, items, current_md)
-    reply = (
-        "# Main\n- call useEffect() on mount\n- ratio 3 : 1"
-        "\n- see https://invented.example.com now\n🔗 [t-a](https://ig/a)"
-        '\n\n```json\n{"folded": ["a"]}\n```'
-    )
-    dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: reply,
-    )
-    proposed = (d / "proposed.md").read_text()
-    assert "- call useEffect() on mount" in proposed
-    assert "- ratio 3 : 1" in proposed
-    assert "invented.example.com" not in proposed
 
 
-def test_fill_scrub_leaves_an_untouched_section_byte_identical_despite_a_scrub_elsewhere(
-    tmp_path, monkeypatch
-):
-    items = [_item("a", ["fitness-workouts"])]
-    current_md = "# Main\n- a\n# Other\n- keep() this"
-    env, d = _fill_env(tmp_path, monkeypatch, items, current_md)
-    reply = (
-        "# Main\n- a\n- see https://invented.example.com now\n🔗 [t-a](https://ig/a)"
-        "\n# Other\n- keep() this"
-        '\n\n```json\n{"folded": ["a"]}\n```'
-    )
-    dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: reply,
-    )
-    proposed = (d / "proposed.md").read_text()
-    assert "- keep() this" in proposed
-    assert "Other" not in (d / "diff.txt").read_text()
 
 
-def test_fill_retries_a_reply_with_an_unknown_folded_id(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n\n```json\n{"folded": ["zzz"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_that_folds_an_item_without_its_link(tmp_path, monkeypatch):
-    """A claim of folding is worth only as much as the link that proves it. Seen live: the
-    trailer listed 28 of 29 items folded while 6 of their links were absent, so that content
-    never reached the page and nothing failed."""
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n\n```json\n{"folded": ["a"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert len(calls) == 2 and out["folded"] == 1
-    assert "🔗 [t-a](https://ig/a)" in (d / "proposed.md").read_text()
 
 
-def test_fill_accepts_a_folded_item_that_has_no_link_to_cite(tmp_path, monkeypatch):
-    """Prompt rule 8 allows citing an item with no url, so a linkless item cannot be held to
-    a link check — it must not send an otherwise-valid reply into a retry loop."""
-    item = _item("a", ["fitness-workouts"])
-    item["ig_link"] = None
-    env, _ = _fill_env(tmp_path, monkeypatch, [item], "")
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return '# W\n- a\n\n```json\n{"folded": ["a"]}\n```'
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert len(calls) == 1 and out["folded"] == 1
 
 
-def test_fill_retries_a_reply_with_a_duplicate_folded_id(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n\n```json\n{"folded": ["a", "a"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_an_unknown_dropped_id(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n\n```json\n{"dropped": [{"source_id": "zzz", "reason": "x"}]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_a_duplicate_dropped_id(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n\n```json\n{"dropped": ['
-            '{"source_id": "a", "reason": "x"}, {"source_id": "a", "reason": "y"}]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_an_id_both_folded_and_dropped(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n\n```json\n{"folded": ["a"], '
-            '"dropped": [{"source_id": "a", "reason": "x"}]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_folded_items_but_no_section(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            'no heading here\n\n```json\n{"folded": ["a"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_a_repeated_heading(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n# W\n- b\n\n```json\n{"folded": ["a"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_content_lost_before_the_first_heading(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '## topic\n- stuff\n# X\n- y\n\n```json\n{"folded": ["a"]}\n```',
-            '# X\n- y\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_retries_a_reply_with_an_empty_heading(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# \n- stray\n\n```json\n{"folded": ["a"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 1 and out["folded"] == 1
-    assert len(calls) == 2
 
 
-def test_fill_raises_after_three_consecutive_bad_replies(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return '# W\n- a\n\n```json\n{"folded": ["zzz"]}\n```'
-
-    with pytest.raises(RuntimeError):
-        dist.fill(
-            env,
-            target="Page A",
-            routes=ROUTES,
-            vocab=_Vocab(),
-            budgets=_Budgets(),
-            model="m",
-            template=TEMPLATE,
-            call=_call,
-            sleep=lambda s: None,
-        )
-    assert len(calls) == 3
 
 
 def _staged(tmp_path, *, items, current_md, proposed_md, proposal):
@@ -2489,40 +1842,10 @@ def test_rebuild_reraises_fresh_read_template_error_with_rebuild_wording(tmp_pat
     assert page.items["folded"]["status"] == "Tagged"
 
 
-def test_read_only_sections_names_a_section_holding_unshowable_blocks():
-    blocks = [
-        _h1("Curated", "h-a"),
-        {"id": "t1", "type": "toggle", "toggle": {"rich_text": []}, "has_children": True},
-        _h1("Plain", "h-b"),
-        _bullet("a", "b1"),
-    ]
-    assert dist.read_only_sections(blocks) == ["Curated"]
 
 
-def test_read_only_sections_is_empty_when_every_section_is_showable():
-    blocks = [_h1("Plain", "h-a"), _bullet("a", "b1"), _h1("Other", "h-b"), _bullet("b", "b2")]
-    assert dist.read_only_sections(blocks) == []
 
 
-def test_prepare_records_read_only_sections_in_the_batch(tmp_path, monkeypatch):
-    """fill reads batch.json, not blocks — current.md has already lost the block types, so the
-    detection has to happen here, where prepare still holds the raw blocks."""
-    env = _env(tmp_path)
-    _patch_prepare(
-        monkeypatch,
-        items=[_item("a", ["fitness-workouts"])],
-        blocks=[
-            _h1("Curated", "h-a"),
-            {"id": "t1", "type": "table", "table": {}},
-            _h1("Plain", "h-b"),
-            _bullet("old", "b1"),
-        ],
-    )
-    dist.prepare(
-        env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v"
-    )
-    batch = json.loads((dist.staging_dir(env, "Page A") / "batch.json").read_text())
-    assert batch["read_only_sections"] == ["Curated"]
 
 
 def test_section_list_marks_a_read_only_heading():
@@ -2542,35 +1865,6 @@ def test_numbering_hint_still_says_not_to_number_an_unnumbered_page():
     assert "do not add numbers" in dist._numbering_hint("# Fonts\n- a")
 
 
-def test_fill_retries_a_reply_that_rewrites_a_read_only_section(tmp_path, monkeypatch):
-    """Without this the run reaches the confirm prompt and only then dies at
-    _refuse_unshowable, after the reviewer has already read a diff that cannot be applied."""
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "# Curated\n- old", read_only=["Curated"])
-    replies = iter(
-        [
-            '# Curated\n- rewritten\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-            '# New\n- added\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=_Budgets(),
-        model="m",
-        template=TEMPLATE,
-        call=_call,
-        sleep=lambda s: None,
-    )
-    assert len(calls) == 2 and out["folded"] == 1
 
 
 def test_prompt_forbids_returning_a_read_only_section():
@@ -2588,116 +1882,20 @@ def test_prompt_tells_the_model_to_add_a_new_section_instead():
     assert "Fold those items into a NEW `#` section instead." in text
 
 
-def test_dropped_links_reports_a_link_a_rewrite_removed():
-    running = "# S\n- one\n🔗 [t-a](https://ig/a)\n- two\n🔗 [t-b](https://ig/b)"
-    body = "# S\n- one\n🔗 [t-a](https://ig/a)\n- rewritten"
-    assert dist._dropped_links(running, body) == ["https://ig/b"]
 
 
-def test_dropped_links_is_empty_when_a_rewrite_keeps_every_link():
-    running = "# S\n- one\n🔗 [t-a](https://ig/a)"
-    body = "# S\n- one\n🔗 [t-a](https://ig/a)\n- added\n🔗 [t-b](https://ig/b)"
-    assert dist._dropped_links(running, body) == []
 
 
-def test_dropped_links_ignores_a_section_the_reply_does_not_touch():
-    running = "# S\n🔗 [t-a](https://ig/a)\n# Other\n🔗 [t-b](https://ig/b)"
-    body = "# S\n🔗 [t-a](https://ig/a)"
-    assert dist._dropped_links(running, body) == []
 
 
-def test_fill_retries_a_later_chunk_that_drops_an_earlier_chunk_s_links(tmp_path, monkeypatch):
-    """Chunk 2 rewriting a section chunk 1 created used to pass per-chunk validation and lose
-    the links in the merge — measured live at 2 of 17 items on one page, 1 of 47 on another."""
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["mobility-posture"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-            # drops a's link while rewriting the section chunk 1 created
-            '# W\n- b only\n🔗 [t-b](https://ig/b)\n\n```json\n{"folded": ["b"]}\n```',
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n- b\n🔗 [t-b](https://ig/b)\n\n```json\n{"folded": ["b"]}\n```',
-        ]
-    )
-    calls = []
-
-    def _call(p, m):
-        calls.append(1)
-        return next(replies)
-
-    budgets = types.SimpleNamespace(max_items=1, char_budget=10000)
-    dist.fill(env, target="Page A", routes=ROUTES, vocab=_Vocab(), budgets=budgets,
-              model="m", template=TEMPLATE, call=_call, sleep=lambda s: None)
-    proposed = (d / "proposed.md").read_text()
-    assert len(calls) == 3
-    assert "https://ig/a" in proposed and "https://ig/b" in proposed
 
 
-def test_fill_keeps_earlier_chunks_when_a_later_one_exhausts_its_retries(tmp_path, monkeypatch):
-    """A 6-call page lost all 5 good calls when call 6 exhausted its retries. The items the
-    failed chunk covered appear in no trailer list, so apply leaves them Routed for a later
-    run — nothing is lost and the successful calls are not thrown away."""
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["mobility-posture"])]
-    env, d = _fill_env(tmp_path, monkeypatch, items, "")
-    replies = iter(
-        [
-            '# W\n- a\n🔗 [t-a](https://ig/a)\n\n```json\n{"folded": ["a"]}\n```',
-            "unparseable",
-            "unparseable",
-            "unparseable",
-        ]
-    )
-    out = dist.fill(
-        env,
-        target="Page A",
-        routes=ROUTES,
-        vocab=_Vocab(),
-        budgets=types.SimpleNamespace(max_items=1, char_budget=10000),
-        model="m",
-        template=TEMPLATE,
-        call=lambda p, m: next(replies),
-        sleep=lambda s: None,
-    )
-    assert out["calls"] == 2 and out["failed_chunks"] == 1
-    assert out["folded"] == 1
-    assert "https://ig/a" in (d / "proposed.md").read_text()
-    assert json.loads((d / "proposal.json").read_text())["folded"] == ["a"]
 
 
-def test_fill_still_raises_when_the_very_first_chunk_exhausts_its_retries(tmp_path, monkeypatch):
-    """With nothing staged there is no partial result worth keeping — fail loudly instead of
-    writing an empty proposal over the page."""
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _fill_env(tmp_path, monkeypatch, items, "")
-    with pytest.raises(RuntimeError, match="failed after"):
-        dist.fill(
-            env,
-            target="Page A",
-            routes=ROUTES,
-            vocab=_Vocab(),
-            budgets=_Budgets(),
-            model="m",
-            template=TEMPLATE,
-            call=lambda p, m: "unparseable",
-            sleep=lambda s: None,
-        )
 
 
-def test_scrub_drops_a_line_left_with_no_words_after_removal():
-    """A line that was only a fabricated bare URL becomes `-` once scrubbed, and that bullet would
-    be written to the page. Drop the line rather than emit debris."""
-    body = "# S\n- real entry\n- https://invented.example.com/a\n- another real entry"
-    out = dist._scrub(body, [{"title": "t", "summary": "s", "ig_link": "https://ig/a"}], "")
-    assert "invented.example.com" not in out
-    assert [l for l in out.splitlines() if not l.strip(" -🔗")] == []
-    assert "- real entry" in out and "- another real entry" in out
 
 
-def test_scrub_keeps_a_line_that_still_has_words_after_removal():
-    body = "# S\n- use the tool at https://invented.example.com for this"
-    out = dist._scrub(body, [{"title": "t", "summary": "s", "ig_link": "https://ig/a"}], "")
-    assert "invented.example.com" not in out
-    assert "use the tool at" in out
 
 
 def test_lost_lines_flags_line_dropped_from_replaced_section():
@@ -2824,3 +2022,379 @@ def test_apply_refuses_on_lost_lines_without_writing(tmp_path, monkeypatch):
         dist.apply(env, target="Page A", version="v")
     assert "proposed.md" in str(exc.value)
     assert calls == {}
+
+
+# ---- prepare and fill on the block tree ------------------------------------------------------
+
+from insta_save import kb_tree  # noqa: E402
+from insta_save.kb_tree import build_tree, classify, tree_to_json  # noqa: E402
+
+REEL_A = "https://www.instagram.com/reel/AAA/"
+REEL_B = "https://www.instagram.com/reel/BBB/"
+FOLDED = "https://www.instagram.com/reel/OLD/"
+NO_TABLES = '{"tables": [], "widen": []}'
+
+
+def _span(text, url=None, bold=False):
+    span = {"type": "text", "text": {"content": text}, "plain_text": text, "href": url}
+    if bold:
+        span["annotations"] = {"bold": True}
+    return span
+
+
+def _tblock(bid, btype, spans, children=None):
+    block = {"id": bid, "type": btype, btype: {"rich_text": spans}}
+    if children:
+        block["children"] = children
+    return block
+
+
+def _routed(sid, link):
+    return {
+        "page_id": f"p-{sid}",
+        "source_id": sid,
+        "title": f"t-{sid}",
+        "summary": "Paint light to dark in 3 coats",
+        "tags": ["fitness-workouts"],
+        "ig_link": link,
+        "knowledge_base": [],
+    }
+
+
+def _page_blocks():
+    return [
+        _tblock("h1", "heading_1", [_span("Workouts")]),
+        _tblock("u1", "bulleted_list_item", [_span("my own tip")]),
+        _tblock("e1", "bulleted_list_item", [_span("Old entry "), _span("t-old", FOLDED)]),
+    ]
+
+
+def _patch_adapters(monkeypatch, *, items, blocks=None, distributed=None, on_page=()):
+    monkeypatch.setattr(dist, "get_knowledge_page", lambda env, name: "kp")
+    monkeypatch.setattr(dist, "query_routed_for_target", lambda env, target: list(items))
+    monkeypatch.setattr(dist, "get_blocks_deep", lambda env, pid: copy.deepcopy(blocks or []))
+    monkeypatch.setattr(
+        dist, "get_page_boundary", lambda env, pid: "Is it fitness?\nOwns: workouts"
+    )
+    monkeypatch.setattr(dist, "query_items_on_page", lambda env, target, pid: list(on_page))
+
+    def _write_distributed(env, pid, version, notes=None):
+        if distributed is not None:
+            distributed.append(pid)
+
+    monkeypatch.setattr(dist, "write_distributed", _write_distributed)
+
+
+def _prepare(env, target="Page A", **kw):
+    return dist.prepare(
+        env, target=target, routes=ROUTES, vocab=_Vocab(), budgets=_Budgets(), version="v", **kw
+    )
+
+
+def test_prepare_refuses_own_material_page(tmp_path, monkeypatch):
+    _patch_adapters(monkeypatch, items=[_routed("a", REEL_A)])
+    with pytest.raises(RuntimeError, match="Own Notes"):
+        _prepare(_env(tmp_path), target="Own Notes", refuse_pages=("Own Notes",))
+
+
+def test_prepare_stages_classified_tree(tmp_path, monkeypatch):
+    env = _env(tmp_path)
+    folded = {
+        "source_id": "old",
+        "ig_link": FOLDED,
+        "knowledge_base": ["kp"],
+        "status": "Distributed",
+    }
+    _patch_adapters(
+        monkeypatch, items=[_routed("a", REEL_A)], blocks=_page_blocks(), on_page=[folded]
+    )
+    assert _prepare(env) == 1
+    d = dist.staging_dir(env, "Page A")
+    batch = json.loads((d / "batch.json").read_text())
+    assert batch["page_id"] == "kp" and batch["boundary"] == "Is it fitness?\nOwns: workouts"
+    assert [i["source_id"] for i in batch["items"]] == ["a"]
+    region = json.loads((d / "current.json").read_text())["region"]
+    assert [(n["id"], n["provenance"]) for n in region] == [
+        ("h1", "user"),
+        ("u1", "user"),
+        ("e1", "isa"),
+    ]
+
+
+def test_prepare_does_not_count_a_merely_routed_items_link_as_isa(tmp_path, monkeypatch):
+    env = _env(tmp_path)
+    routed_only = {"source_id": "old", "ig_link": FOLDED, "knowledge_base": [], "status": "Routed"}
+    _patch_adapters(
+        monkeypatch, items=[_routed("a", REEL_A)], blocks=_page_blocks(), on_page=[routed_only]
+    )
+    _prepare(env)
+    region = json.loads((dist.staging_dir(env, "Page A") / "current.json").read_text())["region"]
+    assert region[2]["provenance"] == "user"
+
+
+def test_prepare_reconciles_already_related_items(tmp_path, monkeypatch):
+    done = _routed("a", REEL_A)
+    done["knowledge_base"] = ["kp"]
+    distributed = []
+    _patch_adapters(monkeypatch, items=[done], distributed=distributed)
+    assert _prepare(_env(tmp_path)) == 0
+    assert distributed == ["p-a"]
+
+
+def test_prepare_returns_zero_and_stages_nothing_when_nothing_is_pending(tmp_path, monkeypatch):
+    env = _env(tmp_path)
+    _patch_adapters(monkeypatch, items=[])
+    assert _prepare(env) == 0
+    assert not (dist.staging_dir(env, "Page A") / "current.json").exists()
+
+
+def test_prepare_stage_empty_stages_the_page_for_a_table_pass(tmp_path, monkeypatch):
+    env = _env(tmp_path)
+    _patch_adapters(monkeypatch, items=[], blocks=_page_blocks())
+    assert _prepare(env, stage_empty=True) == 0
+    assert (dist.staging_dir(env, "Page A") / "current.json").exists()
+
+
+def test_prepare_clears_a_stale_proposal_and_keeps_unrelated_files(tmp_path, monkeypatch):
+    env = _env(tmp_path)
+    d = dist.staging_dir(env, "Page A")
+    for name in ("proposal.json", "review.txt", "diff.txt", "prompt.txt", "current.json"):
+        (d / name).write_text("stale", encoding="utf-8")
+    (d / "notes.txt").write_text("keep me", encoding="utf-8")
+    _patch_adapters(monkeypatch, items=[])
+    _prepare(env)
+    for name in ("proposal.json", "review.txt", "diff.txt", "prompt.txt", "current.json"):
+        assert not (d / name).exists()
+    assert (d / "notes.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def _stage(tmp_path, *, items, blocks=None, page_items=()):
+    env = _env(tmp_path)
+    tree = build_tree(blocks if blocks is not None else _page_blocks())
+    classify(tree, page_item_links={FOLDED}, user_blocks={})
+    d = dist.staging_dir(env, "Page A")
+    (d / "batch.json").write_text(
+        json.dumps(
+            {
+                "target": "Page A",
+                "page_id": "kp",
+                "boundary": None,
+                "items": items,
+                "page_items": list(page_items),
+            }
+        ),
+        encoding="utf-8",
+    )
+    (d / "current.json").write_text(json.dumps({"region": tree_to_json(tree)}), encoding="utf-8")
+    return env, d
+
+
+PLACEMENT = Path("prompts/distribute_v3.0.txt").read_text(encoding="utf-8")
+TABLES = Path("prompts/distribute_tables_v1.0.txt").read_text(encoding="utf-8")
+
+
+def _fill(env, call, *, budgets=None, **kw):
+    return dist.fill(
+        env,
+        target="Page A",
+        routes=ROUTES,
+        vocab=_Vocab(),
+        budgets=budgets or _Budgets(),
+        model="m",
+        template=PLACEMENT,
+        tables_template=TABLES,
+        call=call,
+        sleep=lambda s: None,
+        **kw,
+    )
+
+
+def _answers(placement):
+    """A fake model: the table prompt gets no tables, each placement prompt the next reply."""
+    replies = iter(placement)
+    calls = []
+
+    def call(prompt, model):
+        calls.append(prompt)
+        if "tidying ONE" in prompt:
+            return NO_TABLES
+        return next(replies)
+
+    call.prompts = calls
+    return call
+
+
+def _place(item, under="h1", points=(), lead="Lead"):
+    return {
+        "op": "add_entry",
+        "item": item,
+        "under": under,
+        "after": None,
+        "lead": lead,
+        "watch": False,
+        "points": list(points),
+    }
+
+
+def test_fill_applies_ops_and_stages_review(tmp_path):
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A)])
+    call = _answers([json.dumps({"ops": [_place("a")], "skipped": []})])
+    out = _fill(env, call)
+    assert out == {"calls": 2, "placed": 1, "skipped": 0, "tables": 0, "failed_chunks": 0}
+    assert "- **Lead** 🔗 [t-a](" + REEL_A + ")" in (d / "review.txt").read_text()
+    proposal = json.loads((d / "proposal.json").read_text())
+    assert proposal["ops"][0]["item"] == "a" and proposal["tables"] == {"tables": [], "widen": []}
+    assert "+- **Lead**" in (d / "diff.txt").read_text()
+
+
+def test_fill_prompt_shows_ids_user_marks_boundary_and_numbering(tmp_path):
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A)])
+    batch = json.loads((d / "batch.json").read_text())
+    batch["boundary"] = "Is it fitness?"
+    (d / "batch.json").write_text(json.dumps(batch), encoding="utf-8")
+    call = _answers([json.dumps({"ops": [_place("a")], "skipped": []})])
+    _fill(env, call)
+    prompt = call.prompts[0]
+    assert "[u1] (yours) - my own tip" in prompt
+    assert "[e1] - Old entry" in prompt
+    assert "Is it fitness?" in prompt and "do not add numbers" in prompt
+    assert "[a] «t-a»" in prompt
+
+
+def test_fill_retries_an_invented_number(tmp_path):
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A)])
+    bad = _place("a", points=[{"label": "Cost", "text": "99 dollars"}])
+    call = _answers(
+        [
+            json.dumps({"ops": [bad], "skipped": []}),
+            json.dumps({"ops": [_place("a")], "skipped": []}),
+        ]
+    )
+    _fill(env, call)
+    assert len([p for p in call.prompts if "tidying ONE" not in p]) == 2
+    assert json.loads((d / "proposal.json").read_text())["ops"][0]["points"] == []
+
+
+def test_fill_retries_a_reply_that_leaves_an_item_out(tmp_path):
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A), _routed("b", REEL_B)])
+    short = json.dumps({"ops": [_place("a")], "skipped": []})
+    full = json.dumps({"ops": [_place("a"), _place("b")], "skipped": []})
+    call = _answers([short, full])
+    assert _fill(env, call)["placed"] == 2
+
+
+def test_fill_raises_after_three_bad_replies(tmp_path):
+    env, _ = _stage(tmp_path, items=[_routed("a", REEL_A)])
+    with pytest.raises(RuntimeError, match="failed after 3 attempts"):
+        _fill(env, _answers(["not json"] * 3))
+
+
+def test_fill_stops_immediately_on_a_terminal_backend_error(tmp_path):
+    env, _ = _stage(tmp_path, items=[_routed("a", REEL_A)])
+    calls = []
+
+    def call(prompt, model):
+        calls.append(1)
+        raise RuntimeError("usage limit reached")
+
+    with pytest.raises(TerminalBackendError):
+        _fill(env, call)
+    assert len(calls) == 1
+
+
+class _OneAtATime(_Budgets):
+    max_items = 1
+
+
+def test_fill_keeps_succeeded_chunks(tmp_path):
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A), _routed("b", REEL_B)])
+
+    def call(prompt, model):
+        if "tidying ONE" in prompt:
+            return NO_TABLES
+        return json.dumps({"ops": [_place("a")], "skipped": []}) if "[a] «" in prompt else "nope"
+
+    out = _fill(env, call, budgets=_OneAtATime())
+    assert out["placed"] == 1 and out["failed_chunks"] == 1
+    assert [o["item"] for o in json.loads((d / "proposal.json").read_text())["ops"]] == ["a"]
+
+
+def test_fill_still_raises_when_the_very_first_chunk_fails(tmp_path):
+    env, _ = _stage(tmp_path, items=[_routed("a", REEL_A), _routed("b", REEL_B)])
+    with pytest.raises(RuntimeError, match="failed after 3 attempts"):
+        _fill(env, lambda prompt, model: "nope", budgets=_OneAtATime())
+
+
+def _user_table():
+    rows = [
+        {
+            "id": "r0",
+            "type": "table_row",
+            "table_row": {"cells": [[_span("Site")], [_span("Why")]]},
+        },
+        {
+            "id": "r1",
+            "type": "table_row",
+            "table_row": {"cells": [[_span("a.com")], [_span("mine")]]},
+        },
+    ]
+    return [
+        _tblock("h1", "heading_1", [_span("Sites")]),
+        {
+            "id": "t1",
+            "type": "table",
+            "table": {"table_width": 2, "has_column_header": True},
+            "children": rows,
+        },
+    ]
+
+
+def _widen(cell):
+    return json.dumps(
+        {
+            "tables": [],
+            "widen": [
+                {
+                    "table": "t1",
+                    "columns": ["Site", "Why", "IG link"],
+                    "rows": [{"from_row": "r1", "cells": ["a.com", cell, ""]}],
+                }
+            ],
+        }
+    )
+
+
+def test_fill_tables_only_runs_one_call_with_no_items(tmp_path):
+    env, d = _stage(tmp_path, items=[], blocks=_user_table())
+    calls = []
+    out = _fill(env, lambda p, m: calls.append(p) or NO_TABLES, tables_only=True)
+    assert len(calls) == 1 and "tidying ONE" in calls[0]
+    assert out["calls"] == 1 and out["placed"] == 0
+
+
+def test_fill_retries_a_widen_that_rewrites_a_user_cell(tmp_path):
+    env, d = _stage(tmp_path, items=[], blocks=_user_table())
+    replies = iter([_widen("CHANGED"), _widen("mine")])
+    calls = []
+
+    def call(prompt, model):
+        calls.append(prompt)
+        return next(replies)
+
+    out = _fill(env, call, tables_only=True, widen_tables=("t1",))
+    assert len(calls) == 2 and out["tables"] == 1
+    assert "| a.com | mine |" in (d / "review.txt").read_text()
+
+
+def test_prompt_files_carry_every_slot_and_rule():
+    for slot in ("{page_name}", "{boundary}", "{numbering}", "{page}", "{items}"):
+        assert slot in PLACEMENT
+    for slot in ("{page_name}", "{page}", "{widen_tables}"):
+        assert slot in TABLES
+    assert "never dropped" in PLACEMENT and "merge_into" in PLACEMENT
+    assert "IG link is the last column" in TABLES
+
+
+def test_template_substitution_is_one_pass():
+    out = dist._fill_template("{page} then {items}", {"page": "{items}", "items": "X"})
+    assert out == "{items} then X"

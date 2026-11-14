@@ -25,6 +25,10 @@ class EnrichConfig:
 class DistributeConfig:
     backend: str
     model: str
+    # Pages that hold only the user's own material, and the ids of user tables the table pass
+    # may widen. Both are distribute-only; the recipe stage shares the dataclass and leaves them empty.
+    refuse_pages: tuple = ()
+    widen_tables: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,8 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
     distribute = DistributeConfig(
         backend=_require(dist_raw.get("backend", "claude-p"), VALID_BACKENDS, "distribute.backend"),
         model=dist_raw.get("model", "claude-sonnet"),
+        refuse_pages=tuple(dist_raw.get("refuse_pages", [])),
+        widen_tables=tuple(dist_raw.get("widen_tables", [])),
     )
     rec_raw = data.get("recipe", dist_raw)
     recipe = DistributeConfig(

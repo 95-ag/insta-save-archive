@@ -139,3 +139,22 @@ def test_content_region_refuses_quick_access_h1():
     nodes = build_tree([_block("heading_1", [_span("🔗 Quick Access")])])
     with pytest.raises(RuntimeError, match="Quick Access"):
         kb_tree.content_region(nodes)
+
+
+def test_tree_survives_a_json_round_trip_with_provenance():
+    import json
+
+    from insta_save.kb_tree import tree_from_json, tree_to_json
+
+    block = {
+        "id": "a",
+        "type": "bulleted_list_item",
+        "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "x"}}]},
+        "children": [{"id": "b", "type": "paragraph", "paragraph": {"rich_text": []}}],
+    }
+    nodes = build_tree([block])
+    nodes[0].provenance = "user"
+    nodes[0].user_prefix = 1
+    back = tree_from_json(json.loads(json.dumps(tree_to_json(nodes))))
+    assert back == nodes
+    assert back[0].rich_text is back[0].raw["bulleted_list_item"]["rich_text"]

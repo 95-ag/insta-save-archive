@@ -381,3 +381,20 @@ def test_add_row_on_a_widen_listed_user_table_is_allowed():
         widen_tables={"t2"},
     )
     assert len(ops) == 1
+
+
+def test_a_converted_entrys_own_facts_count_as_grounded():
+    entry = kb_ops.entry_blocks(
+        ITEMS["A"],
+        {"lead": "Site", "watch": False, "points": [{"label": "Cost", "text": "5 steps"}]},
+    )
+    nodes = build_tree(
+        [
+            _heading("h-paint", "Painting"),
+            {"id": "e1", **entry, "children": [{"id": "e1c", **entry["children"][0]}]},
+        ]
+    )
+    classify(nodes, page_item_links=PAGE_LINKS, user_blocks={})
+    tables = kb_ops.parse_tables(_table_reply(["Site", "5 steps"]), tree=nodes, widen_tables=set())
+    after = kb_ops.apply_tables(nodes, tables, ITEMS)
+    assert kb_ops.ops_violations(nodes, after, widen_tables=set(), items=ITEMS) == []

@@ -77,7 +77,7 @@ def test_load_env_reads_knowledge_database_id(monkeypatch):
 
 def test_load_env_distribute_version_defaults(monkeypatch):
     _set(monkeypatch)
-    assert envcfg.load_env().distribute_version == "v2.3-distribute"
+    assert envcfg.load_env().distribute_version == "v3.0-distribute"
 
 
 def test_env_carries_the_recipe_and_grocery_database_ids(monkeypatch):

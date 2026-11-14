@@ -286,3 +286,37 @@ def classify(nodes: list, *, page_item_links: set, user_blocks: dict) -> None:
     user's even when its text carries such a link; a hash that no longer matches only warns."""
     page_keys = {k for k in (link_key(u) for u in page_item_links) if k}
     _classify_siblings(nodes, page_keys, user_blocks)
+
+
+def tree_to_json(nodes: list) -> list:
+    """The tree as plain dicts, with provenance, for staging between prepare and apply."""
+    return [
+        {
+            "id": n.id,
+            "type": n.type,
+            "raw": n.raw,
+            "provenance": n.provenance,
+            "user_prefix": n.user_prefix,
+            "children": tree_to_json(n.children),
+        }
+        for n in nodes
+    ]
+
+
+def tree_from_json(data: list) -> list:
+    nodes = []
+    for entry in data:
+        raw = entry["raw"]
+        body = raw.get(entry["type"], {})
+        nodes.append(
+            Node(
+                id=entry["id"],
+                type=entry["type"],
+                rich_text=body.get("rich_text", []) if isinstance(body, dict) else [],
+                children=tree_from_json(entry["children"]),
+                raw=raw,
+                provenance=entry["provenance"],
+                user_prefix=entry["user_prefix"],
+            )
+        )
+    return nodes
