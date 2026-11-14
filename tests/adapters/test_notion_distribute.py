@@ -552,3 +552,116 @@ def test_set_heading_text_fills_non_empty_text(monkeypatch):
     assert blocks.updates == [
         ("h1", {"heading_1": {"rich_text": [{"text": {"content": "Workouts"}}]}})
     ]
+
+
+def test_append_children_chunks_and_reanchors(monkeypatch):
+    blocks = _Blocks()
+    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
+    ids = notion.append_children(_Env(), "pg", [{"x": i} for i in range(150)])
+    assert [a for a, _ in blocks.appends] == [None, "new-1-99"]
+    assert [n for _, n in blocks.appends] == [100, 50]
+    assert len(ids) == 150 and ids[0] == "new-1-0" and ids[-1] == "new-2-49"
+
+
+def test_append_children_anchors_the_first_chunk_on_after(monkeypatch):
+    blocks = _Blocks()
+    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
+    notion.append_children(_Env(), "pg", [{"x": 1}], after="h1")
+    assert blocks.appends == [("h1", 1)]
+
+
+def test_append_children_wraps_a_failed_write(monkeypatch):
+    _patch(monkeypatch, types.SimpleNamespace(blocks=_Blocks(append_error=_api_error())))
+    with pytest.raises(RuntimeError, match="failed to append"):
+        notion.append_children(_Env(), "pg", [{"x": 1}])
+
+
+def test_update_rich_text_writes_under_the_block_type(monkeypatch):
+    blocks = _Blocks()
+    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
+    notion.update_rich_text(_Env(), "b1", "bulleted_list_item", [{"t": 1}])
+    assert blocks.updates == [("b1", {"bulleted_list_item": {"rich_text": [{"t": 1}]}})]
+
+
+def test_trash_blocks_logs_ids_before_deleting(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    blocks = _Blocks()
+    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
+    notion.trash_blocks(_Env(), ["b1", "b2"])
+    assert blocks.deleted == ["b1", "b2"]
+    assert "b1" in caplog.text and "b2" in caplog.text
+
+
+def _action_pages(current, updates):
+    props = {"stage+action": {"multi_select": [{"name": n} for n in current]}}
+    return types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": props},
+        update=lambda page_id, properties: updates.append(properties),
+    )
+
+
+def test_add_page_action_unions(monkeypatch):
+    updates = []
+    _patch(monkeypatch, types.SimpleNamespace(pages=_action_pages(["active", "refine"], updates)))
+    assert notion.add_page_action(_Env(), "pg", "inbox") is True
+    assert updates == [
+        {
+            "stage+action": {
+                "multi_select": [{"name": "active"}, {"name": "refine"}, {"name": "inbox"}]
+            }
+        }
+    ]
+
+
+def test_add_page_action_noop_when_present(monkeypatch):
+    updates = []
+    _patch(monkeypatch, types.SimpleNamespace(pages=_action_pages(["inbox"], updates)))
+    assert notion.add_page_action(_Env(), "pg", "inbox") is False
+    assert updates == []
+
+
+def test_reset_item_to_routed_keeps_route_target(monkeypatch):
+    updates = []
+    pages = types.SimpleNamespace(update=lambda page_id, properties: updates.append(properties))
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    notion.reset_item_to_routed(_Env(), "pg")
+    (payload,) = updates
+    assert "route_target" not in payload
+    assert payload["status"] == {"select": {"name": "Routed"}}
+    assert payload["distribute_notes"] == {"rich_text": []}
+    assert payload["distribute_version"] == {"rich_text": []}
+
+
+def _item_page(pid, status):
+    return {
+        "id": pid,
+        "properties": {
+            "title": {"title": [{"plain_text": pid}]},
+            "status": {"select": {"name": status}},
+        },
+    }
+
+
+def test_query_items_on_page_dedupes(monkeypatch):
+    calls = []
+
+    def _query(ds, **kw):
+        calls.append(kw)
+        if "start_cursor" not in kw:
+            return {
+                "results": [_item_page("a", "Routed"), _item_page("b", "Distributed")],
+                "has_more": True,
+                "next_cursor": "c2",
+            }
+        return {"results": [_item_page("a", "Routed")], "has_more": False}
+
+    _patch(monkeypatch, types.SimpleNamespace(data_sources=types.SimpleNamespace(query=_query)))
+    rows = notion.query_items_on_page(_Env(), "Painting", "kp")
+    assert [(r["page_id"], r["status"]) for r in rows] == [("a", "Routed"), ("b", "Distributed")]
+    flt = calls[0]["filter"]
+    assert {"property": "Knowledge Base", "relation": {"contains": "kp"}} in flt["or"]
+    branches = [b for b in flt["or"] if "and" in b]
+    assert sorted(b["and"][1]["select"]["equals"] for b in branches) == ["Distributed", "Routed"]
+    assert all(b["and"][0]["select"]["equals"] == "Painting" for b in branches)

@@ -901,6 +901,129 @@ def reset_item_to_tagged(env: EnvConfig, page_id: str) -> None:
         raise RuntimeError(f"notion: failed to reset {page_id} to Tagged: {e}") from e
 
 
+def append_children(
+    env: EnvConfig, parent_id: str, blocks: list, *, after: str | None = None
+) -> list:
+    """Append `blocks` under a page or block, in chunks of 100 re-anchored on the previous
+    chunk's last block so a long run lands in order. Returns the new top-level ids in order."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    new_ids, anchor = [], after
+    try:
+        for chunk in _chunked(blocks, _APPEND_CHUNK):
+            kwargs = {"block_id": parent_id, "children": chunk}
+            if anchor is not None:
+                kwargs["after"] = anchor
+            resp = client.blocks.children.append(**kwargs)
+            chunk_ids = [r["id"] for r in resp["results"]]
+            new_ids.extend(chunk_ids)
+            anchor = chunk_ids[-1]
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to append blocks under {parent_id}: {e}") from e
+    return new_ids
+
+
+def update_rich_text(env: EnvConfig, block_id: str, block_type: str, rich_text: list) -> None:
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    try:
+        client.blocks.update(block_id=block_id, **{block_type: {"rich_text": rich_text}})
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to update block {block_id}: {e}") from e
+
+
+def trash_blocks(env: EnvConfig, block_ids: list) -> None:
+    """Trash blocks (restorable from Notion's trash). The ids are logged first so an
+    interrupted run can be traced there."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    log.info("notion: trashing blocks: %s", block_ids)
+    try:
+        for block_id in block_ids:
+            client.blocks.delete(block_id=block_id)
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to trash blocks {block_ids}: {e}") from e
+
+
+def add_page_action(env: EnvConfig, page_id: str, value: str, prop: str = "stage+action") -> bool:
+    """Add one value to a page's multi-select, keeping the others. Returns False and writes
+    nothing when it is already there."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    try:
+        current = client.pages.retrieve(page_id=page_id)["properties"].get(prop, {})
+        names = [o["name"] for o in current.get("multi_select", [])]
+        if value in names:
+            return False
+        client.pages.update(
+            page_id=page_id,
+            properties={prop: {"multi_select": [{"name": n} for n in names + [value]]}},
+        )
+        return True
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to add {value!r} to {prop} on {page_id}: {e}") from e
+
+
+def reset_item_to_routed(env: EnvConfig, page_id: str) -> None:
+    """Item -> Routed with its distribute state cleared. `route_target` is left alone: the
+    item was routed there, and a rebuild re-files it on the same page."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    props = {
+        "status": _select("Routed"),
+        "distribute_notes": {"rich_text": []},
+        "distribute_version": {"rich_text": []},
+    }
+    try:
+        client.pages.update(page_id=page_id, properties=props)
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to reset {page_id} to Routed: {e}") from e
+
+
+def query_items_on_page(env: EnvConfig, target: str, page_id: str) -> list:
+    """Every item a pass over `target` concerns: items related to the page, plus items routed
+    there that are Routed or Distributed. Rows carry `status`. Each status is its own branch
+    of the top-level `or` because Notion allows two levels of nesting, no more."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    ds_id = _get_data_source_id(client, env.notion_database_id)
+    flt = {
+        "or": [
+            {"property": "Knowledge Base", "relation": {"contains": page_id}},
+            *(
+                {
+                    "and": [
+                        {"property": "route_target", "select": {"equals": target}},
+                        {"property": "status", "select": {"equals": status}},
+                    ]
+                }
+                for status in ("Routed", "Distributed")
+            ),
+        ]
+    }
+    rows, seen, cursor = [], set(), None
+    try:
+        while True:
+            kwargs = {"filter": flt, "page_size": 100}
+            if cursor:
+                kwargs["start_cursor"] = cursor
+            resp = client.data_sources.query(ds_id, **kwargs)
+            for page in resp.get("results", []):
+                if page["id"] in seen:
+                    continue
+                seen.add(page["id"])
+                row = _distribute_row(page)
+                status = page.get("properties", {}).get("status", {}).get("select") or {}
+                row["status"] = status.get("name")
+                rows.append(row)
+            if not resp.get("has_more"):
+                break
+            cursor = resp.get("next_cursor")
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to query items on {target!r}: {e}") from e
+    return rows
+
+
 # "Salt  + Extra" is the user's "buy extra" note, not part of the item's name — 23 live rows
 # carry one, and the bare name must still be addressable.
 _GROCERY_QUALIFIER_RE = re.compile(r"\s*\+.*$")
