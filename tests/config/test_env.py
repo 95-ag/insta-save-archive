@@ -110,3 +110,10 @@ def test_data_dir_independent_of_tmp_dir(monkeypatch):
     _set(monkeypatch, TMP_DIR="/t")
     cfg = envcfg.load_env()
     assert cfg.tmp_dir == "/t" and cfg.data_dir == "data"
+
+
+def test_kb_user_blocks_defaults_and_reads_env(monkeypatch):
+    monkeypatch.delenv("KB_USER_BLOCKS", raising=False)
+    assert envcfg.load_env().kb_user_blocks == "data/kb-user-blocks.json"
+    monkeypatch.setenv("KB_USER_BLOCKS", "/x/g.json")
+    assert envcfg.load_env().kb_user_blocks == "/x/g.json"

@@ -34,6 +34,7 @@ class EnvConfig:
     recipe_version: str = "v1.0-recipe"
     distribute_version: str = "v2.3-distribute"
     data_dir: str = "data"
+    kb_user_blocks: str = "data/kb-user-blocks.json"
 
 
 def _env_float(key: str, default: float) -> float:
@@ -76,6 +77,7 @@ def load_env() -> EnvConfig:
         recipe_version=os.getenv("RECIPE_VERSION", "v1.0-recipe").strip(),
         distribute_version=os.getenv("DISTRIBUTE_VERSION", "v2.3-distribute").strip(),
         data_dir=os.getenv("DATA_DIR", "data").strip(),
+        kb_user_blocks=os.getenv("KB_USER_BLOCKS", "data/kb-user-blocks.json").strip(),
     )
 
 
