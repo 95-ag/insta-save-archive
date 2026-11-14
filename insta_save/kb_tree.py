@@ -20,6 +20,8 @@ class Node:
     children: list = field(default_factory=list)
     raw: dict = field(default_factory=dict)
     provenance: str | None = None  # "isa" | "user" | "template"; None until classified
+    # For a block the user wrote and ISA then merged onto: how many leading characters are theirs.
+    user_prefix: int | None = None
 
 
 def _strip_nulls(value):
@@ -229,6 +231,8 @@ def _classify_one(node: Node, page_keys: set, user_blocks: dict) -> None:
     entry = user_blocks.get(node.id)
     if entry is not None:
         node.provenance = "user"
+        if entry.kind == "merged":
+            node.user_prefix = entry.user_prefix_chars
         if not _matches_entry(node, entry):
             log.warning(
                 "kb_guard: block %s (%s) drifted from its guard-file hash", node.id, node.type
