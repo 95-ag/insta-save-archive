@@ -128,132 +128,6 @@ PROPOSAL = """# Workouts
 """
 
 
-def test_parse_proposal_splits_body_from_the_json_trailer():
-    body, folded, dropped, _ = dist.parse_proposal(PROPOSAL)
-    assert body == "# Workouts\n- cue one"
-    assert folded == ["abc"]
-    assert dropped == [{"source_id": "xyz", "reason": "meal prep"}]
-
-
-def test_parse_proposal_uses_the_last_fenced_block():
-    text = '```python\ncode\n```\n# Sec\n\n```json\n{"folded": ["a"]}\n```'
-    body, folded, _, _ = dist.parse_proposal(text)
-    assert "# Sec" in body and folded == ["a"]
-
-
-def test_parse_proposal_tolerates_raw_control_chars():
-    text = '# Sec\n\n```json\n{"folded": ["a"], "dropped": [{"source_id": "b", "reason": "x\ty"}]}\n```'
-    _, _, dropped, _ = dist.parse_proposal(text)
-    assert dropped[0]["reason"] == "x\ty"
-
-
-def test_parse_proposal_defaults_missing_keys_to_empty():
-    body, folded, dropped, skipped = dist.parse_proposal("# Sec\n\n```json\n{}\n```")
-    assert folded == [] and dropped == [] and skipped == []
-
-
-def test_parse_proposal_raises_without_a_trailer():
-    with pytest.raises(ValueError, match="no fenced JSON trailer"):
-        dist.parse_proposal("# Sec\n- a")
-
-
-def test_parse_proposal_raises_on_malformed_json():
-    with pytest.raises(ValueError, match="malformed JSON trailer"):
-        dist.parse_proposal('# Sec\n\n```json\n{"folded": [\n```')
-
-
-def _trailer(payload):
-    return "# Sec\n- a\n\n```json\n" + payload + "\n```"
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        '["not", "an", "object"]',
-        '{"folded": "abc"}',
-        '{"folded": [1, 2]}',
-        '{"folded": [""]}',
-        '{"dropped": "xyz"}',
-        '{"dropped": ["not-a-dict"]}',
-        '{"dropped": [{"reason": "missing id"}]}',
-        '{"dropped": [{"source_id": 7, "reason": "x"}]}',
-        '{"dropped": [{"source_id": "b", "reason": 5}]}',
-        '{"skipped": "xyz"}',
-        '{"skipped": ["not-a-dict"]}',
-        '{"skipped": [{"reason": "missing id"}]}',
-        '{"skipped": [{"source_id": 7, "reason": "x"}]}',
-        '{"skipped": [{"source_id": "b", "reason": 5}]}',
-    ],
-)
-def test_parse_proposal_rejects_a_wrong_shaped_trailer(payload):
-    with pytest.raises(ValueError, match="distribute proposal: "):
-        dist.parse_proposal(_trailer(payload))
-
-
-def test_parse_proposal_treats_null_lists_as_empty():
-    _, folded, dropped, skipped = dist.parse_proposal(
-        _trailer('{"folded": null, "dropped": null, "skipped": null}')
-    )
-    assert folded == [] and dropped == [] and skipped == []
-
-
-def test_parse_proposal_leaves_a_missing_reason_none():
-    _, _, dropped, _ = dist.parse_proposal(_trailer('{"dropped": [{"source_id": "b"}]}'))
-    assert dropped == [{"source_id": "b", "reason": None}]
-
-
-def test_parse_proposal_leaves_a_null_reason_none():
-    _, _, dropped, _ = dist.parse_proposal(
-        _trailer('{"dropped": [{"source_id": "b", "reason": null}]}')
-    )
-    assert dropped == [{"source_id": "b", "reason": None}]
-
-
-def test_parse_proposal_keeps_an_empty_string_reason_as_given():
-    _, _, dropped, _ = dist.parse_proposal(
-        _trailer('{"dropped": [{"source_id": "b", "reason": ""}]}')
-    )
-    assert dropped == [{"source_id": "b", "reason": ""}]
-
-
-def test_plan_sections_replaces_an_existing_heading():
-    ops = dist.plan_sections("# One\n- old", "# One\n- new")
-    assert [(o.heading, o.action) for o in ops] == [("One", "replace")]
-    assert ops[0].body_markdown == "- new"
-
-
-def test_plan_sections_appends_a_new_heading():
-    ops = dist.plan_sections("# One\n- a", "# Two\n- b")
-    assert [(o.heading, o.action) for o in ops] == [("Two", "append")]
-
-
-def test_plan_sections_omits_untouched_sections():
-    ops = dist.plan_sections("# One\n- a\n# Two\n- b", "# One\n- new")
-    assert [o.heading for o in ops] == ["One"]
-
-
-def test_plan_sections_omits_a_section_echoed_back_unchanged():
-    # fill() proposes the FULL merged body, so unchanged sections DO come back. A section
-    # whose body is byte-identical must never be rewritten.
-    ops = dist.plan_sections("# One\n- a\n# Two\n- b", "# One\n- new\n# Two\n- b")
-    assert [o.heading for o in ops] == ["One"]
-
-
-def test_plan_sections_rejects_a_duplicate_proposed_heading():
-    with pytest.raises(ValueError, match="duplicate section heading"):
-        dist.plan_sections("# One\n- a", "# One\n- x\n# One\n- y")
-
-
-def test_render_diff_shows_the_change_and_names_the_section():
-    out = dist.render_diff("# One\n- old", "# One\n- new")
-    assert "One (current)" in out and "One (proposed)" in out
-    assert "-- old" in out and "+- new" in out
-
-
-def test_render_diff_reports_no_change_when_the_proposal_is_empty():
-    assert "no changes" in dist.render_diff("# One\n- a", "").lower()
-
-
 class _Env:
     tmp_dir = None  # set per test
     notion_token = "t"
@@ -293,23 +167,9 @@ def _bullet(text, bid):
     }
 
 
-
-
 ROUTES = Routes(
     by_tag=[("fitness-workouts", "Page A"), ("mobility-posture", "Page A"), ("web-dev", "Page C")]
 )
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_content_blocks_starts_at_the_first_h1():
@@ -325,388 +185,6 @@ def test_content_blocks_starts_at_the_first_h1():
 def test_content_blocks_refuses_when_quick_access_is_an_h1():
     with pytest.raises(RuntimeError, match="Quick Access"):
         dist._content_blocks([_h1("🔗 Quick Access")])
-
-
-TEMPLATE = (
-    "PAGE: {page_name}\nNUMBERING: {numbering}\nSECTIONS: {sections}\n"
-    "CURRENT:\n{current}\nITEMS:\n{buckets}\n"
-)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_render_prompt_fills_every_placeholder():
-    buckets = [dist.Bucket("fitness-workouts", [_item("a", ["fitness-workouts"])])]
-    out = dist.render_prompt(
-        TEMPLATE, target="Page A", current_md="# 1 Workouts\n- a", buckets=buckets
-    )
-    for placeholder in ("{page_name}", "{numbering}", "{sections}", "{current}", "{buckets}"):
-        assert placeholder not in out
-    assert "Page A" in out and "[a]" in out and "1 Workouts" in out
-
-
-def test_render_prompt_detects_numbered_headings():
-    out = dist.render_prompt(TEMPLATE, target="X", current_md="# 1 Foundations", buckets=[])
-    assert "mirror the same scheme" in out
-
-
-def test_render_prompt_detects_unnumbered_headings():
-    out = dist.render_prompt(TEMPLATE, target="X", current_md="# Workouts", buckets=[])
-    assert "do not add numbers" in out
-
-
-def test_render_prompt_treats_the_first_time_anchor_as_empty():
-    out = dist.render_prompt(TEMPLATE, target="Page A", current_md="# ", buckets=[])
-    assert "(empty — this page has no content yet)" in out
-    assert "(none — this page has no sections yet)" in out
-
-
-def test_render_buckets_omits_none_fields():
-    item = {
-        "page_id": "p-a",
-        "source_id": "a",
-        "title": None,
-        "summary": None,
-        "tags": ["fitness-workouts"],
-        "ig_link": None,
-        "knowledge_base": [],
-    }
-    bucket = dist.Bucket("fitness-workouts", [item])
-    out = dist.render_prompt(TEMPLATE, target="Page A", current_md="", buckets=[bucket])
-    assert "[a]" in out
-    assert "None" not in out
-
-
-def test_render_diff_warns_that_indented_bullets_will_land_flat():
-    """The diff shows nesting the page cannot hold, so the review has to say so up front."""
-    diff = dist.render_diff("# S\n- old", "# S\n- top\n  - nested")
-    assert "will land FLAT on the page" in diff
-    assert "  - nested" in diff
-    assert diff.index("will land FLAT") < diff.index("@@")
-
-
-def test_render_diff_has_no_flattening_note_for_flat_markdown():
-    diff = dist.render_diff("# S\n- old", "# S\n- new")
-    assert "FLAT" not in diff
-
-
-def test_prompt_rule_7_covers_only_added_or_changed_entries():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "every entry you add or change" in text
-
-
-def test_prompt_rule_7_explains_a_missing_title_or_url():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "use its source_id as the link text" in text
-    assert "cite it without a link" in text
-
-
-def test_prompt_guides_toward_few_broad_sections():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "few and broad" in text
-    assert "single tip" in text
-
-
-def test_prompt_sets_a_section_floor_not_only_a_ceiling():
-    """A live run put 29 items under ONE heading while obeying the old "few and broad" rule."""
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "but NOT one" in text
-    assert "single `#` heading is wrong" in text
-
-
-def test_prompt_tells_the_model_to_create_a_section_rather_than_claim_a_fold():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "CREATE a section for it" in text
-    assert "never report an item as" in text
-
-
-def test_prompt_requires_flat_bullets():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "Bullets are FLAT" in text
-
-
-def test_prompt_requires_every_id_in_exactly_one_trailer_list():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert '"skipped"' in text
-    assert "exactly ONE of the three lists" in text
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _staged(tmp_path, *, items, current_md, proposed_md, proposal):
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    (d / "batch.json").write_text(
-        json.dumps({"target": "Page A", "page_id": "kp", "items": items}), encoding="utf-8"
-    )
-    (d / "current.md").write_text(current_md, encoding="utf-8")
-    (d / "proposed.md").write_text(proposed_md, encoding="utf-8")
-    (d / "proposal.json").write_text(json.dumps(proposal), encoding="utf-8")
-    return env, d
-
-
-def _patch_apply(monkeypatch, blocks, *, calls):
-    monkeypatch.setattr(dist, "get_page_blocks", lambda env, pid: list(blocks))
-    monkeypatch.setattr(
-        dist,
-        "replace_section_blocks",
-        lambda env, pid, **kw: calls.setdefault("sections", []).append(kw) or "tail",
-    )
-    monkeypatch.setattr(
-        dist,
-        "set_heading_text",
-        lambda env, bid, text: calls.setdefault("headings", []).append((bid, text)),
-    )
-    monkeypatch.setattr(
-        dist,
-        "set_knowledge_relation",
-        lambda env, pid, kp: calls.setdefault("relations", []).append(pid) or True,
-    )
-    monkeypatch.setattr(
-        dist,
-        "write_distributed",
-        lambda env, pid, version, notes=None: calls.setdefault("distributed", []).append(
-            (pid, notes)
-        ),
-    )
-    monkeypatch.setattr(
-        dist,
-        "write_misrouted",
-        lambda env, pid, reason, version: calls.setdefault("misrouted", []).append((pid, reason)),
-    )
-
-
-def test_apply_replaces_a_changed_section_and_links_folded_items(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["folded"] == 1
-    assert calls["sections"][0]["delete_block_ids"] == ["b1"]
-    assert calls["sections"][0]["after_block_id"] == "h1"
-    assert calls["relations"] == ["p-a"]
-    assert calls["distributed"] == [("p-a", None)]
-
-
-def test_apply_fills_the_empty_anchor_on_a_first_time_build(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# ",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("", "anchor")], calls=calls)
-    dist.apply(env, target="Page A", version="v")
-    assert calls["headings"] == [("anchor", "Workouts")]
-    assert calls["sections"][0]["after_block_id"] == "anchor"
-
-
-def test_apply_marks_a_dropped_item_misrouted_without_a_relation(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new",
-        proposal={"folded": [], "dropped": [{"source_id": "a", "reason": "meal prep"}]},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["misrouted"] == 1
-    assert calls["misrouted"] == [("p-a", "meal prep")]
-    assert "relations" not in calls
-
-
-def test_apply_passes_a_missing_drop_reason_through_as_none(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new",
-        proposal={"folded": [], "dropped": [{"source_id": "a", "reason": None}]},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["misrouted"] == 1
-    assert calls["misrouted"] == [("p-a", None)]
-
-
-def test_apply_leaves_an_item_in_no_trailer_list_routed(tmp_path, monkeypatch):
-    """An item the model never accounted for must not be marked done: its content is not on
-    the page, so marking it Distributed would strand it with no relation and no next run."""
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["unaccounted"] == 1 and counts["skipped"] == 0
-    assert [page_id for page_id, _ in calls["distributed"]] == ["p-a"]
-    assert calls["relations"] == ["p-a"]
-
-
-def test_apply_marks_a_skipped_item_distributed_with_its_stated_reason(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={
-            "folded": ["a"],
-            "dropped": [],
-            "skipped": [{"source_id": "b", "reason": "same cue as the entry above"}],
-        },
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["skipped"] == 1 and counts["unaccounted"] == 0
-    assert ("p-b", "same cue as the entry above") in calls["distributed"]
-    assert calls["relations"] == ["p-a"]
-
-
-def test_apply_falls_back_to_the_skip_note_when_a_skipped_item_gives_no_reason(
-    tmp_path, monkeypatch
-):
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": [], "skipped": [{"source_id": "b"}]},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    dist.apply(env, target="Page A", version="v")
-    assert ("p-b", "no new information — already covered on the page") in calls["distributed"]
-
-
-def test_apply_writes_no_item_state_when_a_section_write_fails(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    monkeypatch.setattr(
-        dist,
-        "replace_section_blocks",
-        lambda env, pid, **kw: (_ for _ in ()).throw(RuntimeError("notion down")),
-    )
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.apply(env, target="Page A", version="v")
-    assert "relations" not in calls and "distributed" not in calls
-
-
-def test_apply_aborts_when_the_page_changed_since_prepare(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("someone edited this", "b1")], calls=calls)
-    with pytest.raises(RuntimeError, match="changed since prepare"):
-        dist.apply(env, target="Page A", version="v")
-    assert calls == {}
-
-
-def test_apply_ignores_an_invented_source_id(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, _ = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a", "ghost"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("Workouts"), _bullet("old", "b1")], calls=calls)
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["unknown"] == 1 and counts["folded"] == 1
 
 
 def _read_block(bid, btype, text="", *, has_children=False):
@@ -740,7 +218,6 @@ class _FakePage:
         "set_heading_text",
         "set_knowledge_relation",
         "write_distributed",
-        "write_misrouted",
     }
 
     def __init__(self, blocks, *, fail_on_replace=False):
@@ -795,570 +272,10 @@ class _FakePage:
     def write_distributed(self, env, pid, version, notes=None):
         self.log.append(("write_distributed", pid, notes))
 
-    def write_misrouted(self, env, pid, reason, version):
-        self.log.append(("write_misrouted", pid, reason))
-
-
-def _stage_for(tmp_path, page, *, items, proposed_md, proposal):
-    return _staged(
-        tmp_path,
-        items=items,
-        current_md=page.render(),
-        proposed_md=proposed_md,
-        proposal=proposal,
-    )
-
-
-def test_apply_replaces_one_section_keeps_the_other_and_appends_last(tmp_path, monkeypatch):
-    page = _FakePage(
-        [
-            {"id": "toc", "type": "table_of_contents", "has_children": False},
-            _read_block("qa", "heading_2", "🔗 Quick Access"),
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "x old"),
-            _read_block("hy", "heading_1", "Y"),
-            _read_block("by", "bulleted_list_item", "y keep"),
-        ]
-    ).patch(monkeypatch)
-    proposed = "# X\n- x old, now merged\n🔗 [t-a](https://ig/a)\n# Y\n- y keep\n# Z\n- z one"
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md=proposed,
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    dist.apply(env, target="Page A", version="v")
-    assert page.render() == proposed
-    assert {"toc", "qa", "hx", "hy", "by"} <= set(page.ids())
-    assert "bx" not in page.ids()
-
-
-def test_apply_first_time_build_fills_the_anchor_and_keeps_template_furniture(
-    tmp_path, monkeypatch
-):
-    page = _FakePage(
-        [
-            _read_block("anchor", "heading_1"),
-            _read_block("dv", "divider"),
-            _read_block("ep", "paragraph"),
-        ]
-    ).patch(monkeypatch)
-    proposed = "# S1\n- one\n🔗 [t-a](https://ig/a)\n# S2\n- two"
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md=proposed,
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    dist.apply(env, target="Page A", version="v")
-    assert page.blocks[0]["id"] == "anchor"
-    assert page.render().startswith("# S1\n- one\n🔗 [t-a](https://ig/a)\n# S2\n- two")
-    assert "dv" in page.ids() and "ep" in page.ids()
-    assert ("set_heading_text", "anchor", "S1") in page.log
-
-
-def test_apply_appends_after_the_page_tail_despite_a_stray_empty_heading(tmp_path, monkeypatch):
-    page = _FakePage(
-        [
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "x"),
-            _read_block("stray", "heading_1"),
-            _read_block("hy", "heading_1", "Y"),
-            _read_block("by", "bulleted_list_item", "y"),
-        ]
-    ).patch(monkeypatch)
-    proposed = "# X\n- x\n# \n# Y\n- y\n# Z\n- z\n🔗 [t-a](https://ig/a)"
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md=proposed,
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    dist.apply(env, target="Page A", version="v")
-    assert page.render() == proposed
-    assert not any(entry[0] == "set_heading_text" for entry in page.log)
-
-
-@pytest.mark.parametrize(
-    "bad_block, rendered, kind",
-    [
-        (_read_block("ny", "numbered_list_item", "hidden"), "", "numbered_list_item"),
-        (
-            _read_block("cy", "bulleted_list_item", "parent", has_children=True),
-            "- parent",
-            "has_children",
-        ),
-    ],
-)
-def test_apply_refuses_to_replace_a_section_holding_unshowable_blocks(
-    tmp_path, monkeypatch, bad_block, rendered, kind
-):
-    page = _FakePage(
-        [
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "x"),
-            _read_block("hy", "heading_1", "Y"),
-            bad_block,
-        ]
-    ).patch(monkeypatch)
-    assert page.render() == ("# X\n- x\n# Y\n" + rendered if rendered else "# X\n- x\n# Y")
-    env, d = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md="# X\n- x\n- x2\n🔗 [t-a](https://ig/a)\n# Y\n"
-        + (rendered + "\n" if rendered else "")
-        + "- y2",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    with pytest.raises(RuntimeError, match=rf"section 'Y' holds blocks .*{kind}") as exc:
-        dist.apply(env, target="Page A", version="v")
-    assert "'X'" not in str(exc.value)
-    assert page.writes() == []
-    assert (d / "batch.json").exists()
-
-
-def test_apply_replace_keeps_dividers_and_empty_paragraphs(tmp_path, monkeypatch):
-    page = _FakePage(
-        [
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "x old"),
-            _read_block("px", "paragraph", "prose old"),
-            _read_block("dv", "divider"),
-            _read_block("ep", "paragraph"),
-        ]
-    ).patch(monkeypatch)
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md="# X\n- x old\nprose old\n- x new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    dist.apply(env, target="Page A", version="v")
-    assert ("replace_section_blocks", "hx", ["bx", "px"]) in page.log
-    assert "dv" in page.ids() and "ep" in page.ids()
-
-
-def test_apply_links_only_folded_items_whose_link_landed(tmp_path, monkeypatch):
-    page = _FakePage(
-        [_read_block("hx", "heading_1", "X"), _read_block("bx", "bulleted_list_item", "old")]
-    ).patch(monkeypatch)
-    no_link = _item("c", ["fitness-workouts"])
-    no_link["ig_link"] = None
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["fitness-workouts"]), no_link]
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=items,
-        proposed_md="# X\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a", "b", "c"], "dropped": []},
-    )
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts == {
-        "folded": 1,
-        "skipped": 0,
-        "misrouted": 0,
-        "unknown": 0,
-        "unverified": 2,
-        "unaccounted": 0,
-    }
-    item_writes = [e for e in page.writes() if e[0] != "replace_section_blocks"]
-    assert item_writes == [
-        ("set_knowledge_relation", "p-a", "kp"),
-        ("write_distributed", "p-a", None),
-    ]
-
-
-def test_apply_resumes_item_writes_when_the_proposal_is_already_on_the_page(tmp_path, monkeypatch):
-    proposed = "# X\n- old, now merged\n🔗 [t-a](https://ig/a)\n# Z\n- z"
-    page = _FakePage(
-        [
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "old, now merged"),
-            _read_block("dv", "divider"),
-            _read_block("ep", "paragraph"),
-            _read_block("nx", "numbered_list_item", "invisible"),
-            _read_block("hz", "heading_1", "Z"),
-            _read_block("bz", "bulleted_list_item", "z"),
-        ]
-    ).patch(monkeypatch)
-    page.blocks.insert(
-        2, _to_read_shape(dist.markdown_to_blocks("🔗 [t-a](https://ig/a)")[0], "lk")
-    )
-    env, d = _staged(
-        tmp_path,
-        items=[_item("a", ["fitness-workouts"])],
-        current_md="# X\n- old",
-        proposed_md=proposed,
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    assert page.render() != "# X\n- old"
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts["folded"] == 1
-    assert page.writes() == [
-        ("set_knowledge_relation", "p-a", "kp"),
-        ("write_distributed", "p-a", None),
-    ]
-    for name in ("batch.json", "current.md", "proposed.md", "proposal.json"):
-        assert not (d / name).exists()
-
-
-def test_apply_removes_staged_files_only_after_success(tmp_path, monkeypatch):
-    blocks = [_read_block("hx", "heading_1", "X"), _read_block("bx", "bulleted_list_item", "old")]
-    staged = ("batch.json", "current.md", "proposed.md", "proposal.json")
-    kwargs = dict(
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md="# X\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-
-    failing = _FakePage(blocks, fail_on_replace=True).patch(monkeypatch)
-    env, d = _stage_for(tmp_path, failing, **kwargs)
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.apply(env, target="Page A", version="v")
-    assert all((d / name).exists() for name in staged)
-
-    _FakePage(blocks).patch(monkeypatch)
-    dist.apply(env, target="Page A", version="v")
-    assert not any((d / name).exists() for name in staged)
-
-
-def test_apply_refuses_when_nothing_is_staged(tmp_path, monkeypatch):
-    page = _FakePage([_read_block("hx", "heading_1", "X")]).patch(monkeypatch)
-    with pytest.raises(
-        RuntimeError, match=re.escape("distribute.apply: nothing staged for 'Page A'")
-    ):
-        dist.apply(_env(tmp_path), target="Page A", version="v")
-    assert page.writes() == []
-
-
-def test_apply_refuses_text_before_the_first_heading(tmp_path, monkeypatch):
-    page = _FakePage(
-        [_read_block("hx", "heading_1", "X"), _read_block("bx", "bulleted_list_item", "old")]
-    ).patch(monkeypatch)
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md="an orphan intro line\n# X\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    with pytest.raises(RuntimeError, match="before its first heading"):
-        dist.apply(env, target="Page A", version="v")
-    assert page.writes() == []
-
-
-def test_apply_resumes_after_a_partial_failure_despite_indentation_and_trailing_space(
-    tmp_path, monkeypatch
-):
-    page = _FakePage(
-        [_read_block("hx", "heading_1", "X"), _read_block("bx", "bulleted_list_item", "old")]
-    ).patch(monkeypatch)
-    # A hand-editable indented sub-bullet and a trailing space: markdown_to_blocks flattens
-    # and strips both on the real write, so the raw text never reappears on the live page.
-    proposed = "# X\n- old\n- parent\n  - child\n- item \n🔗 [t-a](https://ig/a)\n🔗 [t-b](https://ig/b)"
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["fitness-workouts"])]
-    env, d = _stage_for(
-        tmp_path,
-        page,
-        items=items,
-        proposed_md=proposed,
-        proposal={"folded": ["a", "b"], "dropped": []},
-    )
-
-    real_relation = page.set_knowledge_relation
-
-    def _fail_on_b(env, pid, kp):
-        if pid == "p-b":
-            raise RuntimeError("notion down")
-        return real_relation(env, pid, kp)
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", _fail_on_b)
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.apply(env, target="Page A", version="v")
-    assert (d / "batch.json").exists()
-    assert any(entry[0] == "replace_section_blocks" for entry in page.log)
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", real_relation)
-    before = len(page.log)
-    counts = dist.apply(env, target="Page A", version="v")
-    resumed = page.log[before:]
-    assert not any(entry[0] in ("replace_section_blocks", "set_heading_text") for entry in resumed)
-    assert counts["folded"] == 2
-    relation_pids = {e[1] for e in page.log if e[0] == "set_knowledge_relation"}
-    distributed_pids = {e[1] for e in page.log if e[0] == "write_distributed"}
-    assert {"p-a", "p-b"} <= relation_pids
-    assert {"p-a", "p-b"} <= distributed_pids
-    for name in ("batch.json", "current.md", "proposed.md", "proposal.json"):
-        assert not (d / name).exists()
-
-
-def test_apply_resumes_after_a_partial_failure_when_an_untouched_section_was_deleted(
-    tmp_path, monkeypatch
-):
-    page = _FakePage(
-        [
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "old"),
-            _read_block("hy", "heading_1", "Y"),
-            _read_block("by", "bulleted_list_item", "y keep"),
-        ]
-    ).patch(monkeypatch)
-    # The reviewer hand-edited proposed.md and dropped the untouched "Y" section entirely;
-    # plan_sections leaves a section the proposal omits alone, so Y stays on the page.
-    proposed = "# X\n- old, now merged\n🔗 [t-a](https://ig/a)"
-    env, d = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md=proposed,
-        proposal={"folded": ["a"], "dropped": []},
-    )
-
-    def _always_fail(env, pid, kp):
-        raise RuntimeError("notion down")
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", _always_fail)
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.apply(env, target="Page A", version="v")
-    assert (d / "batch.json").exists()
-    assert page.render() == "# X\n- old, now merged\n🔗 [t-a](https://ig/a)\n# Y\n- y keep"
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", page.set_knowledge_relation)
-    before = len(page.log)
-    counts = dist.apply(env, target="Page A", version="v")
-    resumed = page.log[before:]
-    assert not any(entry[0] in ("replace_section_blocks", "set_heading_text") for entry in resumed)
-    assert counts["folded"] == 1
-    for name in ("batch.json", "current.md", "proposed.md", "proposal.json"):
-        assert not (d / name).exists()
-
-
-def test_apply_refuses_when_prepared_but_not_filled(tmp_path, monkeypatch):
-    page = _FakePage([_read_block("hx", "heading_1", "X")]).patch(monkeypatch)
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    (d / "batch.json").write_text(
-        json.dumps({"target": "Page A", "page_id": "kp", "items": []}), encoding="utf-8"
-    )
-    (d / "current.md").write_text("# X", encoding="utf-8")
-    with pytest.raises(
-        RuntimeError, match=re.escape("distribute.apply: 'Page A' is prepared but not filled")
-    ):
-        dist.apply(env, target="Page A", version="v")
-    assert page.writes() == []
-
-
-def test_apply_does_not_verify_a_folded_item_whose_link_is_only_a_url_prefix(tmp_path, monkeypatch):
-    page = _FakePage(
-        [_read_block("hx", "heading_1", "X"), _read_block("bx", "bulleted_list_item", "old")]
-    ).patch(monkeypatch)
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=[_item("a", ["fitness-workouts"])],
-        proposed_md="# X\n- old\n- new\n🔗 [x](https://ig/ab)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    counts = dist.apply(env, target="Page A", version="v")
-    assert counts == {
-        "folded": 0,
-        "skipped": 0,
-        "misrouted": 0,
-        "unknown": 0,
-        "unverified": 1,
-        "unaccounted": 0,
-    }
-    writes = page.writes()
-    assert len(writes) == 1 and writes[0][0] == "replace_section_blocks"
-
-
-def test_apply_resumes_with_untouched_section_having_trailing_space(tmp_path, monkeypatch):
-    # An untouched section Y with trailing whitespace on its bullet ("y keep ") is stored
-    # in the fake page's read shape. The proposal replaces X only and folds one item.
-    # Resume detection must normalize both live and expected through the write/read path
-    # so trailing space (stripped by markdown_to_blocks) doesn't cause a false stale-page error.
-    page = _FakePage(
-        [
-            _read_block("hx", "heading_1", "X"),
-            _read_block("bx", "bulleted_list_item", "x old"),
-            _read_block("hy", "heading_1", "Y"),
-            _read_block("by", "bulleted_list_item", "y keep "),  # trailing space
-        ]
-    ).patch(monkeypatch)
-    proposed = "# X\n- x old, now merged\n🔗 [t-a](https://ig/a)\n# Y\n- y keep "
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _stage_for(
-        tmp_path,
-        page,
-        items=items,
-        proposed_md=proposed,
-        proposal={"folded": ["a"], "dropped": []},
-    )
-
-    real_relation = page.set_knowledge_relation
-
-    def _fail_on_a(env, pid, kp):
-        if pid == "p-a":
-            raise RuntimeError("relation write failed")
-        return real_relation(env, pid, kp)
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", _fail_on_a)
-    with pytest.raises(RuntimeError, match="relation write failed"):
-        dist.apply(env, target="Page A", version="v")
-    assert (d / "batch.json").exists()
-    assert any(entry[0] == "replace_section_blocks" for entry in page.log)
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", real_relation)
-    before = len(page.log)
-    counts = dist.apply(env, target="Page A", version="v")
-    resumed = page.log[before:]
-    assert not any(entry[0] in ("replace_section_blocks", "set_heading_text") for entry in resumed)
-    assert counts["folded"] == 1
-    relation_pids = {e[1] for e in page.log if e[0] == "set_knowledge_relation"}
-    distributed_pids = {e[1] for e in page.log if e[0] == "write_distributed"}
-    assert "p-a" in relation_pids
-    assert "p-a" in distributed_pids
-    for name in ("batch.json", "current.md", "proposed.md", "proposal.json"):
-        assert not (d / name).exists()
-
-
-def test_apply_logs_the_unverified_warning_even_when_a_linked_write_raises(
-    tmp_path, monkeypatch, caplog
-):
-    page = _FakePage(
-        [_read_block("hx", "heading_1", "X"), _read_block("bx", "bulleted_list_item", "old")]
-    ).patch(monkeypatch)
-    # "a" is folded and linked (its link lands on the applied body); "b" is folded but
-    # unverified (no link on the page). set_knowledge_relation fails for every linked item,
-    # so apply raises during the item-write phase — the unverified warning, logged right
-    # after classification, must already be on record by then.
-    items = [_item("a", ["fitness-workouts"]), _item("b", ["fitness-workouts"])]
-    env, _ = _stage_for(
-        tmp_path,
-        page,
-        items=items,
-        proposed_md="# X\n- old\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a", "b"], "dropped": []},
-    )
-
-    def _always_fail(env, pid, kp):
-        raise RuntimeError("notion down")
-
-    monkeypatch.setattr(dist, "set_knowledge_relation", _always_fail)
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.apply(env, target="Page A", version="v")
-    assert any(
-        "folded b but its link is not on the page" in record.message for record in caplog.records
-    )
-
 
 # ---------------------------------------------------------------------------
 # preview
 # ---------------------------------------------------------------------------
-
-
-def test_preview_classifies_sections_and_items(tmp_path, monkeypatch):
-    items = [
-        _item("a", ["fitness-workouts"], title="Folded linked"),
-        _item("b", ["fitness-workouts"], title="Folded no link"),
-        _item("c", ["fitness-workouts"], title="Dropped with reason"),
-        _item("d", ["fitness-workouts"], title="Dropped no reason"),
-        _item("e", ["fitness-workouts"], title="Unmentioned"),
-    ]
-    current_md = "# Workouts\n- old\n# Mobility\n- keep"
-    proposed_md = "# Workouts\n- new\n🔗 [Folded linked](https://ig/a)\n# New Topic\n- fresh"
-    proposal = {
-        "folded": ["a", "b"],
-        "dropped": [
-            {"source_id": "c", "reason": "off topic"},
-            {"source_id": "d", "reason": None},
-        ],
-    }
-    env, d = _staged(
-        tmp_path, items=items, current_md=current_md, proposed_md=proposed_md, proposal=proposal
-    )
-    result = dist.preview(env, target="Page A")
-
-    assert [(s.heading, s.action) for s in result.sections] == [
-        ("Workouts", "replace"),
-        ("New Topic", "append"),
-    ]
-    assert [(s.added, s.removed) for s in result.sections] == [(2, 1), (1, 0)]
-    assert result.folded == [("a", "Folded linked")]
-    assert result.unverified == [("b", "Folded no link")]
-    assert result.dropped == [
-        ("c", "Dropped with reason", "off topic"),
-        ("d", "Dropped no reason", None),
-    ]
-    assert result.unmentioned == [("e", "Unmentioned")]
-    assert "Workouts" in result.diff_text
-
-
-def test_preview_no_section_changes_yields_empty_sections(tmp_path, monkeypatch):
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- old",
-        proposal={"folded": [], "dropped": []},
-    )
-    result = dist.preview(env, target="Page A")
-    assert result.sections == []
-
-
-def test_preview_raises_when_nothing_staged(tmp_path):
-    with pytest.raises(
-        RuntimeError, match=re.escape("distribute.apply: nothing staged for 'Page A'")
-    ):
-        dist.preview(_env(tmp_path), target="Page A")
-
-
-def test_preview_raises_when_prepared_but_not_filled(tmp_path):
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    (d / "batch.json").write_text(
-        json.dumps({"target": "Page A", "page_id": "kp", "items": []}), encoding="utf-8"
-    )
-    (d / "current.md").write_text("# X", encoding="utf-8")
-    with pytest.raises(
-        RuntimeError, match=re.escape("distribute.apply: 'Page A' is prepared but not filled")
-    ):
-        dist.preview(env, target="Page A")
-
-
-def test_preview_makes_no_adapter_calls(tmp_path, monkeypatch):
-    for name in (
-        "get_knowledge_page",
-        "get_page_blocks",
-        "query_routed_for_target",
-        "replace_section_blocks",
-        "set_heading_text",
-        "set_knowledge_relation",
-        "write_distributed",
-        "write_misrouted",
-    ):
-        monkeypatch.setattr(
-            dist,
-            name,
-            lambda *a, _name=name, **k: (_ for _ in ()).throw(
-                AssertionError(f"{_name} must not be called by preview")
-            ),
-        )
-    items = [_item("a", ["fitness-workouts"])]
-    env, d = _staged(
-        tmp_path,
-        items=items,
-        current_md="# Workouts\n- old",
-        proposed_md="# Workouts\n- new\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    dist.preview(env, target="Page A")
 
 
 class _RebuildPage(_FakePage):
@@ -1842,188 +759,6 @@ def test_rebuild_reraises_fresh_read_template_error_with_rebuild_wording(tmp_pat
     assert page.items["folded"]["status"] == "Tagged"
 
 
-
-
-
-
-
-
-def test_section_list_marks_a_read_only_heading():
-    out = dist._section_list("# Curated\n- a\n# Plain\n- b", read_only=["Curated"])
-    assert "- Curated  [READ-ONLY — hand-made; never return this section]" in out
-    assert "- Plain" in out and "Plain  [READ-ONLY" not in out
-
-
-def test_numbering_hint_names_the_next_number_on_a_numbered_page():
-    """Four of the six append-only pages number their headings, so an appended section needs
-    the next number or it reads as a different author."""
-    hint = dist._numbering_hint("# 1 Fonts\n- a\n# 2 Colour\n- b")
-    assert "mirror" in hint and "3" in hint
-
-
-def test_numbering_hint_still_says_not_to_number_an_unnumbered_page():
-    assert "do not add numbers" in dist._numbering_hint("# Fonts\n- a")
-
-
-
-
-def test_prompt_forbids_returning_a_read_only_section():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "READ-ONLY" in text
-    assert "never return that section" in text
-
-
-def test_prompt_tells_the_model_to_add_a_new_section_instead():
-    from pathlib import Path
-
-    text = Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8")
-    assert "Fold those items into a NEW `#` section instead." in text
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_lost_lines_flags_line_dropped_from_replaced_section():
-    assert dist._lost_lines("# A\n- one\n- two", "# A\n- one\n- three") == [("A", "- two")]
-
-
-def test_lost_lines_silent_when_lines_kept():
-    assert dist._lost_lines("# A\n- one\n- two", "# A\n- one\n- two\n- three") == []
-
-
-def test_lost_lines_ignores_blank_line_changes():
-    assert dist._lost_lines("# A\n- one\n\n- two", "# A\n- one\n- two\n- three") == []
-
-
-def test_lost_lines_ignores_trailing_whitespace():
-    assert dist._lost_lines("# A\n- one\n- two ", "# A\n- one\n- two\n- three") == []
-
-
-def test_lost_lines_ignores_new_sections():
-    assert dist._lost_lines("# A\n- one", "# A\n- one\n# B\n- new") == []
-
-
-def test_lost_lines_counts_line_moved_to_other_section():
-    current = "# A\n- one\n- two\n# B\n- b"
-    proposed = "# A\n- one\n# B\n- b\n- two"
-    assert dist._lost_lines(current, proposed) == [("A", "- two")]
-
-
-def test_lost_lines_keeps_a_merge_that_appends_text_and_links():
-    current = "# A\n- tip X 🔗 [a](https://ig/a)"
-    proposed = "# A\n- tip X, plus Y 🔗 [a](https://ig/a) · [b](https://ig/b)"
-    assert dist._lost_lines(current, proposed) == []
-
-
-def test_lost_lines_flags_a_reworded_line():
-    assert dist._lost_lines("# A\n- tip X", "# A\n- tip Z") == [("A", "- tip X")]
-
-
-def test_lost_lines_flags_a_links_only_line_whose_url_vanished():
-    current = "# A\n- tip\n🔗 [a](https://ig/a)"
-    assert dist._lost_lines(current, "# A\n- tip") == [("A", "🔗 [a](https://ig/a)")]
-
-
-def test_lost_lines_keeps_a_links_only_line_whose_url_moved_into_an_entry():
-    current = "# A\n- tip\n🎬 **Watch:** [a](https://ig/a)"
-    proposed = "# A\n- tip 🎬 **Watch:** [a](https://ig/a)"
-    assert dist._lost_lines(current, proposed) == []
-
-
-def test_lost_lines_keeps_a_merge_that_changes_end_punctuation():
-    current = "# A\n- Use Canva for thumbnails."
-    proposed = "# A\n- Use Canva for thumbnails, or Figma for layouts. 🔗 [b](https://ig/b)"
-    assert dist._lost_lines(current, proposed) == []
-
-
-def test_lost_lines_keeps_a_line_whose_bold_marker_moved():
-    assert dist._lost_lines("# A\n- **Tip:** use X", "# A\n- **Tip**: use X daily") == []
-
-
-def test_lost_lines_flags_a_dropped_word_hidden_inside_a_longer_word():
-    assert dist._lost_lines("# A\n- AI\n- x", "# A\n- TRAINing\n- x") == [("A", "- AI")]
-
-
-def test_lost_lines_flags_an_inline_link_dropped_from_kept_prose():
-    current = "# A\n- Mock it up first, see the [guide](https://figma.com/guide)"
-    proposed = "# A\n- Mock it up first, see the"
-    assert dist._lost_lines(current, proposed) == [
-        ("A", "- Mock it up first, see the [guide](https://figma.com/guide)")
-    ]
-
-
-def test_lost_lines_flags_an_inline_link_whose_text_changed():
-    current = "# A\n- Mock it up in [Figma](https://figma.com) first"
-    proposed = "# A\n- Mock it up in [Sketch](https://figma.com) first"
-    assert dist._lost_lines(current, proposed) == [
-        ("A", "- Mock it up in [Figma](https://figma.com) first")
-    ]
-
-
-def test_lost_lines_keeps_an_inline_link_inside_a_merged_entry():
-    current = "# A\n- Mock it up in [Figma](https://figma.com) first"
-    proposed = (
-        "# A\n- Mock it up in [Figma](https://figma.com) first, then test 🔗 [b](https://ig/b)"
-    )
-    assert dist._lost_lines(current, proposed) == []
-
-
-def test_lost_lines_keeps_a_renumbered_line():
-    current = "# A\n1. Prep the board\n2. Sand it"
-    proposed = "# A\n1. Measure twice\n2. Prep the board\n3. Sand it"
-    assert dist._lost_lines(current, proposed) == []
-
-
-def test_lost_lines_keeps_a_renumbered_dotted_paragraph():
-    assert dist._lost_lines("# A\n3.2 Pricing tiers", "# A\n3.1 Intro\n3.3 Pricing tiers") == []
-
-
-def test_lost_lines_still_flags_a_dropped_leading_number_that_is_content():
-    assert dist._lost_lines("# A\n- 2024 was big", "# A\n- was big") == [("A", "- 2024 was big")]
-
-
-def test_preview_reports_lost_lines(tmp_path):
-    env, _ = _staged(
-        tmp_path,
-        items=[_item("a", ["fitness-workouts"])],
-        current_md="# A\n- one\n- two",
-        proposed_md="# A\n- one\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    assert dist.preview(env, target="Page A").lost_lines == [("A", "- two")]
-
-
-def test_apply_refuses_on_lost_lines_without_writing(tmp_path, monkeypatch):
-    env, d = _staged(
-        tmp_path,
-        items=[_item("a", ["fitness-workouts"])],
-        current_md="# A\n- one\n- two",
-        proposed_md="# A\n- one\n🔗 [t-a](https://ig/a)",
-        proposal={"folded": ["a"], "dropped": []},
-    )
-    calls = {}
-    _patch_apply(monkeypatch, [_h1("A"), _bullet("one", "b1"), _bullet("two", "b2")], calls=calls)
-    with pytest.raises(RuntimeError, match="1 line") as exc:
-        dist.apply(env, target="Page A", version="v")
-    assert "proposed.md" in str(exc.value)
-    assert calls == {}
-
-
 # ---- prepare and fill on the block tree ------------------------------------------------------
 
 from insta_save import kb_tree  # noqa: E402
@@ -2398,3 +1133,315 @@ def test_prompt_files_carry_every_slot_and_rule():
 def test_template_substitution_is_one_pass():
     out = dist._fill_template("{page} then {items}", {"page": "{items}", "items": "X"})
     assert out == "{items} then X"
+
+
+# ---- apply on the block tree -----------------------------------------------------------------
+
+
+class _Live:
+    """A live Knowledge page the fake adapters read and write, recording the call order."""
+
+    def __init__(self, blocks):
+        self.blocks = copy.deepcopy(blocks)
+        self.events = []
+        self.related = []
+        self.distributed = []
+        self.trashed = []
+        self.fail_trash = False
+        self.corrupt_appends = False
+        self._n = 0
+
+    def _find(self, bid, blocks=None):
+        for block in self.blocks if blocks is None else blocks:
+            if block["id"] == bid:
+                return block, (self.blocks if blocks is None else blocks)
+            found = self._find(bid, block.get("children", []))
+            if found:
+                return found
+        return None
+
+    def _as_read(self, block):
+        self._n += 1
+        body = dict(block[block["type"]])
+        kids = body.pop("children", [])
+        read = {"id": f"n{self._n}", "type": block["type"], block["type"]: body}
+        if self.corrupt_appends and "rich_text" in body:
+            body["rich_text"] = [{"type": "text", "text": {"content": "garbled"}}]
+        if kids:
+            read["children"] = [self._as_read(k) for k in kids]
+        return read
+
+    def get_blocks_deep(self, env, pid):
+        self.events.append("read")
+        return copy.deepcopy(self.blocks)
+
+    def append_children(self, env, parent_id, blocks, *, after=None):
+        self.events.append("append")
+        siblings = (
+            self.blocks
+            if parent_id == "kp"
+            else self._find(parent_id)[0].setdefault("children", [])
+        )
+        index = (
+            len(siblings)
+            if after is None
+            else next(i for i, b in enumerate(siblings) if b["id"] == after) + 1
+        )
+        made = [self._as_read(b) for b in blocks]
+        siblings[index:index] = made
+        return [m["id"] for m in made]
+
+    def update_rich_text(self, env, block_id, block_type, rich_text):
+        self.events.append("update")
+        block = self._find(block_id)[0]
+        block[block_type]["rich_text"] = rich_text
+
+    def trash_blocks(self, env, ids):
+        self.events.append("trash")
+        if self.fail_trash:
+            raise RuntimeError("trash failed")
+        for bid in ids:
+            block, siblings = self._find(bid)
+            siblings.remove(block)
+            self.trashed.append(bid)
+
+    def install(self, monkeypatch):
+        monkeypatch.setattr(dist, "get_blocks_deep", self.get_blocks_deep)
+        monkeypatch.setattr(dist, "append_children", self.append_children)
+        monkeypatch.setattr(dist, "update_rich_text", self.update_rich_text)
+        monkeypatch.setattr(dist, "trash_blocks", self.trash_blocks)
+        monkeypatch.setattr(
+            dist, "set_knowledge_relation", lambda env, pid, kp: self._rec("relation", pid)
+        )
+        monkeypatch.setattr(
+            dist,
+            "write_distributed",
+            lambda env, pid, version, notes=None: self.distributed.append((pid, notes))
+            or self.events.append("distributed"),
+        )
+        monkeypatch.setattr(
+            dist, "add_page_action", lambda env, pid, value: self._rec("action", value) or True
+        )
+
+    def _rec(self, kind, value):
+        self.events.append(kind)
+        if kind == "relation":
+            self.related.append(value)
+
+
+OLD_ITEM = {
+    "page_id": "p-old",
+    "source_id": "old",
+    "title": "t-old",
+    "summary": "s",
+    "ig_link": FOLDED,
+}
+TO_TABLE = {
+    "tables": [
+        {
+            "under": "h1",
+            "after": None,
+            "columns": ["Name", "IG link"],
+            "rows": [{"from": "e1", "cells": ["Old entry"]}],
+        }
+    ],
+    "widen": [],
+}
+
+
+def _stage_proposal(tmp_path, *, ops, items, skipped=(), tables=None, page_items=(OLD_ITEM,)):
+    env, d = _stage(tmp_path, items=items, page_items=page_items)
+    proposal = {
+        "ops": ops,
+        "skipped": list(skipped),
+        "tables": tables or {"tables": [], "widen": []},
+    }
+    (d / "proposal.json").write_text(json.dumps(proposal), encoding="utf-8")
+    return env, d
+
+
+def _live(monkeypatch):
+    live = _Live(_page_blocks())
+    live.install(monkeypatch)
+    return live
+
+
+def _apply(env):
+    return dist.apply(env, target="Page A", version="v")
+
+
+def test_apply_appends_then_verifies_then_trashes(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)], tables=TO_TABLE
+    )
+    live = _live(monkeypatch)
+    out = _apply(env)
+    assert live.events == [
+        "read",
+        "append",
+        "read",
+        "trash",
+        "relation",
+        "distributed",
+        "action",
+    ]
+    assert live.trashed == ["e1"] and live.related == ["p-a"]
+    assert out == {
+        "placed": 1,
+        "skipped": 0,
+        "unverified": 0,
+        "unaccounted": 0,
+        "inbox_added": True,
+    }
+    assert [b["type"] for b in live.blocks] == ["heading_1", "bulleted_list_item"] * 1 + [
+        "bulleted_list_item",
+        "table",
+    ]
+
+
+def test_apply_stops_before_trash_on_verify_mismatch(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)], tables=TO_TABLE
+    )
+    live = _live(monkeypatch)
+    live.corrupt_appends = True
+    with pytest.raises(RuntimeError, match="verify"):
+        _apply(env)
+    assert "trash" not in live.events and live.related == [] and live.trashed == []
+
+
+def test_apply_refuses_when_live_tree_changed(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)])
+    live = _live(monkeypatch)
+    live.blocks[1]["bulleted_list_item"]["rich_text"] = [_span("edited by hand")]
+    with pytest.raises(RuntimeError, match="changed since prepare"):
+        _apply(env)
+    assert "append" not in live.events
+
+
+def test_apply_resumes_when_proposal_already_on_page(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)], tables=TO_TABLE
+    )
+    live = _live(monkeypatch)
+    live.fail_trash = True
+    with pytest.raises(RuntimeError, match="trash failed"):
+        _apply(env)
+    appended = live.events.count("append")
+    live.fail_trash = False
+    live.events.clear()
+    out = _apply(env)
+    assert "append" not in live.events and live.trashed == ["e1"] and appended == 1
+    assert out["placed"] == 1
+
+
+def test_apply_never_writes_misrouted(tmp_path, monkeypatch):
+    assert not hasattr(dist, "write_misrouted")
+
+
+def test_apply_stamps_inbox_once_and_only_when_something_was_placed(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path,
+        ops=[_place("a"), _place("b")],
+        items=[_routed("a", REEL_A), _routed("b", REEL_B)],
+    )
+    live = _live(monkeypatch)
+    assert _apply(env)["inbox_added"] and live.events.count("action") == 1
+
+    env2, _ = _stage_proposal(
+        tmp_path / "second",
+        ops=[],
+        items=[_routed("a", REEL_A)],
+        skipped=[{"id": "a", "reason": "already covered"}],
+    )
+    live2 = _live(monkeypatch)
+    out = _apply(env2)
+    assert out["skipped"] == 1 and not out["inbox_added"] and "action" not in live2.events
+    assert live2.distributed == [("p-a", "already covered")] and live2.related == []
+
+
+def test_apply_relation_only_for_items_on_the_live_page(tmp_path, monkeypatch):
+    linkless = _routed("b", None)
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a"), _place("b")], items=[_routed("a", REEL_A), linkless]
+    )
+    live = _live(monkeypatch)
+    out = _apply(env)
+    assert live.related == ["p-a"] and out["placed"] == 1 and out["unverified"] == 1
+
+
+def test_apply_leaves_an_item_in_no_op_routed(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A), _routed("b", REEL_B)]
+    )
+    live = _live(monkeypatch)
+    out = _apply(env)
+    assert out["unaccounted"] == 1 and live.related == ["p-a"]
+
+
+def test_apply_refuses_when_the_staged_ops_break_a_guard(tmp_path, monkeypatch):
+    bad = _place("a", points=[{"label": "Cost", "text": "99 dollars"}])
+    env, _ = _stage_proposal(tmp_path, ops=[bad], items=[_routed("a", REEL_A)])
+    live = _live(monkeypatch)
+    with pytest.raises(RuntimeError, match="99"):
+        _apply(env)
+    assert live.events == []
+
+
+def test_apply_removes_staged_files_only_after_success(tmp_path, monkeypatch):
+    env, d = _stage_proposal(tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)])
+    live = _live(monkeypatch)
+    live.corrupt_appends = True
+    with pytest.raises(RuntimeError):
+        _apply(env)
+    assert (d / "proposal.json").exists()
+    live.corrupt_appends = False
+    live.blocks = _page_blocks()
+    _apply(env)
+    assert not (d / "proposal.json").exists()
+
+
+def test_apply_refuses_when_nothing_is_staged_or_not_filled(tmp_path):
+    env = _env(tmp_path)
+    with pytest.raises(RuntimeError, match="nothing staged"):
+        _apply(env)
+    env, d = _stage(tmp_path / "x", items=[_routed("a", REEL_A)])
+    with pytest.raises(RuntimeError, match="not filled"):
+        _apply(env)
+
+
+def test_preview_lists_placed_skipped_and_unplaced_without_touching_notion(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path,
+        ops=[_place("a")],
+        items=[
+            _routed("a", REEL_A),
+            _routed("b", REEL_B),
+            _routed("c", "https://www.instagram.com/reel/CCC/"),
+        ],
+        skipped=[{"id": "b", "reason": "covered"}],
+        tables=TO_TABLE,
+    )
+
+    def boom(*args, **kwargs):
+        raise AssertionError("preview touched Notion")
+
+    for name in (
+        "get_blocks_deep",
+        "append_children",
+        "write_distributed",
+        "set_knowledge_relation",
+    ):
+        monkeypatch.setattr(dist, name, boom)
+    out = dist.preview(env, target="Page A")
+    assert out.placed == [("a", "t-a", "add_entry")]
+    assert out.skipped == [("b", "t-b", "covered")]
+    assert out.unplaced == [("c", "t-c")]
+    assert out.tables == 1 and out.violations == []
+    assert "+- **Lead**" in out.diff_text
+
+
+def test_preview_reports_a_guard_violation(tmp_path):
+    bad = _place("a", points=[{"label": "Cost", "text": "99 dollars"}])
+    env, _ = _stage_proposal(tmp_path, ops=[bad], items=[_routed("a", REEL_A)])
+    assert any("99" in v for v in dist.preview(env, target="Page A").violations)

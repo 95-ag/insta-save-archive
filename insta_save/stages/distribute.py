@@ -1,11 +1,12 @@
-"""Distribute stage — Routed -> Distributed | Misrouted. Folds a routed item's content
-into its target Knowledge-DB page behind a diff review gate.
+"""Distribute stage — Routed -> Distributed. Files a routed item into its target Knowledge-DB
+page behind a review gate.
 
-prepare (deterministic bucketing, no model) -> fill (claude-p consolidation, versioned
-prompt) -> apply (section-level replace, then relations and statuses). Attended only:
-prepare+fill write no page content (the CLI ensures the schema, and prepare marks
-already-related items Distributed), apply is a separate invocation."""
+prepare (read the page as a classified block tree) -> fill (claude-p returns placement ops and a
+table pass; Python applies them to the tree in memory, behind the user-block and fact guards) ->
+apply (append, verify, trash, then relations and statuses). Attended only: prepare+fill write no
+page content (prepare marks already-related items Distributed), apply is a separate invocation."""
 
+import copy
 import difflib
 import json
 import logging
@@ -15,8 +16,10 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from insta_save import kb_ops, kb_tree
+from insta_save import kb_guard, kb_ops, kb_tree
 from insta_save.adapters.notion import (
+    add_page_action,
+    append_children,
     get_blocks_deep,
     get_knowledge_page,
     get_page_blocks,
@@ -29,21 +32,15 @@ from insta_save.adapters.notion import (
     reset_item_to_tagged,
     set_heading_text,
     set_knowledge_relation,
+    trash_blocks,
+    update_rich_text,
     write_distributed,
-    write_misrouted,
 )
 from insta_save.backends import claude_p
 from insta_save.backends.base import TerminalBackendError, is_terminal_error
-from insta_save.backends.sanitize import scrub_fabricated
 from insta_save.kb_guard import load_user_blocks
 from insta_save.kb_tree import build_tree, classify, content_region, tree_from_json, tree_to_json
-from insta_save.markdown_blocks import (
-    blocks_to_markdown,
-    indented_bullets,
-    markdown_to_blocks,
-    merge_sections,
-    split_sections,
-)
+from insta_save.markdown_blocks import blocks_to_markdown
 
 log = logging.getLogger(__name__)
 
@@ -142,135 +139,6 @@ def chunk_buckets(buckets, *, max_items, char_budget) -> list:
     if current:
         chunks.append(current)
     return chunks
-
-
-_FENCE_RE = re.compile(r"```\s*json\s*\n(.*?)\n```", re.S | re.I)
-
-
-def _id_reason_list(raw, field) -> list:
-    """Validate a trailer list of {source_id, reason} objects. `dropped` and `skipped` share
-    the shape: an id the model accounts for, plus its stated reason (None when it gave none —
-    never invented, see data-integrity.md)."""
-    if raw is None:
-        return []
-    if not (isinstance(raw, list) and all(isinstance(d, dict) for d in raw)):
-        raise ValueError(f"distribute proposal: {field!r} must be a list of objects")
-    entries = []
-    for entry in raw:
-        source_id = entry.get("source_id")
-        if not isinstance(source_id, str) or not source_id:
-            raise ValueError(
-                f"distribute proposal: {field!r} entries need a non-empty source_id string"
-            )
-        reason = entry.get("reason")
-        if reason is not None and not isinstance(reason, str):
-            raise ValueError(f"distribute proposal: {field!r} reason must be a string")
-        entries.append({"source_id": source_id, "reason": reason})
-    return entries
-
-
-def _validate_trailer(meta) -> tuple:
-    """Validate a parsed trailer's shape, returning (folded, dropped, skipped). Raises
-    ValueError on any mismatch so the caller retries rather than propagating a wrong id list —
-    these ids drive item relations and status writes downstream."""
-    if not isinstance(meta, dict):
-        raise ValueError("distribute proposal: trailer must be a JSON object")
-
-    raw_folded = meta.get("folded")
-    if raw_folded is None:
-        folded = []
-    elif isinstance(raw_folded, list) and all(isinstance(s, str) and s for s in raw_folded):
-        folded = list(raw_folded)
-    else:
-        raise ValueError("distribute proposal: 'folded' must be a list of source ids")
-
-    # A proposal staged before 'skipped' existed still parses: absent -> [].
-    return folded, _id_reason_list(meta.get("dropped"), "dropped"), _id_reason_list(
-        meta.get("skipped"), "skipped"
-    )
-
-
-def parse_proposal(text) -> tuple:
-    """(body_markdown, folded_source_ids, dropped, skipped) from a fill response.
-
-    The LAST fenced block is the JSON trailer; everything before it is the page body.
-    strict=False tolerates the raw control characters the model emits inside JSON strings.
-    Raises ValueError when the trailer is missing, malformed, or wrong-shaped so the
-    caller can retry."""
-    matches = list(_FENCE_RE.finditer(text or ""))
-    if not matches:
-        raise ValueError("distribute proposal: no fenced JSON trailer found")
-    trailer = matches[-1]
-    try:
-        meta = json.loads(trailer.group(1), strict=False)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"distribute proposal: malformed JSON trailer — {exc}") from exc
-    body = text[: trailer.start()].rstrip()
-    folded, dropped, skipped = _validate_trailer(meta)
-    return body, folded, dropped, skipped
-
-
-@dataclass(frozen=True)
-class SectionOp:
-    """One section write. `replace` rewrites an existing H1's children in place;
-    `append` adds a new section at the end of the content region."""
-
-    heading: str
-    body_markdown: str
-    action: str
-
-
-def plan_sections(current_md, proposed_md) -> list:
-    """Map the proposal's H1 sections onto the live page. Heading text is the join key,
-    so the prompt forbids renaming an existing heading. Sections the proposal omits are
-    never returned and never rewritten."""
-    proposed = split_sections(proposed_md)
-    seen = set()
-    for heading, _ in proposed:
-        if heading in seen:
-            raise ValueError(f"distribute proposal: duplicate section heading {heading!r}")
-        seen.add(heading)
-    current = dict(split_sections(current_md))
-    ops = []
-    for heading, body in proposed:
-        if current.get(heading) == body:
-            continue  # byte-identical -> never rewritten, whatever the model echoed back
-        ops.append(SectionOp(heading, body, "replace" if heading in current else "append"))
-    return ops
-
-
-def render_diff(current_md, proposed_md) -> str:
-    """Per-section unified diff, before vs proposed. The review surface: untouched
-    sections never appear, so a first-time build reads as all-additions.
-
-    A nested bullet is shown nested here but lands flat on the page, so the diff is prefixed
-    with a note naming those lines — otherwise the review shows structure the write cannot
-    keep."""
-    current = dict(split_sections(current_md))
-    chunks = []
-    for op in plan_sections(current_md, proposed_md):
-        before = current.get(op.heading, "")
-        chunks.append(
-            "\n".join(
-                difflib.unified_diff(
-                    before.splitlines(),
-                    op.body_markdown.splitlines(),
-                    fromfile=f"{op.heading} (current)",
-                    tofile=f"{op.heading} (proposed)",
-                    lineterm="",
-                )
-            )
-        )
-    diff = "\n\n".join(chunks) if chunks else "no changes proposed"
-    nested = indented_bullets(proposed_md)
-    if nested:
-        warning = [
-            f"NOTE: {len(nested)} indented bullet(s) below will land FLAT on the page — "
-            "Notion nesting is not written by this stage:",
-            *(f"  {line}" for line in nested),
-        ]
-        diff = "\n".join(warning) + "\n\n" + diff
-    return diff
 
 
 _QUICK_ACCESS_MARKER = "Quick Access"
@@ -651,49 +519,6 @@ def fill(
     }
 
 
-
-
-
-
-
-def _numbering_hint(current_md) -> str:
-    """Mirror the page's own heading convention. Some knowledge pages number their headings
-    (`1 Foundations`, `2.3 …`) and some do not; a mismatch reads as a different author. On a
-    numbered page, name the NEXT number: an appended section has no neighbour to copy from."""
-    numbers = []
-    for heading, _ in split_sections(current_md):
-        if heading and heading[0].isdigit():
-            leading = heading.split()[0].split(".")[0]
-            if leading.isdigit():
-                numbers.append(int(leading))
-    if not numbers:
-        return "this page does not number its headings — do not add numbers"
-    return (
-        f"this page numbers its headings — mirror the same scheme; "
-        f"the next top-level number is {max(numbers) + 1}"
-    )
-
-
-def _is_empty_page(current_md) -> bool:
-    """True when the page has no real content yet — the first-time anchor (`# `, an empty
-    heading with an empty body) counts as empty, not as a section named ""."""
-    return not any(heading or body for heading, body in split_sections(current_md))
-
-
-def _section_list(current_md, read_only=()) -> str:
-    """The page's section headings for the prompt. A read-only heading is marked inline: the
-    model has to be told which sections it must not return, since nothing in the markdown it
-    is shown reveals that those sections hold blocks the write cannot reproduce."""
-    marked = set(read_only)
-    lines = []
-    for heading, _ in split_sections(current_md):
-        if not heading:
-            continue
-        suffix = "  [READ-ONLY — hand-made; never return this section]" if heading in marked else ""
-        lines.append(f"- {heading}{suffix}")
-    return "\n".join(lines) or "(none — this page has no sections yet)"
-
-
 def _render_buckets(buckets) -> str:
     lines = []
     for bucket in buckets:
@@ -714,111 +539,8 @@ def _render_buckets(buckets) -> str:
     return "\n".join(lines)
 
 
-def render_prompt(template, *, target, current_md, buckets, read_only=()) -> str:
-    """Substitute with str.replace, never str.format — the template contains literal JSON braces."""
-    current = "(empty — this page has no content yet)" if _is_empty_page(current_md) else current_md
-    return (
-        template.replace("{page_name}", target)
-        .replace("{numbering}", _numbering_hint(current_md))
-        .replace("{sections}", _section_list(current_md, read_only))
-        .replace("{current}", current)
-        .replace("{buckets}", _render_buckets(buckets))
-    )
-
-
-def _check_reply(body, folded, dropped, skipped, links_by_id, read_only=()) -> None:
-    """Validate a parsed proposal against the chunk it was generated for. Raises ValueError
-    (never a terminal-error marker word — see _TERMINAL_ERROR_MARKERS) from inside
-    _fill_chunk's retried region, so a bad reply is retried rather than propagated: folded/
-    dropped ids drive relation and status writes downstream, and a wrong id there is worse
-    than a slower retry.
-
-    Also rejects a reply shape that would silently lose content: split_sections drops
-    everything before the first heading, so an empty heading (content with no name to join
-    on) or unclaimed text ahead of the first heading (when folded ids say something WAS
-    folded in) must fail loud instead of vanishing.
-
-    `links_by_id` maps every id in the chunk to its ig_link (None when it has none), so a
-    claim of folding can be checked against the body rather than trusted. `read_only` names the
-    page's hand-made sections: returning one is caught here so the model retries, rather than at
-    apply, where _refuse_unshowable would abort a run the reviewer had already confirmed."""
-    dropped_ids = [entry["source_id"] for entry in dropped]
-    skipped_ids = [entry["source_id"] for entry in skipped]
-
-    for source_id in folded + dropped_ids + skipped_ids:
-        if source_id not in links_by_id:
-            raise ValueError(f"distribute reply: id {source_id!r} is not in this batch")
-
-    seen = {}
-    for field, ids in (("folded", folded), ("dropped", dropped_ids), ("skipped", skipped_ids)):
-        for source_id in ids:
-            if source_id in seen:
-                raise ValueError(
-                    f"distribute reply: id {source_id!r} appears in both "
-                    f"{seen[source_id]!r} and {field!r}"
-                    if seen[source_id] != field
-                    else f"distribute reply: duplicate {field} id {source_id!r}"
-                )
-            seen[source_id] = field
-
-    sections = split_sections(body)
-    if any(not heading for heading, _ in sections):
-        raise ValueError("distribute reply: a section has an empty heading")
-
-    headings = [heading for heading, _ in sections]
-    if folded and not headings:
-        raise ValueError("distribute reply: folded is non-empty but the body has no section")
-    if len(headings) != len(set(headings)):
-        raise ValueError("distribute reply: repeated section heading in the reply")
-
-    rewritten = [heading for heading in headings if heading in set(read_only)]
-    if rewritten:
-        raise ValueError(
-            f"distribute reply: section(s) {sorted(rewritten)} are read-only — they hold blocks "
-            f"the page write cannot reproduce; add a new section instead of returning them"
-        )
-
-    if folded:
-        lines = body.splitlines()
-        first_heading = next(i for i, line in enumerate(lines) if line.startswith("# "))
-        if "\n".join(lines[:first_heading]).strip():
-            raise ValueError("distribute reply: content before the first heading would be dropped")
-
-    # A claim of folding is only worth as much as the link that proves it. Without this the
-    # model can list an id it never wrote about: apply then leaves the item Routed, but the
-    # content is silently absent from the page (seen live — 6 of 29 items on a real page).
-    # An item with no ig_link is exempt: rule 8 lets the model cite it without a link.
-    missing = [
-        source_id
-        for source_id in folded
-        if links_by_id.get(source_id) and f"]({links_by_id[source_id]})" not in body
-    ]
-    if missing:
-        raise ValueError(
-            f"distribute reply: folded id(s) {sorted(missing)} have no source link in the "
-            f"body — every folded item must end its entry with its own link"
-        )
-
-
-_HREF_RE = re.compile(r"\]\((https?://[^)]+)\)")
-
-
-
-
-
-
-
-
-
-
-# Fallback note for an item the model reports as skipped without giving a reason — it
-# restates what 'skipped' means, and never invents a specific one (data-integrity.md).
-_SKIP_NOTE = "no new information — already covered on the page"
-
 # The markdown review shows these, and a divider carries no content, so a section holding only
 # these can be replaced without deleting anything the reviewer never saw.
-_SHOWABLE_TYPES = {"heading_2", "heading_3", "bulleted_list_item", "paragraph", "divider"}
-_REWRITTEN_TYPES = {"heading_2", "heading_3", "bulleted_list_item"}
 
 
 def _sections(blocks) -> list:
@@ -833,327 +555,9 @@ def _sections(blocks) -> list:
     return sections
 
 
-def _section_spans(blocks) -> dict:
-    """{heading_text: (heading_block_id, [content_blocks])} for each H1 in the content region."""
-    return {_heading_text(h): (h["id"], content) for h, content in _sections(blocks)}
-
-
-def _unshowable_kinds(content) -> list:
-    """What in a section the markdown review never showed: unrendered block types, and child
-    blocks (sub-bullets, toggle contents) that Notion deletes together with their parent."""
-    kinds = []
-    for block in content:
-        btype = block.get("type")
-        if btype not in _SHOWABLE_TYPES and btype not in kinds:
-            kinds.append(btype)
-    if any(block.get("has_children") for block in content):
-        kinds.append("has_children")
-    return kinds
-
-
-
-
-def _refuse_unshowable(blocks, ops) -> None:
-    spans = _section_spans(blocks)
-    problems = []
-    for op in (o for o in ops if o.action == "replace"):
-        kinds = _unshowable_kinds(spans[op.heading][1])
-        if kinds:
-            problems.append(
-                f"section {op.heading!r} holds blocks the review cannot show ({', '.join(kinds)})"
-            )
-    if problems:
-        raise RuntimeError(
-            f"distribute.apply: {'; '.join(problems)} — "
-            "edit it in Notion or leave it out of the proposal"
-        )
-
-
-def _is_rewritten(block) -> bool:
-    """Dividers and empty paragraphs are template spacing, kept in place on a replace."""
-    btype = block.get("type")
-    if btype == "paragraph":
-        return bool(blocks_to_markdown([block]).strip())
-    return btype in _REWRITTEN_TYPES
-
-
-def _empty_anchor_id(blocks):
-    """The template's empty heading_1 — where a first-time build starts its content."""
-    return next(
-        (b["id"] for b in blocks if b.get("type") == "heading_1" and not _heading_text(b)), None
-    )
-
-
-def _write_sections(env, page_id, blocks, ops, *, empty_page) -> None:
-    """Every content write, before any item write. Replaces run first, then appends against
-    a freshly-read tail — a replace can move the page's last block, so the stale one is not
-    a safe anchor.
-
-    Only a page with no content yet starts at its empty heading_1: on a filled page a stray
-    empty heading is not the anchor, and new sections go after the true page tail."""
-    spans = _section_spans(blocks)
-    for op in (o for o in ops if o.action == "replace"):
-        heading_id, content = spans[op.heading]
-        replace_section_blocks(
-            env,
-            page_id,
-            after_block_id=heading_id,
-            delete_block_ids=[b["id"] for b in content if _is_rewritten(b)],
-            blocks=markdown_to_blocks(op.body_markdown),
-        )
-
-    appends = [o for o in ops if o.action == "append"]
-    if not appends:
-        return
-    fresh = _content_blocks(get_page_blocks(env, page_id))
-    anchor_id = _empty_anchor_id(fresh) if empty_page else None
-    tail = fresh[-1]["id"] if fresh else None
-    for op in appends:
-        body = markdown_to_blocks(op.body_markdown)
-        if anchor_id is not None:
-            set_heading_text(env, anchor_id, op.heading)
-            tail = replace_section_blocks(
-                env, page_id, after_block_id=anchor_id, delete_block_ids=[], blocks=body
-            )
-            anchor_id = None
-            continue
-        if tail is None:
-            raise RuntimeError(
-                "distribute.apply: the target page has no content anchor — refusing to write"
-            )
-        tail = replace_section_blocks(
-            env,
-            page_id,
-            after_block_id=tail,
-            delete_block_ids=[],
-            blocks=markdown_to_blocks(f"# {op.heading}") + body,
-        )
-
-
-@dataclass(frozen=True)
-class _Classification:
-    """One classification of a batch's items against a fill proposal — the write rules
-    `_write_items` applies, computed once and reused by `preview` so the two can never
-    disagree about what apply will do."""
-
-    linked: list  # items folded in with `](ig_link)` present on the applied body
-    unverified: list  # items folded but whose link never landed — left Routed
-    dropped: list  # (item, reason) dropped as off-topic
-    skipped: list  # (item, reason) the model states are already covered on the page
-    unmentioned: list  # items the model accounted for in NO list — left Routed, never marked
-    unknown_folded: list  # source_ids folded but absent from this batch
-    unknown_dropped: list  # source_ids dropped but absent from this batch
-
-
-def _classify_items(items, proposal, proposed_md) -> _Classification:
-    """Pure classification — no Notion calls, no logging. `folded`/`dropped` are read as the
-    proposal trailer stored them: `folded` is a raw list (an id can recur), `dropped` is
-    reduced to one reason per id first (a later duplicate wins), matching the order and
-    dedup `_write_items` has always applied."""
-    by_sid = {i["source_id"]: i for i in items if i.get("source_id")}
-    folded = list(proposal.get("folded") or [])
-    dropped_map = {d["source_id"]: d.get("reason") for d in proposal.get("dropped") or []}
-    skipped_map = {d["source_id"]: d.get("reason") for d in proposal.get("skipped") or []}
-
-    linked, unverified, unknown_folded = [], [], []
-    for sid in folded:
-        item = by_sid.get(sid)
-        if item is None:
-            unknown_folded.append(sid)
-            continue
-        ig_link = item.get("ig_link")
-        if ig_link is None or f"]({ig_link})" not in proposed_md:
-            unverified.append(item)
-        else:
-            linked.append(item)
-
-    dropped, unknown_dropped = [], []
-    for sid, reason in dropped_map.items():
-        item = by_sid.get(sid)
-        if item is None:
-            unknown_dropped.append(sid)
-            continue
-        dropped.append((item, reason))
-
-    # A skipped id absent from the batch needs no separate bucket: it is the same
-    # "model named an id we did not send" error unknown_dropped already reports.
-    skipped = []
-    for sid, reason in skipped_map.items():
-        item = by_sid.get(sid)
-        if item is None:
-            unknown_dropped.append(sid)
-            continue
-        skipped.append((item, reason))
-
-    handled = set(folded) | set(dropped_map) | set(skipped_map)
-    unmentioned = [item for sid, item in by_sid.items() if sid not in handled]
-
-    return _Classification(
-        linked, unverified, dropped, skipped, unmentioned, unknown_folded, unknown_dropped
-    )
-
-
-def _write_items(env, page_id, items, proposal, proposed_md, version) -> dict:
-    """Item state — ONLY after every section write succeeded. The relation goes first so an
-    interruption can never leave an item marked Distributed without its provenance link.
-
-    A relation makes every future prepare skip the item, so a folded item is linked only when
-    its link is on the applied body; otherwise it stays Routed for the next cycle."""
-    c = _classify_items(items, proposal, proposed_md)
-    counts = {
-        "folded": 0,
-        "skipped": 0,
-        "misrouted": 0,
-        "unknown": 0,
-        "unverified": 0,
-        "unaccounted": 0,
-    }
-
-    # Log every unknown-id / unverified-id warning before any item write, right after
-    # classification — a later linked/dropped write that raises must never lose them.
-    for sid in c.unknown_folded:
-        log.warning("distribute.apply: proposal folded unknown source_id %s — ignoring", sid)
-        counts["unknown"] += 1
-
-    for item in c.unverified:
-        log.warning(
-            "distribute.apply: folded %s but its link is not on the page — left Routed",
-            item["source_id"],
-        )
-        counts["unverified"] += 1
-
-    for sid in c.unknown_dropped:
-        log.warning("distribute.apply: proposal dropped unknown source_id %s — ignoring", sid)
-        counts["unknown"] += 1
-
-    for item in c.linked:
-        set_knowledge_relation(env, item["page_id"], page_id)
-        write_distributed(env, item["page_id"], version)
-        counts["folded"] += 1
-
-    for item, reason in c.dropped:
-        write_misrouted(env, item["page_id"], reason, version)
-        counts["misrouted"] += 1
-
-    for item, reason in c.skipped:
-        write_distributed(env, item["page_id"], version, notes=reason or _SKIP_NOTE)
-        counts["skipped"] += 1
-
-    # An item in none of the three lists was never accounted for. Marking it Distributed
-    # would strand it: no relation, content not on the page, and never proposed again.
-    for item in c.unmentioned:
-        log.warning(
-            "distribute.apply: %s appears in no trailer list — left Routed for the next run",
-            item["source_id"],
-        )
-        counts["unaccounted"] += 1
-    return counts
-
-
-def _refuse_orphan_text(proposed_md) -> None:
-    """split_sections drops text ahead of the first heading, so a hand edit placed there
-    would silently never reach the page."""
-    lines = proposed_md.splitlines()
-    first = next((i for i, line in enumerate(lines) if line.startswith("# ")), len(lines))
-    if "\n".join(lines[:first]).strip():
-        raise RuntimeError(
-            "distribute.apply: proposed.md has text before its first heading — "
-            "it would be dropped; move it under a section"
-        )
-
-
-def _lost_lines(current_md, proposed_md) -> list:
-    """`(heading, line)` for each non-blank line of a replaced section whose content the
-    proposal no longer carries. fill's checks only follow link lines, so a dropped tip or note
-    would otherwise reach the page unnoticed.
-
-    Compared by TEXT, not by line: the prompt merges items into existing entries and appends
-    their source links, so a kept entry legitimately grows. A line is kept when its words still
-    appear, in order, inside one of the section's proposed lines, and every URL it held is still
-    in the section. A reworded line, one split across lines, one that lost a link, or one moved
-    to another section counts as lost."""
-    current = dict(split_sections(current_md))
-    lost = []
-    for op in plan_sections(current_md, proposed_md):
-        if op.action != "replace":
-            continue
-        proposed_words = [_entry_words(line) for line in op.body_markdown.splitlines()]
-        proposed_urls = set(_HREF_RE.findall(op.body_markdown))
-        for line in current[op.heading].splitlines():
-            if not line.strip():
-                continue
-            words = _entry_words(line)
-            kept = set(_HREF_RE.findall(line)) <= proposed_urls and (
-                not words or any(_contains_run(candidate, words) for candidate in proposed_words)
-            )
-            if not kept:
-                lost.append((op.heading, line.rstrip()))
-    return lost
-
-
-_SOURCE_MARK = r"(?:🔗|🎬\s*\*\*Watch:\*\*)"
-_LINK = r"\[[^\]]*\]\(https?://[^)]+\)"
-_SOURCE_LINKS_RE = re.compile(rf"{_SOURCE_MARK}\s*{_LINK}(?:\s*·\s*(?:{_SOURCE_MARK}\s*)?{_LINK})*")
-_INLINE_LINK_RE = re.compile(r"\[([^\]]*)\]\(https?://[^)]+\)")
-_ENTRY_MARKER_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:(?:\d+(?:\.\d+)+\.?|\d+[.)])(?=\s))?\s*")
-
-
-def _entry_words(line) -> list:
-    """A line's words with its bullet or list number, source links and their ` · ` joins, and
-    `**` removed, each stripped of surrounding punctuation — what a merge must preserve. A merge
-    re-punctuates ("thumbnails." becomes "thumbnails, or …"), moves bold markers ("**Tip:**"
-    becomes "**Tip**:") and renumbers a list when it inserts a step, and none of these loses
-    content. An inline prose link keeps its text, so changing what it says is still caught."""
-    text = _SOURCE_LINKS_RE.sub(" ", line)
-    text = _INLINE_LINK_RE.sub(r" \1 ", text).replace("**", "")
-    text = _ENTRY_MARKER_RE.sub("", text, count=1)
-    words = (word.strip(".,;:!?") for word in text.split())
-    return [word for word in words if word and word != "·"]
-
-
-def _contains_run(words, run) -> bool:
-    return any(words[i : i + len(run)] == run for i in range(len(words) - len(run) + 1))
-
-
-def _refuse_lost_lines(current_md, proposed_md, proposed_path) -> None:
-    lost = _lost_lines(current_md, proposed_md)
-    if lost:
-        raise RuntimeError(
-            f"distribute.apply: proposed.md drops {len(lost)} line(s) from existing sections — "
-            f"restore them in {proposed_path} or re-run fill"
-        )
-
-
-def _comparable_sections(md) -> list:
-    """Sections as the page renders them after a write: empty paragraphs and dividers leave
-    blank or no lines, and the anchor heading of an empty page renders as an empty section."""
-    return [
-        (heading, "\n".join(line for line in body.splitlines() if line.strip()))
-        for heading, body in split_sections(md)
-        if heading or body
-    ]
-
-
-def _already_applied(live_md, staged_current, proposed_md) -> bool:
-    """True when the live page already renders the proposal's effect, so a re-run after a
-    partial failure can resume at the item writes instead of rewriting sections.
-
-    Comparing the live page against RAW proposed_md misses two things markdown_to_blocks
-    normalizes away when a real write happens: an indented sub-bullet and trailing
-    whitespace. Round-tripping the merged proposal through that same write/read path
-    reproduces exactly what live_md contains after a real write. merge_sections also
-    carries an untouched section forward when a reviewer deletes it from proposed.md by
-    hand, so its removal alone doesn't look like drift. A duplicate-heading ValueError from
-    merge_sections means the page isn't in a shape this check can reason about — treat it as
-    not-yet-applied and let the caller's stale-page error fire instead."""
-    try:
-        merged = merge_sections(staged_current, proposed_md)
-    except ValueError:
-        return False
-    expected_md = blocks_to_markdown(markdown_to_blocks(merged))
-    return _comparable_sections(
-        blocks_to_markdown(markdown_to_blocks(live_md))
-    ) == _comparable_sections(expected_md)
+# Fallback note for an item the model reports as skipped without giving a reason — it
+# restates what 'skipped' means, and never invents a specific one (data-integrity.md).
+_SKIP_NOTE = "no new information — already covered on the page"
 
 
 @dataclass(frozen=True)
@@ -1163,134 +567,228 @@ class _Staged:
     dir: Path
     batch: dict
     proposal: dict
-    current_md: str
-    proposed_md: str
+    current: list  # the page's content region as prepare classified it
+    proposed: list  # `current` with the staged ops and tables applied
+    items: dict  # source_id -> item row, the page's items and the pending ones
+    widen: frozenset  # ids of user tables the proposal widens
 
 
 def _load_staged(env, target) -> _Staged:
     """Read the staged files for `target`, raising apply's own errors when nothing is staged
-    or fill hasn't run yet. Shared by `apply` and `preview` so both read exactly the same
-    files, the same way — a preview can never describe a different run than apply performs."""
+    or fill hasn't run yet. Shared by `apply` and `preview` so a preview can never describe a
+    different run than apply performs: both rebuild the proposed tree the same way."""
     d = staging_dir(env, target)
     if not (d / "batch.json").exists():
         raise RuntimeError(f"distribute.apply: nothing staged for {target!r} — run prepare first")
-    if any(not (d / name).exists() for name in ("current.md", "proposed.md", "proposal.json")):
+    if any(not (d / name).exists() for name in ("current.json", "proposal.json")):
         raise RuntimeError(
             f"distribute.apply: {target!r} is prepared but not filled — "
             "run the stage without --apply first"
         )
+    batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
+    proposal = json.loads((d / "proposal.json").read_text(encoding="utf-8"))
+    current = tree_from_json(json.loads((d / "current.json").read_text(encoding="utf-8"))["region"])
+    items = {i["source_id"]: i for i in batch.get("page_items", [])}
+    items |= {i["source_id"]: i for i in batch["items"]}
+    placed = kb_ops.apply_placement(current, proposal["ops"], items)
     return _Staged(
         dir=d,
-        batch=json.loads((d / "batch.json").read_text(encoding="utf-8")),
-        proposal=json.loads((d / "proposal.json").read_text(encoding="utf-8")),
-        current_md=(d / "current.md").read_text(encoding="utf-8"),
-        proposed_md=(d / "proposed.md").read_text(encoding="utf-8"),
+        batch=batch,
+        proposal=proposal,
+        current=current,
+        proposed=kb_ops.apply_tables(placed, proposal["tables"], items),
+        items=items,
+        widen=frozenset(w["table"] for w in proposal["tables"]["widen"]),
     )
-
-
-@dataclass(frozen=True)
-class SectionChange:
-    """One section's change as `apply` would write it. `added`/`removed` are the `+`/`-`
-    line counts from a unified diff between the current and proposed section body — every
-    changed line counts, blank lines included; a sizing heuristic for the review summary,
-    not a semantic diff."""
-
-    heading: str
-    action: str
-    added: int
-    removed: int
 
 
 @dataclass(frozen=True)
 class ApplyPreview:
-    """Read-only summary of what `apply` would do for a target, built from staged files
-    alone — makes no Notion calls. Item tuples never fabricate a display value: `title` is
-    `None` when the source item has none (data-integrity.md) and the CLI falls back to the
-    source_id for display. `folded`/`unverified`/`unmentioned` carry `(source_id, title)`;
-    `dropped` and `skipped` carry `(source_id, title, reason)`."""
+    """Read-only summary of what `apply` would do for a target, built from staged files alone —
+    makes no Notion calls. `title` is None when the source item has none (data-integrity.md);
+    the CLI falls back to the source_id for display. `placed` carries `(source_id, title, op)`,
+    `skipped` `(source_id, title, reason)`, `unplaced` `(source_id, title)`."""
 
-    sections: list
-    folded: list
-    unverified: list
-    dropped: list
+    placed: list
     skipped: list
-    unmentioned: list
+    unplaced: list
+    tables: int
     diff_text: str
-    lost_lines: list
-
-
-def _section_line_counts(before, after) -> tuple:
-    """(added, removed) `+`/`-` line counts between two section bodies, via a plain unified
-    diff — every changed line counts, blank lines included; a sizing heuristic for the
-    review summary, not a semantic diff."""
-    lines = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm=""))
-    added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
-    removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
-    return added, removed
+    violations: list
 
 
 def preview(env, *, target) -> ApplyPreview:
-    """What `apply` would do for `target`, read from staged files only — no Notion calls.
-    Section changes come from the same `plan_sections` apply uses; item classification comes
-    from the same `_classify_items` `_write_items` uses, so this can never disagree with a
-    real apply. `diff_text` is recomputed via `render_diff` rather than read from the staged
-    `diff.txt`, which goes stale after a hand edit to `proposed.md`."""
+    """What `apply` would do for `target`, read from staged files only — no Notion calls."""
     staged = _load_staged(env, target)
-    current_sections = dict(split_sections(staged.current_md))
-    sections = [
-        SectionChange(
-            op.heading,
-            op.action,
-            *_section_line_counts(current_sections.get(op.heading, ""), op.body_markdown),
-        )
-        for op in plan_sections(staged.current_md, staged.proposed_md)
+    items, proposal = staged.items, staged.proposal
+    placed = [(op["item"], items[op["item"]].get("title"), op["op"]) for op in proposal["ops"]]
+    skipped = [(s["id"], items[s["id"]].get("title"), s.get("reason")) for s in proposal["skipped"]]
+    accounted = {sid for sid, _, _ in placed} | {sid for sid, _, _ in skipped}
+    unplaced = [
+        (item["source_id"], item.get("title"))
+        for item in staged.batch["items"]
+        if item["source_id"] not in accounted
     ]
-
-    c = _classify_items(staged.batch["items"], staged.proposal, staged.proposed_md)
     return ApplyPreview(
-        sections=sections,
-        folded=[(item["source_id"], item.get("title")) for item in c.linked],
-        unverified=[(item["source_id"], item.get("title")) for item in c.unverified],
-        dropped=[(item["source_id"], item.get("title"), reason) for item, reason in c.dropped],
-        skipped=[(item["source_id"], item.get("title"), reason) for item, reason in c.skipped],
-        unmentioned=[(item["source_id"], item.get("title")) for item in c.unmentioned],
-        diff_text=render_diff(staged.current_md, staged.proposed_md),
-        lost_lines=_lost_lines(staged.current_md, staged.proposed_md),
+        placed=[p for p in placed if p[0]],
+        skipped=skipped,
+        unplaced=unplaced,
+        tables=len(proposal["tables"]["tables"]) + len(proposal["tables"]["widen"]),
+        diff_text=_unified(kb_tree.render(staged.current), kb_tree.render(staged.proposed)),
+        violations=kb_ops.ops_violations(
+            staged.current, staged.proposed, widen_tables=staged.widen, items=staged.items
+        ),
     )
 
 
+def _top_level_removals(current, proposed) -> list:
+    """Ids of the blocks the proposal removes, not counting those that go with a removed parent."""
+    before, after = kb_guard._index(current), kb_guard._index(proposed)
+    gone = set(before) - set(after)
+    return [i for i in before if i in gone and before[i][1] not in gone]
+
+
+def _without(nodes, ids) -> list:
+    return [
+        replace(node, children=_without(node.children, ids)) for node in nodes if node.id not in ids
+    ]
+
+
+def _first_difference(left, right, path="page") -> str | None:
+    """Where two normalised trees first differ, as indices and block types — never text."""
+    for index, (a, b) in enumerate(zip(left, right)):
+        here = f"{path}[{index}]"
+        if a[0] != b[0]:
+            return f"{here} type {a[0]} vs {b[0]}"
+        if a[1] != b[1]:
+            return f"{here} ({a[0]}) text or links"
+        found = _first_difference(a[2], b[2], f"{here}.{a[0]}")
+        if found:
+            return found
+    if len(left) != len(right):
+        return f"{path} holds {len(left)} block(s), expected {len(right)}"
+    return None
+
+
+def _append_new(env, parent_id, siblings) -> None:
+    """Append each run of new blocks under `parent_id` right after the sibling that precedes it
+    in the proposal, recording the ids Notion returns so a later run can anchor on them."""
+    previous_id, index = None, 0
+    while index < len(siblings):
+        node = siblings[index]
+        if node.id is not None:
+            _append_new(env, node.id, node.children)
+            previous_id, index = node.id, index + 1
+            continue
+        run = []
+        while index < len(siblings) and siblings[index].id is None:
+            run.append(siblings[index])
+            index += 1
+        if previous_id is None and index < len(siblings):
+            raise RuntimeError("distribute.apply: a block would have to go before the first one")
+        new_ids = append_children(
+            env, parent_id, [kb_ops.write_block(n) for n in run], after=previous_id
+        )
+        for new_node, new_id in zip(run, new_ids):
+            new_node.id = new_id
+        previous_id = new_ids[-1]
+
+
+def _update_merged(env, current, proposed) -> None:
+    """Rewrite the rich text of every existing block a merge extended."""
+    before = kb_guard._index(current)
+    for node in kb_guard._walk(proposed):
+        if node.id in before and kb_tree._merged_text(node.rich_text) != kb_tree._merged_text(
+            before[node.id][0].rich_text
+        ):
+            update_rich_text(env, node.id, node.type, kb_ops.write_spans(node.rich_text))
+
+
+def _page_link_keys(nodes) -> set:
+    return {key for node in kb_guard._walk(nodes) for key in kb_tree._own_link_keys(node)}
+
+
+def _write_items(env, page_id, staged, live_nodes, version) -> dict:
+    """Item state — ONLY after the page write is verified. The relation goes first so an
+    interruption can never leave an item Distributed without its provenance link.
+
+    A relation makes every future prepare skip the item, so a placed item is linked only when
+    its link is on the live page; otherwise it stays Routed for the next cycle."""
+    on_page = _page_link_keys(live_nodes)
+    placed_ids = {op["item"] for op in staged.proposal["ops"]}
+    skipped = {s["id"]: s.get("reason") for s in staged.proposal["skipped"]}
+    counts = {"placed": 0, "skipped": 0, "unverified": 0, "unaccounted": 0}
+    for item in staged.batch["items"]:
+        sid = item["source_id"]
+        if sid in placed_ids:
+            if kb_tree.link_key(item.get("ig_link") or "") in on_page:
+                set_knowledge_relation(env, item["page_id"], page_id)
+                write_distributed(env, item["page_id"], version)
+                counts["placed"] += 1
+            else:
+                log.warning("distribute.apply: placed %s but its link is not on the page", sid)
+                counts["unverified"] += 1
+        elif sid in skipped:
+            write_distributed(env, item["page_id"], version, notes=skipped[sid] or _SKIP_NOTE)
+            counts["skipped"] += 1
+        else:
+            log.warning("distribute.apply: %s is in no op — left Routed for the next run", sid)
+            counts["unaccounted"] += 1
+    return counts
+
+
+def _live_region(env, page_id) -> list:
+    return content_region(build_tree(get_blocks_deep(env, page_id)))
+
+
 def apply(env, *, target, version) -> dict:
-    """Write the reviewed proposal to the page, then the item state. Aborts if the page moved
-    under the proposal — unless it already carries the proposal (a run that failed after its
-    section writes), in which case only the item state is written.
+    """Write the reviewed proposal to the page, then the item state.
 
-    Returns {"folded", "skipped", "misrouted", "unknown", "unverified", "unaccounted"}:
-    unverified counts folded items left Routed because their link is not on the applied body;
-    unaccounted counts items the trailer named in no list, also left Routed."""
+    Order: append the new blocks, re-read and verify the page equals the proposal, trash the
+    blocks the proposal replaces, then write items. A mismatch stops before any trash. A page
+    edited since prepare is refused; one that already carries the proposal (a run that failed
+    after its appends) resumes at the trash.
+
+    Returns {"placed", "skipped", "unverified", "unaccounted", "inbox_added"}."""
     staged = _load_staged(env, target)
-    d = staged.dir
-    batch, proposal = staged.batch, staged.proposal
-    staged_current, proposed_md = staged.current_md, staged.proposed_md
-    _refuse_orphan_text(proposed_md)
-    _refuse_lost_lines(staged_current, proposed_md, d / "proposed.md")
+    problems = kb_ops.ops_violations(
+        staged.current, staged.proposed, widen_tables=staged.widen, items=staged.items
+    )
+    if problems:
+        raise RuntimeError(
+            "distribute.apply: the staged proposal breaks a guard — " + "; ".join(problems)
+        )
 
-    page_id = batch["page_id"]
-    blocks = _content_blocks(get_page_blocks(env, page_id))
-    live_md = blocks_to_markdown(blocks)
-    if live_md == staged_current:
-        ops = plan_sections(staged_current, proposed_md)
-        _refuse_unshowable(blocks, ops)
-        _write_sections(env, page_id, blocks, ops, empty_page=_is_empty_page(staged_current))
-    elif _already_applied(live_md, staged_current, proposed_md):
-        log.info("distribute.apply: %s already carries the proposal — resuming item writes", target)
+    page_id = staged.batch["page_id"]
+    removals = _top_level_removals(staged.current, staged.proposed)
+    expected = kb_tree.normalise(staged.proposed)
+    live = _live_region(env, page_id)
+    if kb_tree.normalise(live) == kb_tree.normalise(staged.current):
+        writable = copy.deepcopy(staged.proposed)
+        _append_new(env, page_id, writable)
+        _update_merged(env, staged.current, writable)
+        live = _live_region(env, page_id)
+        differs = _first_difference(kb_tree.normalise(_without(live, set(removals))), expected)
+        if differs:
+            raise RuntimeError(
+                f"distribute.apply: verify failed, the page differs from the proposal at "
+                f"{differs} — nothing was trashed"
+            )
+    elif kb_tree.normalise(_without(live, set(removals))) == expected:
+        log.info(
+            "distribute.apply: %s already carries the proposal — resuming at the trash", target
+        )
     else:
         raise RuntimeError(
             f"distribute.apply: {target!r} changed since prepare — re-run prepare to restage"
         )
 
-    counts = _write_items(env, page_id, batch["items"], proposal, proposed_md, version)
+    if removals:
+        trash_blocks(env, removals)
+    counts = _write_items(env, page_id, staged, _without(live, set(removals)), version)
+    counts["inbox_added"] = bool(counts["placed"]) and add_page_action(env, page_id, "inbox")
     for name in _STAGED_FILES:
-        (d / name).unlink(missing_ok=True)
+        (staged.dir / name).unlink(missing_ok=True)
     log.info("distribute.apply: %s — %s", target, counts)
     return counts
 
@@ -1341,6 +839,24 @@ def _has_quick_access(block) -> bool:
     return block.get("type") in _HEADING_TYPES and _QUICK_ACCESS_MARKER in blocks_to_markdown(
         [block]
     )
+
+
+# Block types the review can show; a rebuild refuses a section holding any other, since it
+# would delete what the reviewer never saw.
+_SHOWABLE_TYPES = {"heading_2", "heading_3", "bulleted_list_item", "paragraph", "divider"}
+
+
+def _unshowable_kinds(content) -> list:
+    """What in a section the review never showed: unrendered block types, and child blocks
+    (sub-bullets, toggle contents) that Notion deletes together with their parent."""
+    kinds = []
+    for block in content:
+        btype = block.get("type")
+        if btype not in _SHOWABLE_TYPES and btype not in kinds:
+            kinds.append(btype)
+    if any(block.get("has_children") for block in content):
+        kinds.append("has_children")
+    return kinds
 
 
 def _rebuild_refusals(region) -> list:

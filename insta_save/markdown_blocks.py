@@ -175,69 +175,7 @@ def markdown_to_blocks(md) -> list:
     return blocks
 
 
-def indented_bullets(md) -> list:
-    """Bullet lines carrying leading indentation.
-
-    markdown_to_blocks flattens them — Notion nesting is not something this stage writes — so
-    the structure a nested list implies is lost on the way in. Returning the lines lets the
-    review say so before an apply, instead of the page quietly coming out flat."""
-    return [
-        line
-        for line in (md or "").splitlines()
-        if line[:1] in (" ", "\t") and line.lstrip().startswith("- ")
-    ]
 
 
-def split_sections(md) -> list:
-    """Split a page body into [(h1_heading_text, section_markdown)].
-
-    Content before the first H1 is dropped: below the content anchor there should be
-    none, and above it lives template furniture this stage never rewrites."""
-    sections, heading, buf = [], None, []
-    for line in (md or "").splitlines():
-        if line.startswith("# "):
-            if heading is not None:
-                sections.append((heading, "\n".join(buf).strip("\n")))
-            heading, buf = line[2:].strip(), []
-        elif heading is not None:
-            buf.append(line)
-    if heading is not None:
-        sections.append((heading, "\n".join(buf).strip("\n")))
-    return sections
 
 
-def merge_sections(current_md, proposed_md) -> str:
-    """Apply a proposal's sections onto the current body and return the FULL body.
-
-    Heading text is the join key: a heading already present is replaced in place, a new
-    one is appended at the end. Sections the proposal omits come through untouched.
-    Raises ValueError if the current body has duplicate H1 headings, since heading text
-    is the join key and duplicates make the merge ambiguous.
-    Used to chain over-budget fill calls, where each call needs the running full body."""
-    current_sections = split_sections(current_md)
-    # Detect duplicate headings in current_md
-    seen_headings = set()
-    for heading, _ in current_sections:
-        if heading in seen_headings:
-            raise ValueError(
-                f"page body has duplicate section heading {heading!r} — "
-                f"rename one on the page before distributing"
-            )
-        seen_headings.add(heading)
-
-    proposed = dict(split_sections(proposed_md))
-    merged, seen = [], set()
-    for heading, body in current_sections:
-        body = proposed.get(heading, body)
-        if heading in proposed:
-            seen.add(heading)
-        merged.append((heading, body))
-    for heading, body in split_sections(proposed_md):
-        if heading not in seen:
-            merged.append((heading, body))
-    lines = []
-    for heading, body in merged:
-        lines.append(f"# {heading}")
-        if body:
-            lines.append(body)
-    return "\n".join(lines)

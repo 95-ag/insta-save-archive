@@ -398,3 +398,65 @@ def test_a_converted_entrys_own_facts_count_as_grounded():
     tables = kb_ops.parse_tables(_table_reply(["Site", "5 steps"]), tree=nodes, widen_tables=set())
     after = kb_ops.apply_tables(nodes, tables, ITEMS)
     assert kb_ops.ops_violations(nodes, after, widen_tables=set(), items=ITEMS) == []
+
+
+def _utf16(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def test_write_block_nests_children_and_converts_read_spans():
+    read_span = {
+        "type": "text",
+        "text": {"content": "hi", "link": {"url": REEL}},
+        "annotations": {"bold": True, "italic": False},
+        "plain_text": "hi",
+        "href": REEL,
+    }
+    block = _block(
+        "x", "bulleted_list_item", [read_span], [_block("y", "paragraph", [_span("kid")])]
+    )
+    node = build_tree([block])[0]
+    out = kb_ops.write_block(node)
+    assert out == {
+        "type": "bulleted_list_item",
+        "bulleted_list_item": {
+            "rich_text": [
+                {
+                    "type": "text",
+                    "text": {"content": "hi", "link": {"url": REEL}},
+                    "annotations": {"bold": True, "italic": False},
+                }
+            ],
+            "children": [
+                {
+                    "type": "paragraph",
+                    "paragraph": {"rich_text": [{"type": "text", "text": {"content": "kid"}}]},
+                }
+            ],
+        },
+    }
+
+
+def test_write_block_puts_table_rows_under_the_table_body():
+    node = build_tree([kb_ops.table_block(["A", "B"], [[[], []]])])[0]
+    out = kb_ops.write_block(node)
+    assert out["table"]["table_width"] == 2
+    assert [r["type"] for r in out["table"]["children"]] == ["table_row", "table_row"]
+
+
+def test_write_block_splits_a_span_over_the_text_limit():
+    long_text = "é" * 1000 + "😀" * 900  # 1000 + 1800 UTF-16 units
+    node = build_tree([_block("x", "paragraph", [_span(long_text, REEL)])])[0]
+    spans = kb_ops.write_block(node)["paragraph"]["rich_text"]
+    assert "".join(s["text"]["content"] for s in spans) == long_text
+    assert all(_utf16(s["text"]["content"]) <= 1900 for s in spans) and len(spans) == 2
+    assert all(s["text"]["link"]["url"] == REEL for s in spans)
+
+
+def test_write_spans_is_the_converter_for_an_update():
+    spans = kb_ops.write_spans([_span("a"), _span("b", REEL, bold=True)])
+    assert spans[1] == {
+        "type": "text",
+        "text": {"content": "b", "link": {"url": REEL}},
+        "annotations": {"bold": True},
+    }

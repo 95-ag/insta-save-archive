@@ -487,3 +487,53 @@ def ops_violations(before: list, after: list, *, widen_tables: set, items: dict)
         if item and (invented := kb_guard.ungrounded(tail, _source(item))):
             problems.append(f"merge into {node_id} states ungrounded {sorted(invented)}")
     return problems
+
+
+# ---- writing to Notion ----------------------------------------------------------------------
+
+_SPAN_LIMIT = 1900  # UTF-16 units; Notion's cap is 2000 and an emoji costs two
+
+
+def _split_utf16(text: str, limit: int = _SPAN_LIMIT) -> list:
+    pieces, current, units = [], [], 0
+    for char in text:
+        cost = 2 if ord(char) > 0xFFFF else 1
+        if units + cost > limit:
+            pieces.append("".join(current))
+            current, units = [], 0
+        current.append(char)
+        units += cost
+    return pieces + ["".join(current)] if current or not pieces else pieces
+
+
+def write_spans(spans: list) -> list:
+    """Rich text in the shape Notion accepts on write: read-only keys dropped, text split under
+    the length cap with its link and annotations carried onto every piece."""
+    out = []
+    for span in spans:
+        if span.get("type", "text") != "text":
+            out.append({k: v for k, v in span.items() if k not in ("plain_text", "href")})
+            continue
+        text = span.get("text") or {}
+        content = text.get("content", span.get("plain_text", ""))
+        url = _span_href(span)
+        for piece in _split_utf16(content):
+            written: dict = {"type": "text", "text": {"content": piece}}
+            if url:
+                written["text"]["link"] = {"url": url}
+            if span.get("annotations"):
+                written["annotations"] = dict(span["annotations"])
+            out.append(written)
+    return out
+
+
+def write_block(node: Node) -> dict:
+    """The block as `blocks.children.append` takes it, children nested inside the body."""
+    body = dict(node.raw.get(node.type, {}))
+    if node.type == "table_row":
+        body["cells"] = [write_spans(cell) for cell in body.get("cells", [])]
+    elif "rich_text" in body or node.rich_text:
+        body["rich_text"] = write_spans(node.rich_text)
+    if node.children:
+        body["children"] = [write_block(child) for child in node.children]
+    return {"type": node.type, node.type: body}
