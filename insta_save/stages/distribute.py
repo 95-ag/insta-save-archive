@@ -678,7 +678,7 @@ def _write_items(env, page_id, staged, live_nodes, version) -> dict:
     A relation makes every future prepare skip the item, so a placed item is linked only when
     its link is on the live page; otherwise it stays Routed for the next cycle."""
     on_page = _page_link_keys(live_nodes)
-    placed_ids = {op["item"] for op in staged.proposal["ops"]}
+    placed_ids = {op["item"] for op in staged.proposal["ops"] if "item" in op}
     skipped = {s["id"]: s.get("reason") for s in staged.proposal["skipped"]}
     counts = {"placed": 0, "skipped": 0, "unverified": 0, "unaccounted": 0}
     for item in staged.batch["items"]:

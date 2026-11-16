@@ -797,6 +797,15 @@ def test_apply_leaves_an_item_in_no_op_routed(tmp_path, monkeypatch):
     assert out["unaccounted"] == 1 and live.related == ["p-a"]
 
 
+def test_apply_writes_items_when_a_heading_op_names_no_item(tmp_path, monkeypatch):
+    heading = {"op": "add_heading", "ref": "n1", "level": 2, "under": "h1", "after": "u1", "text": "6.1 New"}
+    place = {**_place("a"), "under": "n1", "after": None}
+    env, _ = _stage_proposal(tmp_path, ops=[heading, place], items=[_routed("a", REEL_A)])
+    live = _live(monkeypatch)
+    out = _apply(env)
+    assert out["placed"] == 1 and live.related == ["p-a"]
+
+
 def test_apply_refuses_when_the_staged_ops_break_a_guard(tmp_path, monkeypatch):
     bad = _place("a", points=[{"label": "Cost", "text": "99 dollars"}])
     env, _ = _stage_proposal(tmp_path, ops=[bad], items=[_routed("a", REEL_A)])
