@@ -731,6 +731,28 @@ def test_apply_resumes_when_proposal_already_on_page(tmp_path, monkeypatch):
     assert out["placed"] == 1
 
 
+def test_apply_resume_trashes_only_blocks_still_on_the_page(tmp_path, monkeypatch):
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)], tables=TO_TABLE
+    )
+    live = _live(monkeypatch)
+    real_write = dist.write_distributed
+    state = {"fail": True}
+
+    def flaky(env_, pid, version, notes=None):
+        if state["fail"]:
+            raise RuntimeError("items failed")
+        return real_write(env_, pid, version, notes=notes)
+
+    monkeypatch.setattr(dist, "write_distributed", flaky)
+    with pytest.raises(RuntimeError, match="items failed"):
+        _apply(env)
+    assert live.trashed == ["e1"]
+    state["fail"] = False
+    out = _apply(env)  # e1 is already trashed: it must not be trashed a second time
+    assert live.trashed == ["e1"] and out["placed"] == 1
+
+
 def test_apply_never_writes_misrouted(tmp_path, monkeypatch):
     assert not hasattr(dist, "write_misrouted")
 
@@ -1066,3 +1088,16 @@ def test_rebuild_preview_counts_without_writing(tmp_path, monkeypatch):
         ("a", "Distributed"),
     ]
     assert live.writes() == []
+
+
+def test_rebuild_rerun_after_an_interrupted_run_still_trashes_isa_entries(tmp_path, monkeypatch):
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page(), TWO_ITEMS)
+    live.mutate_on_unrelate = lambda page: page.blocks.append(
+        _tblock("late", "bulleted_list_item", [_span("typed meanwhile")])
+    )
+    with pytest.raises(RuntimeError, match="changed during rebuild"):
+        dist.rebuild(env, target="Page A")
+    live.mutate_on_unrelate = None
+    counts = dist.rebuild(env, target="Page A")
+    assert live.trashed == ["e1", "e2"] and counts["isa_blocks_trashed"] == 2
+    assert "late" not in live.trashed

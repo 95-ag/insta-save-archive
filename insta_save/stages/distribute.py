@@ -148,6 +148,7 @@ _STAGED_FILES = (
     "proposed.md",
     "proposal.json",
     "diff.txt",
+    "rebuild-links.json",
 )
 
 
@@ -741,8 +742,10 @@ def apply(env, *, target, version) -> dict:
             f"distribute.apply: {target!r} changed since prepare — re-run prepare to restage"
         )
 
-    if removals:
-        trash_blocks(env, removals)
+    present = set(kb_guard._index(live))
+    still_there = [i for i in removals if i in present]
+    if still_there:
+        trash_blocks(env, still_there)
     counts = _write_items(env, page_id, staged, _without(live, set(removals)), version)
     counts["inbox_added"] = bool(counts["placed"]) and add_page_action(env, page_id, "inbox")
     for name in _STAGED_FILES:
@@ -885,16 +888,22 @@ def _page_items(rows, page_id) -> list:
     ]
 
 
-def _link_keys(rows) -> set:
-    return {k for k in (kb_tree.link_key(r.get("ig_link") or "") for r in rows) if k}
+def _link_keys(urls) -> set:
+    return {k for k in (kb_tree.link_key(u or "") for u in urls) if k}
 
 
-def _classified_region(env, target, page_id, rows) -> list:
+def _remembered_links(env, target) -> set:
+    """Links of the items a rebuild already reset: once their relations are gone nothing on
+    Notion's side marks their entries as ISA's, so an interrupted rebuild writes them down
+    before the first reset and a re-run classifies from them too."""
+    path = staging_dir(env, target) / "rebuild-links.json"
+    return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+
+
+def _classified_region(env, target, page_id, urls) -> list:
     region = content_region(build_tree(get_blocks_deep(env, page_id)))
     classify(
-        region,
-        page_item_links={r["ig_link"] for r in _page_items(rows, page_id) if r.get("ig_link")},
-        user_blocks=load_user_blocks(env.kb_user_blocks, target),
+        region, page_item_links=set(urls), user_blocks=load_user_blocks(env.kb_user_blocks, target)
     )
     return region
 
@@ -902,13 +911,15 @@ def _classified_region(env, target, page_id, rows) -> list:
 def _plan_rebuild(env, target):
     page_id = get_knowledge_page(env, target)
     rows = query_items_on_page(env, target, page_id)
-    region = _classified_region(env, target, page_id, rows)
-    return page_id, rows, region, _rebuild_plan(region, _link_keys(_page_items(rows, page_id)))
+    urls = {r["ig_link"] for r in _page_items(rows, page_id) if r.get("ig_link")}
+    urls |= _remembered_links(env, target)
+    region = _classified_region(env, target, page_id, urls)
+    return page_id, rows, urls, region, _rebuild_plan(region, _link_keys(urls))
 
 
 def rebuild_preview(env, *, target) -> RebuildPreview:
     """What `rebuild` would do for `target`. Notion reads only — never writes."""
-    _, rows, _, plan = _plan_rebuild(env, target)
+    _, rows, _, _, plan = _plan_rebuild(env, target)
     return RebuildPreview(
         isa_blocks=len(plan.isa_roots),
         merged_tails=len(plan.tails),
@@ -935,7 +946,10 @@ def rebuild(env, *, target) -> dict:
     Re-running is safe: with nothing left to remove it writes nothing.
     Returns {"items_reset", "relations_removed", "isa_blocks_trashed", "tails_stripped",
     "headings_trashed", "kept_distributed"}."""
-    page_id, rows, region, plan = _plan_rebuild(env, target)
+    page_id, rows, urls, region, plan = _plan_rebuild(env, target)
+    (staging_dir(env, target) / "rebuild-links.json").write_text(
+        json.dumps(sorted(urls)), encoding="utf-8"
+    )
     counts = {
         "items_reset": 0,
         "relations_removed": 0,
@@ -954,13 +968,13 @@ def rebuild(env, *, target) -> dict:
             reset_item_to_routed(env, row["page_id"])
             counts["items_reset"] += 1
 
-    fresh = _classified_region(env, target, page_id, rows)
+    fresh = _classified_region(env, target, page_id, urls)
     if kb_tree.normalise(fresh) != kb_tree.normalise(region):
         raise RuntimeError(
             f"distribute.rebuild: {target!r} changed during rebuild — items were already reset "
             "and nothing on the page was touched; re-running rebuild is safe"
         )
-    plan = _rebuild_plan(fresh, _link_keys(_page_items(rows, page_id)))
+    plan = _rebuild_plan(fresh, _link_keys(urls))
     for node, spans in plan.tails:
         update_rich_text(env, node.id, node.type, kb_ops.write_spans(spans))
     doomed = [n.id for n in plan.isa_roots] + [h.id for h in plan.headings]
