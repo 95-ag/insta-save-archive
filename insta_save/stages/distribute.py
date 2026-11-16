@@ -751,23 +751,6 @@ def apply(env, *, target, version) -> dict:
     return counts
 
 
-def refusal_messages(refused) -> list:
-    """One or two messages per refused section — the Quick Access refusal is worded
-    separately from an unshowable-block-type refusal since they are different problems for
-    the user to fix in Notion."""
-    messages = []
-    for heading, kinds in refused:
-        other_kinds = [k for k in kinds if k != "quick_access"]
-        if "quick_access" in kinds:
-            messages.append(f"section {heading!r} holds the Quick Access section")
-        if other_kinds:
-            messages.append(
-                f"section {heading!r} holds blocks the review cannot show "
-                f"({', '.join(other_kinds)})"
-            )
-    return messages
-
-
 @dataclass(frozen=True)
 class RebuildPreview:
     """Read-only summary of what `rebuild` would do for a target. `isa_blocks` counts the

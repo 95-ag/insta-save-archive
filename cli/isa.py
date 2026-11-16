@@ -55,91 +55,69 @@ def _distribute_label(source_id, title) -> str:
 
 
 def _format_distribute_preview(preview) -> str:
-    """Render an ApplyPreview compactly: one line per section change, then the item lists
-    a reviewer needs to check by hand (dropped, skipped, unaccounted, unverified).
-    Folded-and-linked items are only counted — the diff already shows what changed."""
-    lines = []
-    if preview.sections:
-        for section in preview.sections:
-            marker = "+ new" if section.action == "append" else "~ replace"
-            lines.append(f"  {marker} {section.heading!r} (+{section.added} -{section.removed})")
+    """Render an ApplyPreview compactly: counts for what is placed, then the item lists a
+    reviewer must check by hand (skipped, left out) and any guard violation apply would refuse
+    on. Placed items are only counted — the diff already shows what changed."""
+    if not (preview.placed or preview.skipped or preview.unplaced or preview.tables):
+        lines = ["  No page content changes"]
     else:
-        lines.append("  No page content changes")
-    if preview.lost_lines:
-        lines.append(
-            f"  ⚠ lines dropped from existing sections — apply will refuse "
-            f"({len(preview.lost_lines)}):"
-        )
-        for heading, line in preview.lost_lines:
-            lines.append(f"    {heading!r}: {line}")
-
-    lines.append(f"  folded: {len(preview.folded)}")
-    if preview.dropped:
-        lines.append(f"  dropped ({len(preview.dropped)}):")
-        for source_id, title, reason in preview.dropped:
-            suffix = f" — {reason}" if reason else ""
-            lines.append(f"    - {_distribute_label(source_id, title)}{suffix}")
+        lines = [f"  placed: {len(preview.placed)}", f"  tables: {preview.tables}"]
     if preview.skipped:
         lines.append(
-            f"  skipped as already covered, will be marked Distributed "
-            f"({len(preview.skipped)}):"
+            f"  skipped as already covered, will be marked Distributed ({len(preview.skipped)}):"
         )
         for source_id, title, reason in preview.skipped:
             suffix = f" — {reason}" if reason else ""
             lines.append(f"    - {_distribute_label(source_id, title)}{suffix}")
-    if preview.unmentioned:
+    if preview.unplaced:
         lines.append(
-            f"  ⚠ accounted for in NO list — content is not on the page, will stay Routed "
-            f"({len(preview.unmentioned)}):"
+            f"  ⚠ in no op — content is not on the page, will stay Routed "
+            f"({len(preview.unplaced)}):"
         )
-        for source_id, title in preview.unmentioned:
+        for source_id, title in preview.unplaced:
             lines.append(f"    - {_distribute_label(source_id, title)}")
-    if preview.unverified:
-        lines.append(
-            f"  folded but the link is missing from the page, will stay Routed "
-            f"({len(preview.unverified)}):"
-        )
-        for source_id, title in preview.unverified:
-            lines.append(f"    - {_distribute_label(source_id, title)}")
+    if preview.violations:
+        lines.append(f"  ⚠ guard violations — apply will refuse ({len(preview.violations)}):")
+        for problem in preview.violations:
+            lines.append(f"    - {problem}")
     return "\n".join(lines)
 
 
-def _format_rebuild_preview(preview) -> str:
-    """Render a RebuildPreview compactly: per-section block counts, items grouped by what
-    rebuild will do to them (reset to Tagged, or unlink only), and any refused sections a
-    reviewer must fix in Notion before rebuild will touch the page."""
-    lines = []
-    if preview.sections:
-        for heading, count in preview.sections:
-            lines.append(f"  section {heading!r}: {count} block(s) to delete")
-    else:
-        lines.append("  No sections")
-    lines.append(f"  blocks kept (dividers/empty paragraphs): {preview.blocks_kept}")
-    if preview.heading_needs_clearing:
-        lines.append("  content anchor heading still has text — will be cleared")
+_REBUILD_RESETS = ("Distributed", "Misrouted")
 
-    relations_only_ids = {source_id for source_id, _, _ in preview.relations_only}
-    reset_items = [row for row in preview.items if row[0] not in relations_only_ids]
-    if reset_items:
+
+def _format_rebuild_preview(preview) -> str:
+    """Render a RebuildPreview: what goes, what stays, and the items grouped by what rebuild
+    will do to them (reset to Routed, or lose only their relation)."""
+    lines = [
+        f"  ISA blocks to remove: {preview.isa_blocks}",
+        f"  merged blocks cut back to your text: {preview.merged_tails}",
+        f"  your blocks kept: {preview.user_blocks_kept}",
+    ]
+    if preview.headings_emptied:
+        lines.append(f"  headings left empty by this, removed ({len(preview.headings_emptied)}):")
+        lines.extend(f"    - {heading!r}" for heading in preview.headings_emptied)
+    if preview.unrecorded_merged:
+        lines.append(
+            f"  ⚠ your blocks carrying an item link with no recorded prefix, left as they are "
+            f"with their items ({len(preview.unrecorded_merged)}): "
+            + ", ".join(preview.unrecorded_merged)
+        )
+    resets = [row for row in preview.items if row[2] in _REBUILD_RESETS]
+    relation_only = [row for row in preview.items if row[2] not in _REBUILD_RESETS]
+    if resets:
         by_status: dict = {}
-        for source_id, title, status in reset_items:
+        for source_id, title, status in resets:
             by_status.setdefault(status, []).append((source_id, title))
-        lines.append(f"  items to reset to Tagged ({len(reset_items)}):")
+        lines.append(f"  items to reset to Routed ({len(resets)}):")
         for status in sorted(by_status):
             lines.append(f"    {status}:")
             for source_id, title in by_status[status]:
                 lines.append(f"      - {_distribute_label(source_id, title)}")
-
-    if preview.relations_only:
-        lines.append(f"  items to unlink only, status untouched ({len(preview.relations_only)}):")
-        for source_id, title, status in preview.relations_only:
+    if relation_only:
+        lines.append(f"  items whose relation is removed only ({len(relation_only)}):")
+        for source_id, title, status in relation_only:
             lines.append(f"    - {_distribute_label(source_id, title)} ({status})")
-
-    if preview.refused:
-        lines.append(f"  refused sections ({len(preview.refused)}) — fix these in Notion first:")
-        for heading, kinds in preview.refused:
-            lines.append(f"    - {heading!r}: {', '.join(kinds)}")
-
     return "\n".join(lines)
 
 
@@ -228,7 +206,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--target", default=None,
                      help="distribute: the route_target page name to ingest into")
     run.add_argument("--rebuild", action="store_true",
-                     help="distribute: reset --target to its template and its items to Tagged")
+                     help="distribute: remove ISA's entries from --target, keep your text, "
+                          "reset its items to Routed")
+    run.add_argument("--tables", action="store_true",
+                     help="distribute: run only the table pass on --target (no new items)")
     run.add_argument("--reroute", action="store_true",
                      help="route: re-evaluate already-Routed items against the current routes.json")
     run.add_argument("--yes", action="store_true",
@@ -571,6 +552,10 @@ def dispatch_run(args) -> None:
             raise SystemExit(
                 "isa run --stage distribute: --rebuild and --apply cannot be combined"
             )
+        if args.tables and args.rebuild:
+            raise SystemExit(
+                "isa run --stage distribute: --tables and --rebuild cannot be combined"
+            )
         if not args.target:
             raise SystemExit("isa run --stage distribute: --target '<page name>' is required")
         env = _guard(_load_env)
@@ -584,23 +569,11 @@ def dispatch_run(args) -> None:
             if args.rebuild:
                 review = distribute.rebuild_preview(env, target=args.target)
                 print(_format_rebuild_preview(review))
-
-                if review.refused:
-                    problems = "; ".join(distribute.refusal_messages(review.refused))
-                    raise SystemExit(
-                        "isa run --stage distribute --rebuild: refusing — fix these sections "
-                        f"in Notion first: {problems}"
-                    )
-
-                if (not review.items and review.blocks_to_delete == 0
-                        and not review.heading_needs_clearing):
+                if not (review.isa_blocks or review.merged_tails or review.items):
                     print(f"Nothing to rebuild for {args.target!r}.")
                     return
 
-                if not review.items and review.blocks_to_delete:
-                    print("⚠ No archive items are linked to this page — its content may be "
-                          "hand-built. Rebuilding deletes it.")
-
+                resets = sum(1 for row in review.items if row[2] in _REBUILD_RESETS)
                 if args.yes:
                     proceed = True
                 elif not sys.stdin.isatty():
@@ -611,11 +584,11 @@ def dispatch_run(args) -> None:
                     )
                 else:
                     choice = tui.confirm_action(
-                        f"Rebuild {args.target!r}? This removes its distributed content and "
-                        "resets its items.",
+                        f"Rebuild {args.target!r}? This removes ISA's entries, keeps your "
+                        f"text, resets {resets} item(s) to Routed.",
                         [
                             ("Rebuild this page", "rebuild",
-                             "delete the page's content and reset its items to Tagged"),
+                             "remove ISA's entries and reset its items to Routed"),
                             ("Cancel — change nothing", "cancel", "write nothing"),
                         ],
                     )
@@ -627,26 +600,26 @@ def dispatch_run(args) -> None:
 
                 counts = distribute.rebuild(env, target=args.target)
                 print(f"Rebuilt {args.target!r}: {counts['items_reset']} item(s) reset to "
-                      f"Tagged, {counts['relations_removed']} relation(s) removed, "
-                      f"{counts['relations_only']} item(s) unlinked only, "
-                      f"{counts['blocks_deleted']} block(s) deleted, heading "
-                      f"{'cleared' if counts['heading_cleared'] else 'left as is'}.")
-                if counts.get("page_skipped"):
-                    print(f"  {args.target!r} has no content heading — only its items "
-                          "were reset.")
-                print("  Re-running after a partial failure is safe: already-reset items "
-                      "show as unlink-only next time.")
+                      f"Routed, {counts['relations_removed']} relation(s) removed, "
+                      f"{counts['isa_blocks_trashed']} ISA block(s) trashed, "
+                      f"{counts['tails_stripped']} merged block(s) cut back, "
+                      f"{counts['headings_trashed']} emptied heading(s) trashed.")
+                if counts["kept_distributed"]:
+                    print(f"  {counts['kept_distributed']} item(s) stay Distributed — their "
+                          "link sits in a block of yours.")
+                print("  Trashed blocks are restorable from Notion's trash. Re-running after a "
+                      "partial failure is safe.")
                 return
 
             if args.apply:
                 review = distribute.preview(env, target=args.target)
                 print(_format_distribute_preview(review))
-                if review.lost_lines:
-                    proposed = distribute.staging_dir(env, args.target) / "proposed.md"
+                if review.violations:
+                    proposal = distribute.staging_dir(env, args.target) / "proposal.json"
                     raise SystemExit(
                         f"isa run --stage distribute --apply: refusing — "
-                        f"{len(review.lost_lines)} line(s) would be dropped from existing "
-                        f"sections; restore them in {_rel(proposed)} or re-run fill"
+                        f"{len(review.violations)} violation(s) in the proposal; fix "
+                        f"{_rel(proposal)} or re-run fill"
                     )
 
                 if args.yes:
@@ -659,23 +632,36 @@ def dispatch_run(args) -> None:
                     )
                 else:
                     proceed = False
-                    while True:
-                        choice = tui.confirm_action(
-                            f"Apply these changes to {args.target!r}?",
-                            [
-                                ("Apply these changes", "apply",
-                                 "write the section and item changes to the page"),
-                                ("Show the full diff", "diff",
-                                 "print the unified diff, then ask again"),
-                                ("Cancel — write nothing", "cancel",
-                                 "keep the staged files, write nothing"),
-                            ],
-                        )
-                        if choice == "diff":
-                            print(review.diff_text)
-                            continue
-                        proceed = choice == "apply"
-                        break
+                    first = tui.confirm_action(
+                        "Review or apply?",
+                        [
+                            ("Review the diff first", "review", "print the diff, then ask again"),
+                            ("Apply now", "apply", "write the entries and item changes to the page"),
+                            ("Cancel — write nothing", "cancel",
+                             "keep the staged files, write nothing"),
+                        ],
+                    )
+                    if first == "apply":
+                        proceed = True
+                    elif first == "review":
+                        print(review.diff_text)
+                        while True:
+                            choice = tui.confirm_action(
+                                f"Apply these changes to {args.target!r}?",
+                                [
+                                    ("Apply these changes", "apply",
+                                     "write the entries and item changes to the page"),
+                                    ("Show the full diff", "diff",
+                                     "print the unified diff, then ask again"),
+                                    ("Cancel — write nothing", "cancel",
+                                     "keep the staged files, write nothing"),
+                                ],
+                            )
+                            if choice == "diff":
+                                print(review.diff_text)
+                                continue
+                            proceed = choice == "apply"
+                            break
 
                 if not proceed:
                     d = distribute.staging_dir(env, args.target)
@@ -683,28 +669,33 @@ def dispatch_run(args) -> None:
                     return
 
                 counts = distribute.apply(env, target=args.target, version=version)
-                print(f"Distributed: {counts['folded']} folded in, {counts['skipped']} already "
-                      f"covered, {counts['misrouted']} misrouted.")
+                print(f"Distributed: {counts['placed']} placed, {counts['skipped']} already "
+                      f"covered.")
                 if counts.get("unaccounted", 0):
-                    print(f"  {counts['unaccounted']} item(s) appeared in no trailer list and "
-                          f"were left Routed for the next run — see the log.")
+                    print(f"  {counts['unaccounted']} item(s) appeared in no op and were left "
+                          f"Routed for the next run — see the log.")
                 if counts.get("unverified", 0):
-                    print(f"  {counts['unverified']} folded item(s) had no link in the applied "
-                          f"page and were left Routed — see the log.")
+                    print(f"  {counts['unverified']} placed item(s) had no link on the page and "
+                          f"were left Routed — see the log.")
                 return
 
             routes = load_routes()
             vocab = _guard(load_vocab)
             budgets = base.get_backend(run_cfg.distribute.backend).batch_budgets(run_cfg)
-            n = distribute.prepare(env, target=args.target, routes=routes, vocab=vocab,
-                                   budgets=budgets, version=version)
-            if n == 0:
+            n = distribute.prepare(
+                env, target=args.target, routes=routes, vocab=vocab, budgets=budgets,
+                version=version, refuse_pages=run_cfg.distribute.refuse_pages,
+                stage_empty=args.tables)
+            if n == 0 and not args.tables:
                 print(f"Nothing left to distribute for {args.target!r}.")
                 return
             result = distribute.fill(
                 env, target=args.target, routes=routes, vocab=vocab, budgets=budgets,
                 model=run_cfg.distribute.model,
-                template=Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8"))
+                template=Path("prompts/distribute_v3.0.txt").read_text(encoding="utf-8"),
+                tables_template=Path("prompts/distribute_tables_v1.0.txt").read_text(
+                    encoding="utf-8"),
+                widen_tables=run_cfg.distribute.widen_tables, tables_only=args.tables)
             d = distribute.staging_dir(env, args.target)
             print(_format_distribute_preview(distribute.preview(env, target=args.target)))
             if result.get("failed_chunks"):
@@ -714,7 +705,7 @@ def dispatch_run(args) -> None:
                     f"Re-run after applying to pick them up; see the log."
                 )
             print(f"Staged {n} items in {result['calls']} call(s) -> {_rel(d)}\n"
-                  f"  Review {_rel(d / 'diff.txt')}, edit {_rel(d / 'proposed.md')} if needed, then:\n"
+                  f"  Review {_rel(d / 'review.txt')} and {_rel(d / 'diff.txt')}, then:\n"
                   f"  isa run --stage distribute --target {args.target!r} --apply")
             print("Nothing has been written to the page yet.")
             return

@@ -1248,36 +1248,27 @@ class _FakeTemplatePath:
 
 
 def _empty_distribute_preview(**overrides):
+    fields = dict(placed=[], skipped=[], unplaced=[], tables=0, diff_text="", violations=[])
+    return types.SimpleNamespace(**{**fields, **overrides})
+
+
+def _default_rebuild_preview(**overrides):
+    """A RebuildPreview stand-in with something to rebuild, so the default `--rebuild` path
+    reaches the confirmation prompt instead of short-circuiting on "nothing to rebuild"."""
     fields = dict(
-        sections=[],
-        folded=[],
-        unverified=[],
-        dropped=[],
-        skipped=[],
-        unmentioned=[],
-        diff_text="",
-        lost_lines=[],
+        isa_blocks=2,
+        merged_tails=0,
+        headings_emptied=[],
+        user_blocks_kept=1,
+        items=[("a", "Item A", "Distributed")],
+        unrecorded_merged=[],
     )
     return types.SimpleNamespace(**{**fields, **overrides})
 
 
-def _default_rebuild_preview():
-    """A RebuildPreview stand-in with something to rebuild, so the default `--rebuild` path
-    reaches the confirmation prompt instead of short-circuiting on "nothing to rebuild"."""
-    return types.SimpleNamespace(
-        sections=[("Section", 1)],
-        blocks_to_delete=1,
-        blocks_kept=0,
-        items=[("a", "Item A", "Distributed")],
-        relations_only=[],
-        refused=[],
-        heading_needs_clearing=False,
-    )
-
-
 def _default_rebuild_counts():
-    return {"items_reset": 1, "relations_removed": 1, "relations_only": 0,
-            "blocks_deleted": 1, "heading_cleared": True, "page_skipped": False}
+    return {"items_reset": 1, "relations_removed": 1, "isa_blocks_trashed": 2,
+            "tails_stripped": 0, "headings_trashed": 0, "kept_distributed": 0}
 
 
 def _make_confirm(values):
@@ -1294,12 +1285,12 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
     `tmp_path` keeps distribute.staging_dir's real mkdir off the repo's tmp/. `preview` and
     `confirm` override the default stubs for distribute.preview (an empty no-op preview) and
     tui.confirm_action (immediate "apply") — only reached by the apply path. `rebuild_preview`
-    and `rebuild` override the default stubs for the `--rebuild` path (a preview with one item
-    and one block to delete, and matching counts) — only reached with `--rebuild`."""
+    and `rebuild` override the default stubs for the `--rebuild` path."""
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(
-        tmp_dir=str(tmp_path), distribute_version="v2.3-distribute"))
+        tmp_dir=str(tmp_path), distribute_version="v3.0-distribute"))
     monkeypatch.setattr(isa, "_load_run", lambda: types.SimpleNamespace(
-        distribute=types.SimpleNamespace(backend="claude-p", model="m")))
+        distribute=types.SimpleNamespace(
+            backend="claude-p", model="m", refuse_pages=("Mine",), widen_tables=("tbl",))))
     monkeypatch.setattr(isa, "ensure_schema", lambda env: None)
     monkeypatch.setattr(isa, "load_routes", lambda: "ROUTES")
     monkeypatch.setattr(isa, "load_vocab", lambda: "VOCAB")
@@ -1318,6 +1309,36 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
     isa.main(argv)
 
 
+STAGE = ["run", "--stage", "distribute", "--target", "Page B"]
+
+
+def _stub_stage(monkeypatch, seen, *, pending=3):
+    def _prepare(env, **kw):
+        seen["prepare"] = kw
+        return pending
+
+    def _fill(env, **kw):
+        seen["fill"] = kw
+        return {"calls": 1, "placed": 3, "skipped": 0, "tables": 0, "failed_chunks": 0}
+
+    monkeypatch.setattr("insta_save.stages.distribute.prepare", _prepare)
+    monkeypatch.setattr("insta_save.stages.distribute.fill", _fill)
+
+
+_APPLY_COUNTS = {"placed": 1, "skipped": 0, "unverified": 0, "unaccounted": 0, "inbox_added": True}
+
+
+def _stub_distribute_apply(monkeypatch, calls, counts=None):
+    monkeypatch.setattr(
+        "insta_save.stages.distribute.apply",
+        lambda env, **kw: calls.append(1) or (counts or _APPLY_COUNTS),
+    )
+
+
+def _tty(monkeypatch, value=True):
+    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: value))
+
+
 def test_distribute_requires_a_target(monkeypatch, tmp_path):
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(tmp_dir=str(tmp_path)))
     with pytest.raises(SystemExit, match="--target"):
@@ -1325,68 +1346,62 @@ def test_distribute_requires_a_target(monkeypatch, tmp_path):
 
 
 def test_distribute_prepare_then_fill_stages_without_applying(monkeypatch, tmp_path, capsys):
-    # NOTE: `seen.setdefault(key, kw) or <return>` (as the brief originally wrote this test)
-    # always evaluates to `kw` here, since dict.setdefault returns the just-inserted value and
-    # a non-empty kwargs dict is truthy — the `or <return>` branch never fires. Explicit
-    # closures avoid that trap and actually return the stubbed values.
     seen = {}
-
-    def _fake_prepare(env, **kw):
-        seen["prepare"] = kw
-        return 3
-
-    def _fake_fill(env, **kw):
-        seen["fill"] = kw
-        return {"calls": 1, "folded": 3, "dropped": 0}
-
-    monkeypatch.setattr("insta_save.stages.distribute.prepare", _fake_prepare)
-    monkeypatch.setattr("insta_save.stages.distribute.fill", _fake_fill)
+    _stub_stage(monkeypatch, seen)
     monkeypatch.setattr("insta_save.stages.distribute.apply",
                         lambda env, **kw: pytest.fail("apply must not run without --apply"))
-    _run_distribute_cli(monkeypatch, tmp_path, ["run", "--stage", "distribute", "--target", "Page B"])
-    assert seen["prepare"]["target"] == "Page B"
-    assert "--apply" in capsys.readouterr().out
-
-
-def test_distribute_fill_reads_the_v2_1_template(monkeypatch, tmp_path):
     _FakeTemplatePath.seen_paths.clear()
-    monkeypatch.setattr("insta_save.stages.distribute.prepare", lambda env, **kw: 1)
-    monkeypatch.setattr("insta_save.stages.distribute.fill",
-                        lambda env, **kw: {"calls": 1, "folded": 1, "dropped": 0})
-    _run_distribute_cli(monkeypatch, tmp_path, ["run", "--stage", "distribute", "--target", "Page B"])
-    assert "prompts/distribute_v2.3.txt" in _FakeTemplatePath.seen_paths
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE)
+    assert seen["prepare"]["target"] == "Page B"
+    assert seen["prepare"]["refuse_pages"] == ("Mine",)
+    assert not seen["prepare"].get("stage_empty")
+    assert not seen["fill"].get("tables_only")
+    assert seen["fill"]["widen_tables"] == ("tbl",)
+    assert seen["fill"]["template"] == "TEMPLATE" and seen["fill"]["tables_template"] == "TEMPLATE"
+    assert _FakeTemplatePath.seen_paths == [
+        "prompts/distribute_v3.0.txt", "prompts/distribute_tables_v1.0.txt"]
+    out = capsys.readouterr().out
+    assert "--apply" in out and "Nothing has been written to the page yet." in out
+
+
+def test_distribute_tables_flag_runs_tables_only(monkeypatch, tmp_path):
+    seen = {}
+    _stub_stage(monkeypatch, seen, pending=0)
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--tables"])
+    assert seen["prepare"]["stage_empty"] is True
+    assert seen["fill"]["tables_only"] is True
+
+
+def test_distribute_tables_and_rebuild_refused_together(monkeypatch, tmp_path):
+    monkeypatch.setattr(isa, "_load_env", lambda: pytest.fail("must not load config"))
+    with pytest.raises(SystemExit, match="--tables and --rebuild cannot be combined"):
+        isa.main(STAGE + ["--tables", "--rebuild"])
 
 
 def test_distribute_apply_skips_prepare(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("insta_save.stages.distribute.prepare",
                         lambda env, **kw: pytest.fail("prepare must not run with --apply"))
-    monkeypatch.setattr("insta_save.stages.distribute.apply",
-                        lambda env, **kw: {"folded": 2, "skipped": 1, "misrouted": 1,
-                                           "unknown": 0, "unverified": 0})
-    # --yes: the apply confirmation is covered separately below; sys.stdin isn't a tty
-    # under pytest, so without --yes this would hit the non-interactive refusal instead.
-    _run_distribute_cli(monkeypatch, tmp_path,
-                        ["run", "--stage", "distribute", "--target", "Page B", "--apply", "--yes"])
+    calls = []
+    _stub_distribute_apply(monkeypatch, calls, {**_APPLY_COUNTS, "placed": 2, "skipped": 1})
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--apply", "--yes"])
     out = capsys.readouterr().out
-    assert "2 folded in" in out
-    assert "no link" not in out
+    assert "2 placed" in out and "1 already covered" in out
+    assert "misrouted" not in out.lower()
 
 
-def test_distribute_apply_reports_unverified(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr("insta_save.stages.distribute.apply",
-                        lambda env, **kw: {"folded": 2, "skipped": 0, "misrouted": 0,
-                                           "unknown": 0, "unverified": 1})
-    _run_distribute_cli(monkeypatch, tmp_path,
-                        ["run", "--stage", "distribute", "--target", "Page B", "--apply", "--yes"])
+def test_distribute_apply_reports_unverified_and_unaccounted(monkeypatch, tmp_path, capsys):
+    _stub_distribute_apply(monkeypatch, [], {**_APPLY_COUNTS, "unverified": 1, "unaccounted": 2})
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--apply", "--yes"])
     out = capsys.readouterr().out
-    assert "1 folded item(s) had no link in the applied page" in out
+    assert "1 placed item(s) had no link on the page" in out
+    assert "2 item(s) appeared in no op" in out
 
 
 def test_distribute_reports_nothing_left(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("insta_save.stages.distribute.prepare", lambda env, **kw: 0)
     monkeypatch.setattr("insta_save.stages.distribute.fill",
                         lambda env, **kw: pytest.fail("fill must not run on an empty batch"))
-    _run_distribute_cli(monkeypatch, tmp_path, ["run", "--stage", "distribute", "--target", "Page B"])
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE)
     assert "Nothing left to distribute" in capsys.readouterr().out
 
 
@@ -1395,9 +1410,10 @@ def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
     (distribute_notes/distribute_version, Distributed/Misrouted) must exist first."""
     order = []
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(
-        tmp_dir=str(tmp_path), distribute_version="v2.3-distribute"))
+        tmp_dir=str(tmp_path), distribute_version="v3.0-distribute"))
     monkeypatch.setattr(isa, "_load_run", lambda: types.SimpleNamespace(
-        distribute=types.SimpleNamespace(backend="claude-p", model="m")))
+        distribute=types.SimpleNamespace(
+            backend="claude-p", model="m", refuse_pages=(), widen_tables=())))
     monkeypatch.setattr(isa, "ensure_schema", lambda env: order.append("schema"))
     monkeypatch.setattr(isa, "load_routes", lambda: "ROUTES")
     monkeypatch.setattr(isa, "load_vocab", lambda: "VOCAB")
@@ -1407,7 +1423,7 @@ def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
         batch_budgets=lambda run_cfg: types.SimpleNamespace(max_items=10, char_budget=1000)))
     monkeypatch.setattr("insta_save.stages.distribute.prepare",
                         lambda env, **kw: order.append("prepare") or 0)
-    isa.main(["run", "--stage", "distribute", "--target", "Page B"])
+    isa.main(STAGE)
     assert order == ["schema", "prepare"]
 
 
@@ -1417,25 +1433,21 @@ def test_distribute_prepare_runtime_error_becomes_system_exit(monkeypatch, tmp_p
                             RuntimeError("distribute.prepare: the page's first heading_1 "
                                         "is the template section")))
     with pytest.raises(SystemExit, match="template section"):
-        _run_distribute_cli(monkeypatch, tmp_path,
-                            ["run", "--stage", "distribute", "--target", "Page B"])
+        _run_distribute_cli(monkeypatch, tmp_path, STAGE)
 
 
-def test_distribute_apply_stops_before_prompt_on_lost_lines(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(
-        "insta_save.stages.distribute.apply",
-        lambda env, **kw: pytest.fail("apply must not run when lines would be lost"),
-    )
-    with pytest.raises(SystemExit, match="proposed.md"):
+def test_distribute_apply_refuses_on_violations(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("insta_save.stages.distribute.apply",
+                        lambda env, **kw: pytest.fail("apply must not run on a violation"))
+    with pytest.raises(SystemExit, match=r"2 violation\(s\).*proposal.json"):
         _run_distribute_cli(
-            monkeypatch,
-            tmp_path,
-            ["run", "--stage", "distribute", "--target", "Page B", "--apply", "--yes"],
-            preview=lambda env, **kw: _empty_distribute_preview(lost_lines=[("A", "- two")]),
+            monkeypatch, tmp_path, STAGE + ["--apply", "--yes"],
+            preview=lambda env, **kw: _empty_distribute_preview(
+                violations=["user block u1 (paragraph) was removed", "an invented number"]),
             confirm=lambda *a, **k: pytest.fail("must stop before the prompt"),
         )
     out = capsys.readouterr().out
-    assert "'A'" in out and "- two" in out
+    assert "user block u1" in out and "an invented number" in out
 
 
 def test_distribute_apply_runtime_error_becomes_system_exit(monkeypatch, tmp_path):
@@ -1443,9 +1455,7 @@ def test_distribute_apply_runtime_error_becomes_system_exit(monkeypatch, tmp_pat
                         lambda env, **kw: (_ for _ in ()).throw(
                             RuntimeError("distribute.apply: 'Page B' changed since prepare")))
     with pytest.raises(SystemExit, match="changed since prepare"):
-        _run_distribute_cli(monkeypatch, tmp_path,
-                            ["run", "--stage", "distribute", "--target", "Page B",
-                             "--apply", "--yes"])
+        _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--apply", "--yes"])
 
 
 def test_distribute_fill_terminal_backend_error_stops_cleanly(monkeypatch, tmp_path, capsys):
@@ -1454,137 +1464,93 @@ def test_distribute_fill_terminal_backend_error_stops_cleanly(monkeypatch, tmp_p
     monkeypatch.setattr("insta_save.stages.distribute.fill",
                         lambda env, **kw: (_ for _ in ()).throw(
                             TerminalBackendError("claude-p: access token has expired")))
-    _run_distribute_cli(monkeypatch, tmp_path, ["run", "--stage", "distribute", "--target", "Page B"])
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE)
     out = capsys.readouterr().out
     assert "stopped" in out
     assert "access token has expired" in out
 
 
 # ---------------------------------------------------------------------------
-# distribute apply — confirmation prompt
+# distribute apply — the "review or apply?" gate
 # ---------------------------------------------------------------------------
 
 
-def _stub_distribute_apply(monkeypatch, calls):
-    monkeypatch.setattr(
-        "insta_save.stages.distribute.apply",
-        lambda env, **kw: calls.append(1) or {"folded": 1, "skipped": 0, "misrouted": 0,
-                                              "unknown": 0, "unverified": 0},
-    )
-
-
-def test_distribute_apply_confirm_apply_calls_apply_once(monkeypatch, tmp_path, capsys):
-    calls = []
+def _gate(monkeypatch, tmp_path, answers, *, diff="THE-FULL-DIFF"):
+    calls, prompts = [], []
     _stub_distribute_apply(monkeypatch, calls)
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+    _tty(monkeypatch)
+    it = iter(answers)
+
+    def confirm(message, actions):
+        prompts.append(message)
+        return next(it)
+
     _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--apply"],
-        confirm=_make_confirm(["apply"]),
+        monkeypatch, tmp_path, STAGE + ["--apply"],
+        preview=lambda env, **kw: _empty_distribute_preview(diff_text=diff), confirm=confirm,
     )
+    return calls, prompts
+
+
+def test_apply_gate_apply_now(monkeypatch, tmp_path, capsys):
+    calls, prompts = _gate(monkeypatch, tmp_path, ["apply"])
+    assert calls == [1] and prompts == ["Review or apply?"]
+    assert "THE-FULL-DIFF" not in capsys.readouterr().out
+
+
+def test_apply_gate_review_then_apply(monkeypatch, tmp_path, capsys):
+    calls, prompts = _gate(monkeypatch, tmp_path, ["review", "apply"])
     assert calls == [1]
-    assert "1 folded in" in capsys.readouterr().out
+    assert prompts[0] == "Review or apply?" and prompts[1].startswith("Apply these changes")
+    assert "THE-FULL-DIFF" in capsys.readouterr().out
 
 
-def test_distribute_apply_confirm_diff_then_apply_prints_diff_and_applies(
-    monkeypatch, tmp_path, capsys
-):
-    calls = []
-    _stub_distribute_apply(monkeypatch, calls)
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
-    review = types.SimpleNamespace(
-        sections=[], folded=[], unverified=[], dropped=[], skipped=[], unmentioned=[],
-        diff_text="THE-FULL-DIFF", lost_lines=[],
-    )
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--apply"],
-        preview=lambda env, **kw: review,
-        confirm=_make_confirm(["diff", "apply"]),
-    )
-    out = capsys.readouterr().out
-    assert "THE-FULL-DIFF" in out
+def test_apply_gate_review_then_diff_again_then_apply(monkeypatch, tmp_path, capsys):
+    calls, _ = _gate(monkeypatch, tmp_path, ["review", "diff", "apply"])
     assert calls == [1]
+    assert capsys.readouterr().out.count("THE-FULL-DIFF") == 2
 
 
-def test_distribute_apply_confirm_cancel_does_not_apply(monkeypatch, tmp_path, capsys):
-    calls = []
-    _stub_distribute_apply(monkeypatch, calls)
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--apply"],
-        confirm=_make_confirm(["cancel"]),
-    )
-    assert calls == []
-    assert "Cancelled — nothing written" in capsys.readouterr().out
-
-
-def test_distribute_apply_confirm_ctrl_c_does_not_apply(monkeypatch, tmp_path, capsys):
-    calls = []
-    _stub_distribute_apply(monkeypatch, calls)
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--apply"],
-        confirm=_make_confirm([None]),
-    )
+@pytest.mark.parametrize("answers", [["cancel"], [None], ["review", "cancel"]])
+def test_apply_gate_cancel_does_not_apply(monkeypatch, tmp_path, capsys, answers):
+    calls, _ = _gate(monkeypatch, tmp_path, answers)
     assert calls == []
     assert "Cancelled — nothing written" in capsys.readouterr().out
 
 
 def test_distribute_apply_non_interactive_without_yes_refuses(monkeypatch, tmp_path):
-    calls = []
+    calls, confirmed = [], []
     _stub_distribute_apply(monkeypatch, calls)
-    confirmed = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+    _tty(monkeypatch, False)
     with pytest.raises(SystemExit, match="refusing to write without confirmation"):
-        _run_distribute_cli(
-            monkeypatch, tmp_path,
-            ["run", "--stage", "distribute", "--target", "Page B", "--apply"],
-            confirm=lambda *a, **k: confirmed.append(1),
-        )
+        _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--apply"],
+                            confirm=lambda *a, **k: confirmed.append(1))
     assert calls == [] and confirmed == []
 
 
 def test_distribute_apply_yes_applies_without_confirm_even_when_not_a_tty(
     monkeypatch, tmp_path, capsys
 ):
-    calls = []
+    calls, confirmed = [], []
     _stub_distribute_apply(monkeypatch, calls)
-    confirmed = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--apply", "--yes"],
-        confirm=lambda *a, **k: confirmed.append(1),
-    )
+    _tty(monkeypatch, False)
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--apply", "--yes"],
+                        confirm=lambda *a, **k: confirmed.append(1))
     assert calls == [1] and confirmed == []
-    assert "1 folded in" in capsys.readouterr().out
+    assert "1 placed" in capsys.readouterr().out
 
 
 def test_distribute_stage_prints_preview_summary_before_applying(monkeypatch, tmp_path, capsys):
     """The staging (non-apply) path prints the preview summary and states that nothing has
     been written to the page yet."""
-    monkeypatch.setattr("insta_save.stages.distribute.prepare", lambda env, **kw: 2)
-    monkeypatch.setattr("insta_save.stages.distribute.fill",
-                        lambda env, **kw: {"calls": 1, "folded": 2, "dropped": 0})
-    review = types.SimpleNamespace(
-        sections=[types.SimpleNamespace(heading="Workouts", action="replace", added=3, removed=1)],
-        folded=[], unverified=[], dropped=[], skipped=[],
-        unmentioned=[("z", "Unmentioned")],
-        diff_text="",
-        lost_lines=[],
-    )
-    _run_distribute_cli(
-        monkeypatch, tmp_path, ["run", "--stage", "distribute", "--target", "Page B"],
-        preview=lambda env, **kw: review,
-    )
+    _stub_stage(monkeypatch, {}, pending=2)
+    review = _empty_distribute_preview(
+        placed=[("a", "Tip A", "entry")], tables=1, unplaced=[("z", "Unmentioned")])
+    _run_distribute_cli(monkeypatch, tmp_path, STAGE, preview=lambda env, **kw: review)
     out = capsys.readouterr().out
-    assert "~ replace 'Workouts' (+3 -1)" in out
+    assert "placed: 1" in out and "tables: 1" in out
     assert "Unmentioned" in out
-    assert "Nothing has been written to the page yet." in out
-    assert "--apply" in out
+    assert "Nothing has been written to the page yet." in out and "review.txt" in out
 
 
 # ---------------------------------------------------------------------------
@@ -1595,342 +1561,121 @@ def test_distribute_stage_prints_preview_summary_before_applying(monkeypatch, tm
 def test_distribute_rebuild_and_apply_cannot_combine(monkeypatch, tmp_path):
     monkeypatch.setattr(isa, "_load_env", lambda: pytest.fail("must not load config"))
     with pytest.raises(SystemExit, match="--rebuild and --apply cannot be combined"):
-        isa.main(["run", "--stage", "distribute", "--target", "Page B",
-                 "--rebuild", "--apply"])
+        isa.main(STAGE + ["--rebuild", "--apply"])
 
 
-def test_distribute_rebuild_confirm_rebuild_calls_rebuild_once(monkeypatch, tmp_path, capsys):
-    calls = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+def test_distribute_rebuild_confirm_text_says_what_stays(monkeypatch, tmp_path, capsys):
+    rebuilt, prompts = [], []
+    _tty(monkeypatch)
+
+    def confirm(message, actions):
+        prompts.append(message)
+        return "rebuild"
+
     _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-        confirm=_make_confirm(["rebuild"]),
-        rebuild=lambda env, **kw: calls.append(1) or _default_rebuild_counts(),
+        monkeypatch, tmp_path, STAGE + ["--rebuild"], confirm=confirm,
+        rebuild=lambda env, **kw: rebuilt.append(1) or _default_rebuild_counts(),
     )
-    assert calls == [1]
-    out = capsys.readouterr().out
-    assert "1 item(s) reset" in out
-    assert "1 relation(s) removed" in out
-    assert "1 block(s) deleted" in out
+    assert rebuilt == [1]
+    assert "removes ISA's entries, keeps your text, resets 1 item(s) to Routed" in prompts[0]
+    assert "1 item(s) reset to Routed" in capsys.readouterr().out
 
 
-def test_distribute_rebuild_confirm_cancel_does_not_rebuild(monkeypatch, tmp_path, capsys):
-    calls = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+@pytest.mark.parametrize("answer", ["cancel", None])
+def test_distribute_rebuild_cancel_does_not_rebuild(monkeypatch, tmp_path, capsys, answer):
+    rebuilt = []
+    _tty(monkeypatch)
     _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-        confirm=_make_confirm(["cancel"]),
-        rebuild=lambda env, **kw: calls.append(1) or _default_rebuild_counts(),
+        monkeypatch, tmp_path, STAGE + ["--rebuild"], confirm=_make_confirm([answer]),
+        rebuild=lambda env, **kw: rebuilt.append(1),
     )
-    assert calls == []
-    assert "Cancelled — nothing changed." in capsys.readouterr().out
-
-
-def test_distribute_rebuild_confirm_ctrl_c_does_not_rebuild(monkeypatch, tmp_path, capsys):
-    calls = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-        confirm=_make_confirm([None]),
-        rebuild=lambda env, **kw: calls.append(1) or _default_rebuild_counts(),
-    )
-    assert calls == []
+    assert rebuilt == []
     assert "Cancelled — nothing changed." in capsys.readouterr().out
 
 
 def test_distribute_rebuild_non_interactive_without_yes_refuses(monkeypatch, tmp_path):
-    calls = []
-    confirmed = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
-    with pytest.raises(SystemExit, match="refusing to change Notion without confirmation"):
-        _run_distribute_cli(
-            monkeypatch, tmp_path,
-            ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-            confirm=lambda *a, **k: confirmed.append(1),
-            rebuild=lambda env, **kw: calls.append(1) or _default_rebuild_counts(),
-        )
-    assert calls == [] and confirmed == []
+    rebuilt = []
+    _tty(monkeypatch, False)
+    with pytest.raises(SystemExit, match="refusing to change Notion"):
+        _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--rebuild"],
+                            rebuild=lambda env, **kw: rebuilt.append(1))
+    assert rebuilt == []
 
 
 def test_distribute_rebuild_yes_rebuilds_without_confirm_even_when_not_a_tty(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path
 ):
-    calls = []
-    confirmed = []
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+    rebuilt, confirmed = [], []
+    _tty(monkeypatch, False)
     _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild", "--yes"],
+        monkeypatch, tmp_path, STAGE + ["--rebuild", "--yes"],
         confirm=lambda *a, **k: confirmed.append(1),
-        rebuild=lambda env, **kw: calls.append(1) or _default_rebuild_counts(),
+        rebuild=lambda env, **kw: rebuilt.append(1) or _default_rebuild_counts(),
     )
-    assert calls == [1] and confirmed == []
-    assert "1 item(s) reset" in capsys.readouterr().out
+    assert rebuilt == [1] and confirmed == []
 
 
-def test_distribute_rebuild_refusals_raise_before_confirming(monkeypatch, tmp_path):
-    confirmed = []
-    rebuilt = []
-    review = types.SimpleNamespace(
-        sections=[("Off-topic", 0)], blocks_to_delete=0, blocks_kept=0, items=[],
-        relations_only=[], refused=[("Off-topic", ["image"])], heading_needs_clearing=False,
-    )
-    with pytest.raises(SystemExit, match="Off-topic"):
-        _run_distribute_cli(
-            monkeypatch, tmp_path,
-            ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-            rebuild_preview=lambda env, **kw: review,
-            confirm=lambda *a, **k: confirmed.append(1),
-            rebuild=lambda env, **kw: rebuilt.append(1),
-        )
-    assert confirmed == [] and rebuilt == []
+def test_distribute_rebuild_refusal_surfaces_as_system_exit(monkeypatch, tmp_path):
+    def refuse(env, **kw):
+        raise RuntimeError("distribute.rebuild: block b1 is the Quick Access section")
+
+    with pytest.raises(SystemExit, match="Quick Access"):
+        _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--rebuild"], rebuild_preview=refuse)
 
 
 def test_distribute_rebuild_nothing_to_rebuild_skips_confirm(monkeypatch, tmp_path, capsys):
-    confirmed = []
     rebuilt = []
-    review = types.SimpleNamespace(
-        sections=[], blocks_to_delete=0, blocks_kept=0, items=[], relations_only=[], refused=[],
-        heading_needs_clearing=False,
-    )
     _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-        rebuild_preview=lambda env, **kw: review,
-        confirm=lambda *a, **k: confirmed.append(1),
+        monkeypatch, tmp_path, STAGE + ["--rebuild"],
+        rebuild_preview=lambda env, **kw: _default_rebuild_preview(
+            isa_blocks=0, merged_tails=0, items=[]),
+        confirm=lambda *a, **k: pytest.fail("must not prompt"),
         rebuild=lambda env, **kw: rebuilt.append(1),
     )
-    assert confirmed == [] and rebuilt == []
-    assert "Nothing to rebuild for 'Page B'." in capsys.readouterr().out
+    assert rebuilt == []
+    assert "Nothing to rebuild" in capsys.readouterr().out
 
 
-def test_distribute_rebuild_heading_only_dirty_prompts_and_rebuilds(monkeypatch, tmp_path, capsys):
-    """No items and no blocks to delete, but the template anchor still carries text —
-    'Nothing to rebuild' must not fire, and confirming still runs rebuild."""
-    calls = []
-    review = types.SimpleNamespace(
-        sections=[], blocks_to_delete=0, blocks_kept=0, items=[], relations_only=[], refused=[],
-        heading_needs_clearing=True,
-    )
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+def test_distribute_rebuild_warns_about_unrecorded_merged_blocks(monkeypatch, tmp_path, capsys):
     _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-        rebuild_preview=lambda env, **kw: review,
-        confirm=_make_confirm(["rebuild"]),
-        rebuild=lambda env, **kw: calls.append(1) or _default_rebuild_counts(),
-    )
-    assert calls == [1]
-    out = capsys.readouterr().out
-    assert "Nothing to rebuild" not in out
-    assert "content anchor heading still has text" in out
-
-
-def test_distribute_rebuild_no_items_but_blocks_warns_before_prompting(
-    monkeypatch, tmp_path, capsys
-):
-    review = types.SimpleNamespace(
-        sections=[("Old Content", 4)], blocks_to_delete=4, blocks_kept=0, items=[],
-        relations_only=[], refused=[], heading_needs_clearing=False,
-    )
-    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-        rebuild_preview=lambda env, **kw: review,
-        confirm=_make_confirm(["cancel"]),
+        monkeypatch, tmp_path, STAGE + ["--rebuild", "--yes"],
+        rebuild_preview=lambda env, **kw: _default_rebuild_preview(unrecorded_merged=["k1"]),
     )
     out = capsys.readouterr().out
-    assert "No archive items are linked to this page" in out
-    warn_pos = out.index("No archive items are linked")
-    cancel_pos = out.index("Cancelled — nothing changed.")
-    assert warn_pos < cancel_pos
-
-
-def test_distribute_rebuild_refusal_uses_plain_english_quick_access_wording(monkeypatch, tmp_path):
-    """The CLI refusal reuses distribute.refusal_messages' wording — never the raw
-    'quick_access' kind token a reader would have to decode."""
-    review = types.SimpleNamespace(
-        sections=[], blocks_to_delete=0, blocks_kept=0, items=[], relations_only=[],
-        refused=[("Z", ["quick_access"])], heading_needs_clearing=False,
-    )
-    with pytest.raises(SystemExit) as exc:
-        _run_distribute_cli(
-            monkeypatch, tmp_path,
-            ["run", "--stage", "distribute", "--target", "Page B", "--rebuild"],
-            rebuild_preview=lambda env, **kw: review,
-        )
-    assert "holds the Quick Access section" in str(exc.value)
-    assert "quick_access" not in str(exc.value)
-
-
-def test_distribute_rebuild_page_skipped_prints_items_only_line(monkeypatch, tmp_path, capsys):
-    counts = {"items_reset": 2, "relations_removed": 2, "relations_only": 0,
-              "blocks_deleted": 0, "heading_cleared": False, "page_skipped": True}
-    _run_distribute_cli(
-        monkeypatch, tmp_path,
-        ["run", "--stage", "distribute", "--target", "Page B", "--rebuild", "--yes"],
-        rebuild=lambda env, **kw: counts,
-    )
-    out = capsys.readouterr().out
-    assert "has no content heading" in out
-    assert "only its items were reset" in out
+    assert "k1" in out and "left as they are" in out
 
 
 # ---------------------------------------------------------------------------
-# _format_rebuild_preview
+# preview formatters
 # ---------------------------------------------------------------------------
 
 
-def _rebuild_preview(*, sections=(), blocks_to_delete=0, blocks_kept=0, items=(),
-                     relations_only=(), refused=(), heading_needs_clearing=False):
-    return types.SimpleNamespace(
-        sections=list(sections), blocks_to_delete=blocks_to_delete, blocks_kept=blocks_kept,
-        items=list(items), relations_only=list(relations_only), refused=list(refused),
-        heading_needs_clearing=heading_needs_clearing,
-    )
+def test_format_rebuild_preview_counts_and_groups_items_by_status():
+    preview = _default_rebuild_preview(
+        merged_tails=1, headings_emptied=["Old topic"],
+        items=[("a", "Item A", "Distributed"), ("b", None, "Misrouted"), ("c", "C", "Extracted")])
+    text = isa._format_rebuild_preview(preview)
+    assert "ISA blocks to remove: 2" in text and "merged blocks cut back to your text: 1" in text
+    assert "'Old topic'" in text and "your blocks kept: 1" in text
+    assert "Distributed:" in text and "- Item A" in text
+    assert "- b" in text  # no title: the source id, never a placeholder
+    assert "relation is removed only" in text and "- C (Extracted)" in text
 
 
-def test_format_rebuild_preview_none_title_falls_back_to_source_id(capsys):
-    preview = _rebuild_preview(items=[("src-id-9", None, "Distributed")])
-    print(isa._format_rebuild_preview(preview))
-    out = capsys.readouterr().out
-    assert "src-id-9" in out
-    assert "None" not in out
+def test_format_distribute_preview_counts_and_lists_what_needs_a_look():
+    preview = _empty_distribute_preview(
+        placed=[("a", "Tip A", "entry"), ("b", None, "pointer")],
+        skipped=[("s", "Skipped", "covered")], unplaced=[("u", "Left out")], tables=2,
+        violations=["user block u1 (paragraph) was removed"])
+    text = isa._format_distribute_preview(preview)
+    assert "placed: 2" in text and "tables: 2" in text
+    assert "- Skipped — covered" in text and "- Left out" in text
+    assert "will stay Routed" in text
+    assert "apply will refuse (1)" in text and "user block u1" in text
 
 
-def test_format_rebuild_preview_groups_items_by_status(capsys):
-    preview = _rebuild_preview(items=[
-        ("a", "Item A", "Distributed"),
-        ("b", "Item B", "Misrouted"),
-    ])
-    print(isa._format_rebuild_preview(preview))
-    out = capsys.readouterr().out
-    assert "Distributed" in out and "Misrouted" in out
-    assert "Item A" in out and "Item B" in out
-
-
-def test_format_rebuild_preview_lists_relations_only_separately_from_reset(capsys):
-    preview = _rebuild_preview(
-        items=[("a", "Item A", "Distributed"), ("b", "Item B", "Queued")],
-        relations_only=[("b", "Item B", "Queued")],
-    )
-    print(isa._format_rebuild_preview(preview))
-    out = capsys.readouterr().out
-    assert "unlink" in out.lower()
-    assert "Item B" in out
-
-
-def test_format_rebuild_preview_lists_refused_sections_with_reason(capsys):
-    preview = _rebuild_preview(refused=[("Weird Section", ["image", "has_children"])])
-    print(isa._format_rebuild_preview(preview))
-    out = capsys.readouterr().out
-    assert "Weird Section" in out
-    assert "image" in out and "has_children" in out
-
-
-def test_format_rebuild_preview_flags_a_dirty_anchor_heading(capsys):
-    preview = _rebuild_preview(heading_needs_clearing=True)
-    print(isa._format_rebuild_preview(preview))
-    assert "still has text" in capsys.readouterr().out
-
-
-def test_format_rebuild_preview_omits_heading_line_when_already_clear(capsys):
-    preview = _rebuild_preview(heading_needs_clearing=False)
-    print(isa._format_rebuild_preview(preview))
-    assert "still has text" not in capsys.readouterr().out
-
-
-# ---------------------------------------------------------------------------
-# _format_distribute_preview
-# ---------------------------------------------------------------------------
-
-
-def _preview(
-    *, sections=(), folded=(), unverified=(), dropped=(), skipped=(), unmentioned=(), lost_lines=()
-):
-    return types.SimpleNamespace(
-        sections=list(sections),
-        folded=list(folded),
-        unverified=list(unverified),
-        dropped=list(dropped),
-        skipped=list(skipped),
-        unmentioned=list(unmentioned),
-        lost_lines=list(lost_lines),
-    )
-
-
-def test_format_distribute_preview_dropped_with_reason_prints_title_and_reason(capsys):
-    preview = _preview(dropped=[("a", "Dropped Title", "off topic")])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "Dropped Title — off topic" in out
-
-
-def test_format_distribute_preview_dropped_without_reason_has_no_suffix_or_none(capsys):
-    preview = _preview(dropped=[("a", "Dropped Title", None)])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "Dropped Title" in out
-    assert "Dropped Title —" not in out
-    assert "None" not in out
-
-
-def test_format_distribute_preview_lists_unverified_items_under_their_heading(capsys):
-    preview = _preview(unverified=[("a", "Unverified Title")])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "folded but the link is missing from the page" in out
-    assert "Unverified Title" in out
-
-
-def test_format_distribute_preview_falls_back_to_source_id_when_title_is_none(capsys):
-    preview = _preview(unmentioned=[("src-id-123", None)])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "src-id-123" in out
-    assert "None" not in out
-
-
-def test_format_distribute_preview_warns_that_an_unaccounted_item_stays_routed(capsys):
-    preview = _preview(unmentioned=[("a", "Forgotten Title")])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "accounted for in NO list" in out and "will stay Routed" in out
-    assert "Forgotten Title" in out
-
-
-def test_format_distribute_preview_prints_a_skipped_item_with_its_reason(capsys):
-    preview = _preview(skipped=[("a", "Skipped Title", "already covered above")])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "skipped as already covered" in out
-    assert "Skipped Title — already covered above" in out
-
-
-def test_format_distribute_preview_skipped_without_reason_has_no_dash_or_none(capsys):
-    preview = _preview(skipped=[("a", "Skipped Title", None)])
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "Skipped Title" in out
-    assert "Skipped Title —" not in out and "None" not in out
-
-
-def test_format_distribute_preview_lists_lost_lines_under_their_heading(capsys):
-    print(isa._format_distribute_preview(_preview(lost_lines=[("Workouts", "- old tip")])))
-    out = capsys.readouterr().out
-    assert "apply will refuse (1)" in out
-    assert "'Workouts': - old tip" in out
-
-
-def test_format_distribute_preview_with_no_sections_prints_no_changes_line(capsys):
-    preview = _preview()
-    print(isa._format_distribute_preview(preview))
-    out = capsys.readouterr().out
-    assert "No page content changes" in out
+def test_format_distribute_preview_with_nothing_prints_no_changes_line():
+    assert "No page content changes" in isa._format_distribute_preview(_empty_distribute_preview())
 
 
 def test_route_reroute_summary_prints_the_decided_by_breakdown(monkeypatch, capsys):
