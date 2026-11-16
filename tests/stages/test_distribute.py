@@ -157,8 +157,8 @@ ROUTES = Routes(
 
 # ---- prepare and fill on the block tree ------------------------------------------------------
 
-from insta_save import kb_tree  # noqa: E402
-from insta_save.kb_tree import build_tree, classify, tree_to_json  # noqa: E402
+from insta_save import kb_ops, kb_tree  # noqa: E402
+from insta_save.kb_tree import build_tree, classify, tree_from_json, tree_to_json  # noqa: E402
 
 REEL_A = "https://www.instagram.com/reel/AAA/"
 REEL_B = "https://www.instagram.com/reel/BBB/"
@@ -390,6 +390,32 @@ def test_fill_prompt_shows_ids_user_marks_boundary_and_numbering(tmp_path):
     assert "[e1] - Old entry" in prompt
     assert "Is it fitness?" in prompt and "do not add numbers" in prompt
     assert "[a] «t-a»" in prompt
+
+
+def test_page_view_marks_blocks_that_cannot_take_a_merge(tmp_path):
+    blocks = _page_blocks() + [
+        _tblock("c1", "code", [_span("npm run build")]),
+        _tblock("h2", "heading_2", [_span("Sub")]),
+    ]
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A)], blocks=blocks)
+    call = _answers([json.dumps({"ops": [_place("a")], "skipped": []})])
+    _fill(env, call)
+    prompt = call.prompts[0]
+    assert "[c1] (no merge)" in prompt and "[h2] (no merge)" in prompt
+    assert "[u1] (yours) - my own tip" in prompt
+    assert "(no merge)" in " ".join(PLACEMENT.split())
+
+
+def test_page_view_marks_a_readers_table_and_its_rows_as_closed(tmp_path):
+    env, d = _stage(tmp_path, items=[_routed("a", REEL_A)])
+    d_tree = tree_from_json(json.loads((d / "current.json").read_text())["region"])
+    table = kb_ops._to_node(kb_ops.table_block(["Tool", "IG link"], [[[_span("Figma")], []]]))
+    table.id, table.provenance = "tb", "user"
+    table.children[0].id, table.children[0].provenance = "tr", "user"
+    view = dist._page_for_prompt(d_tree + [table])
+    assert "[tb] (yours) [table]" in view
+    assert "[tr] (no merge) (yours)" in view
+    assert "never `add_row`" in " ".join(PLACEMENT.split())
 
 
 def test_fill_retries_an_invented_number(tmp_path):

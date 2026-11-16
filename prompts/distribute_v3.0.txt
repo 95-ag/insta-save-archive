@@ -38,9 +38,13 @@ PLACING AN ITEM
 - An item that covers the reader's own text (a `(yours)` block) is merged with `merge_into` too.
   Their words stay first and untouched; `detail` is only what the item adds that their text does
   not say, or null when it adds nothing. This is the only way a `(yours)` block is ever extended.
+- `merge_into` takes only a bullet, numbered item or paragraph. A block marked `(no merge)` (a
+  heading, code, callout, toggle, quote and the like) cannot be extended: put the item as its own
+  entry beside it, under the right heading.
 - A near-twin with facts of its own gets its own entry beside the existing one.
 - Where a table already holds items of this kind, add the item as a row (`add_row`) in that table
-  rather than as a bullet.
+  rather than as a bullet — but never `add_row` to a table marked `(yours)`, and never `merge_into` a
+  table row. A reader's table is widened later by the table pass: file the item as its own entry.
 - HEADINGS THAT DO NOT OVERLAP. Group by whatever axis this page's own content and boundary
   allow (a material, a tool, a stage, a topic): follow the axis the existing headings already use,
   or pick the one that fits the items when there is none. Use one axis where the content lets you;

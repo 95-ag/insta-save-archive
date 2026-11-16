@@ -196,6 +196,32 @@ def test_entry_after_a_named_block_goes_right_after_it():
     assert [plain_text(n) for n in out][:2] == ["Painting", "Sub"]
 
 
+def test_after_a_nested_child_files_after_its_top_level_block():
+    tree = _tree(
+        [
+            _heading("h-paint", "Painting"),
+            _block(
+                "e1",
+                "bulleted_list_item",
+                [_span("Entry "), _span("t", REEL)],
+                children=[_block("c1", "bulleted_list_item", [_span("How: light to dark")])],
+            ),
+            _heading("h-biz", "Business"),
+        ]
+    )
+    out = kb_ops.apply_placement(tree, [_entry_op(item="B", after="c1")], ITEMS)
+    assert [plain_text(n) for n in out][:3] == [
+        "Painting",
+        "Entry t",
+        "Watercolour layering 🔗 Pricing advice",
+    ]
+
+
+def test_parse_ignores_text_after_the_json_object():
+    ops, _ = _parse(_reply([_entry_op()]) + "\n\nNote: {the item above} is done.")
+    assert len(ops) == 1
+
+
 def test_entry_blocks_shape():
     block = kb_ops.entry_blocks(
         ITEMS["A"],

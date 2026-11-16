@@ -108,10 +108,11 @@ def _ig_row_cells(texts: list, width: int, item: dict) -> list:
 
 
 def _load_json(text: str) -> dict:
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    start = text.find("{")
+    if start < 0:
         raise ValueError("reply holds no JSON object")
-    data = json.loads(text[start : end + 1])
+    # The first object only: a model often adds a closing note, sometimes with braces in it.
+    data, _ = json.JSONDecoder().raw_decode(text[start:])
     if not isinstance(data, dict):
         raise ValueError("reply is not a JSON object")
     return data
@@ -296,9 +297,11 @@ def _slot(tree: list, under: Node | None, after: Node | None) -> tuple:
     else:
         siblings = under.children
     if after is not None:
-        if _container(tree, after) is not siblings:
+        # A model often names a nested child (a point under an entry): file after the entry.
+        anchor = next((n for n in siblings if any(m is after for m in kb_guard._walk([n]))), None)
+        if anchor is None:
             raise ValueError("'after' is not among the siblings of 'under'")
-        return siblings, _position(siblings, after) + 1
+        return siblings, _position(siblings, anchor) + 1
     if under is not None and under.type in _HEADING_LEVELS:
         level = _HEADING_LEVELS[under.type]
         index = _position(siblings, under) + 1

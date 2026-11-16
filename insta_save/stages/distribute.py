@@ -185,6 +185,8 @@ def _fill_template(template, values) -> str:
 def _page_lines(nodes, depth, out) -> None:
     for node in nodes:
         mark = f"[{node.id}]" if node.id else "[new]"
+        if node.type not in kb_ops._TEXT_TYPES and node.type != "table":
+            mark += " (no merge)"
         if node.provenance == "user":
             mark += " (yours)"
         indent = "  " * depth
@@ -192,6 +194,7 @@ def _page_lines(nodes, depth, out) -> None:
             out.append(f"{indent}{mark} [table]")
             for row in node.children:
                 row_mark = f"[{row.id}]" if row.id else "[new]"
+                row_mark += " (no merge)"
                 if row.provenance == "user":
                     row_mark += " (yours)"
                 out.append(f"{indent}  {row_mark} {kb_tree._render_cells(row)}")
