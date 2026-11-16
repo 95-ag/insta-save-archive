@@ -580,7 +580,11 @@ def preview(env, *, target) -> ApplyPreview:
     """What `apply` would do for `target`, read from staged files only — no Notion calls."""
     staged = _load_staged(env, target)
     items, proposal = staged.items, staged.proposal
-    placed = [(op["item"], items[op["item"]].get("title"), op["op"]) for op in proposal["ops"]]
+    placed = [
+        (op["item"], items[op["item"]].get("title"), op["op"])
+        for op in proposal["ops"]
+        if "item" in op
+    ]
     skipped = [(s["id"], items[s["id"]].get("title"), s.get("reason")) for s in proposal["skipped"]]
     accounted = {sid for sid, _, _ in placed} | {sid for sid, _, _ in skipped}
     unplaced = [

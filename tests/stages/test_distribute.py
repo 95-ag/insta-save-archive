@@ -859,6 +859,16 @@ def test_preview_lists_placed_skipped_and_unplaced_without_touching_notion(tmp_p
     assert "+- **Lead**" in out.diff_text
 
 
+def test_preview_handles_a_heading_op_that_names_no_item(tmp_path):
+    heading = {"op": "add_heading", "ref": "n1", "level": 2, "under": "h1", "after": "u1", "text": "6.1 New"}
+    place = {**_place("a"), "under": "n1", "after": None}
+    env, _ = _stage_proposal(
+        tmp_path, ops=[heading, place], items=[_routed("a", REEL_A)]
+    )
+    out = dist.preview(env, target="Page A")
+    assert out.placed == [("a", "t-a", "add_entry")]
+
+
 def test_preview_reports_a_guard_violation(tmp_path):
     bad = _place("a", points=[{"label": "Cost", "text": "99 dollars"}])
     env, _ = _stage_proposal(tmp_path, ops=[bad], items=[_routed("a", REEL_A)])
