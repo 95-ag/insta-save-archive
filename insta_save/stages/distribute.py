@@ -851,6 +851,7 @@ def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
         if n.type in _HEADING_TYPES
         and n is not region[0]
         and n.provenance != "isa"
+        and not any(c.provenance == "user" for c in kb_guard._walk(n.children))
         and kb_guard._emptied_by_isa_removal(n, siblings, remaining)
     ]
     unrecorded = [

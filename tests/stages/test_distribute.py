@@ -1101,3 +1101,20 @@ def test_rebuild_rerun_after_an_interrupted_run_still_trashes_isa_entries(tmp_pa
     counts = dist.rebuild(env, target="Page A")
     assert live.trashed == ["e1", "e2"] and counts["isa_blocks_trashed"] == 2
     assert "late" not in live.trashed
+
+
+def test_rebuild_keeps_a_toggle_heading_that_holds_a_user_block(tmp_path, monkeypatch):
+    heading = _tblock(
+        "h2",
+        "heading_2",
+        [_span("Sub")],
+        children=[_tblock("c1", "bulleted_list_item", [_span("my note under it")])],
+    )
+    blocks = [
+        _tblock("h1", "heading_1", [_span("Workouts")]),
+        heading,
+        _tblock("e2", "bulleted_list_item", [_span("A entry "), _span("t-a", LINK_A)]),
+    ]
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, [_row("a", LINK_A)])
+    counts = dist.rebuild(env, target="Page A")
+    assert live.trashed == ["e2"] and counts["headings_trashed"] == 0
