@@ -489,7 +489,36 @@ def ops_violations(before: list, after: list, *, widen_tables: set, items: dict)
         item = next((i for i in (_item_by_key(items, k) for k in added) if i), None)
         if item and (invented := kb_guard.ungrounded(tail, _source(item))):
             problems.append(f"merge into {node_id} states ungrounded {sorted(invented)}")
+    problems += [
+        f"new heading {text!r} has nothing under it" for text in _empty_new_headings(after)
+    ]
     return problems
+
+
+def _empty_new_headings(tree: list) -> list:
+    """Text of every heading this run adds that no block sits under before the next heading of
+    its own or a higher level. A level-1 heading counts as filled when a sub-heading under it
+    holds a block; one whose sub-headings are all empty is empty too."""
+    found = []
+
+    def check(siblings: list) -> None:
+        for index, node in enumerate(siblings):
+            if node.type.startswith("heading") and node.id is None and not node.children:
+                level = int(node.type[-1])
+                filled = False
+                for later in siblings[index + 1 :]:
+                    if later.type.startswith("heading"):
+                        if int(later.type[-1]) <= level:
+                            break
+                    else:
+                        filled = True
+                        break
+                if not filled:
+                    found.append(plain_text(node))
+            check(node.children)
+
+    check(tree)
+    return found
 
 
 # ---- writing to Notion ----------------------------------------------------------------------

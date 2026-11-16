@@ -53,6 +53,10 @@ PLACING AN ITEM
   headings of another kind that could also hold the same item. Put an item under the main thing
   it names, or, when it names several, the one doing the structural work. The reader must be able
   to say where a new item goes without weighing two headings.
+- HEADING LEVELS. Use the level the page's own headings use. Where the page has no headings of
+  its own, group at level 1 and put a group's sub-headings at level 2, never level 2 for the
+  groups. Never add a heading that has no entry under it: a group split into sub-headings puts
+  its entries under the sub-headings, and a heading with nothing under it is refused.
 - KEEP GROUPS SMALL. About ten entries to a heading is the most: when a heading would pass that,
   split it on the same axis into level-3 headings under it instead of adding more.
 - Add a heading (`add_heading`, level 1–3, text in the page's own numbering style) only where no

@@ -561,6 +561,13 @@ def test_placement_prompt_carries_the_no_overlap_and_small_group_rules():
     assert "KEEP GROUPS SMALL" in flat and "split it on the same axis into level-3 headings" in flat
 
 
+def test_placement_prompt_carries_the_heading_level_rule():
+    flat = " ".join(PLACEMENT.split())
+    assert "HEADING LEVELS" in flat
+    assert "group at level 1 and put a group's sub-headings at level 2" in flat
+    assert "a heading with nothing under it is refused" in flat
+
+
 def test_template_substitution_is_one_pass():
     out = dist._fill_template("{page} then {items}", {"page": "{items}", "items": "X"})
     assert out == "{items} then X"

@@ -486,3 +486,58 @@ def test_write_spans_is_the_converter_for_an_update():
         "text": {"content": "b", "link": {"url": REEL}},
         "annotations": {"bold": True},
     }
+
+
+def _heading_op(ref, text, level=2, after="h-biz"):
+    return {
+        "op": "add_heading",
+        "ref": ref,
+        "level": level,
+        "under": None,
+        "after": after,
+        "text": text,
+    }
+
+
+def _placed_problems(ops):
+    parsed, _ = _parse(_reply(ops), item_ids=tuple({o["item"] for o in ops if "item" in o}))
+    tree = _page()
+    after = kb_ops.apply_placement(tree, parsed, ITEMS)
+    return kb_ops.ops_violations(tree, after, widen_tables=set(), items=ITEMS)
+
+
+def test_a_new_heading_with_nothing_under_it_is_refused():
+    problems = _placed_problems(
+        [
+            _heading_op("h1", "6.1 Hardening"),
+            _heading_op("h2", "6.2 Gateways", after="h1"),
+            _entry_op(under="h2"),
+        ]
+    )
+    assert len(problems) == 1 and "6.1 Hardening" in problems[0] and "6.2" not in problems[0]
+
+
+def test_a_new_heading_holding_an_entry_is_clean():
+    assert _placed_problems([_heading_op("h1", "6.4 Certification"), _entry_op(under="h1")]) == []
+
+
+def test_a_level_one_heading_holding_only_a_filled_subheading_is_clean():
+    ops = [
+        _heading_op("h1", "Pencil and paper", level=1),
+        _heading_op("h2", "Fundamentals", level=2, after="h1"),
+        _entry_op(under="h2"),
+    ]
+    assert _placed_problems(ops) == []
+
+
+def test_a_level_one_heading_holding_only_an_empty_subheading_is_refused():
+    ops = [
+        _heading_op("h1", "Pencil and paper", level=1),
+        _heading_op("h2", "Fundamentals", after="h1"),
+    ]
+    problems = _placed_problems(ops)
+    assert {p for p in problems if "Pencil" in p or "Fundamentals" in p} and len(problems) == 2
+
+
+def test_an_existing_empty_heading_is_not_this_checks_business():
+    assert _placed_problems([_entry_op()]) == []
