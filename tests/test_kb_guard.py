@@ -287,6 +287,36 @@ def test_guard_checks_only_the_user_prefix_of_a_merged_block():
     assert _violations(before, [_n("u", "mind", "user")])
 
 
+def _merged(href_in_prefix, href_in_tail):
+    def span(text, href):
+        return {"type": "text", "text": {"content": text}, "plain_text": text, "href": href}
+
+    spans = [span("mine", href_in_prefix), span(" — tail", href_in_tail)]
+    return Node(
+        id="u", type="bulleted_list_item", rich_text=spans, provenance="user", user_prefix=4
+    )
+
+
+def test_guard_lets_a_merged_blocks_tail_link_go_but_not_its_prefix_link():
+    before = [_merged("https://example.com/mine", "https://www.instagram.com/reel/A/")]
+    tail_cut = Node(
+        id="u",
+        type="bulleted_list_item",
+        rich_text=before[0].rich_text[:1],
+        provenance="user",
+        user_prefix=4,
+    )
+    assert _violations(before, [tail_cut]) == []
+    prefix_link_gone = Node(
+        id="u",
+        type="bulleted_list_item",
+        rich_text=[{**before[0].rich_text[0], "href": None}],
+        provenance="user",
+        user_prefix=4,
+    )
+    assert _violations(before, [prefix_link_gone])
+
+
 def test_guard_allows_emptied_isa_heading_delete():
     before = [_n("h", "Tools", "user", type="heading_2"), _n("e", "entry", "isa")]
     assert _violations(before, []) == []

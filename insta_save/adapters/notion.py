@@ -660,23 +660,6 @@ def get_page_boundary(env: EnvConfig, page_id: str) -> str | None:
     return "\n".join(p for p in parts if p) or None
 
 
-def get_page_blocks(env: EnvConfig, page_id: str) -> list:
-    """Every child block of a page, paginated (Notion caps a listing at 100)."""
-    validate_notion(env)
-    client = Client(auth=env.notion_token)
-    blocks, cursor = [], None
-    while True:
-        kwargs = {"block_id": page_id, "page_size": 100}
-        if cursor:
-            kwargs["start_cursor"] = cursor
-        resp = client.blocks.children.list(**kwargs)
-        blocks.extend(resp.get("results", []))
-        if not resp.get("has_more"):
-            break
-        cursor = resp.get("next_cursor")
-    return blocks
-
-
 def _distribute_row(page: dict) -> dict:
     props = page.get("properties", {})
 
@@ -737,53 +720,6 @@ def _chunked(items, size):
         yield items[start:start + size]
 
 
-def replace_section_blocks(env: EnvConfig, page_id: str, *, after_block_id: str,
-                           delete_block_ids: list, blocks: list) -> str:
-    """Replace one section's content: insert `blocks` after `after_block_id`, then delete
-    whatever block ids the caller passes in `delete_block_ids`. This function makes no
-    promise a heading survives: apply only ever passes a section's content-block ids
-    (headings stay in place), but rebuild also passes later H1 heading ids here to remove
-    a whole section when resetting the page to its template.
-
-    Inserting first means a failed insert can never leave a curated section empty: the
-    worst case is old content plus a partial copy of the new, which the next prepare shows
-    the model to dedup. The ids are logged before deletion so an interrupted delete can be
-    traced in Notion's trash.
-
-    Inserts in chunks of 100, re-anchoring each chunk on the previous chunk's last block,
-    so a section larger than one append call lands in order. Returns the last inserted
-    block id (the anchor for whatever comes next)."""
-    validate_notion(env)
-    client = Client(auth=env.notion_token)
-    try:
-        anchor = after_block_id
-        for chunk in _chunked(blocks, _APPEND_CHUNK):
-            resp = client.blocks.children.append(block_id=page_id, children=chunk, after=anchor)
-            anchor = resp["results"][-1]["id"]
-        log.info("notion: deleting replaced blocks on %s: %s", page_id, delete_block_ids)
-        for block_id in delete_block_ids:
-            client.blocks.delete(block_id=block_id)
-        log.info("notion: replaced section on %s (inserted %d, deleted %d)",
-                 page_id, len(blocks), len(delete_block_ids))
-        return anchor
-    except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: failed to replace section on {page_id}: {e}") from e
-
-
-def set_heading_text(env: EnvConfig, block_id: str, text: str) -> None:
-    """Fill an existing heading_1 in place — used to fill the template's empty content anchor.
-
-    Empty `text` writes no span at all: an empty-content span is not the same block as the
-    template's truly empty anchor, and rebuild restores exactly that anchor."""
-    validate_notion(env)
-    client = Client(auth=env.notion_token)
-    rich_text = _rich_text(text)["rich_text"] if text else []
-    try:
-        client.blocks.update(block_id=block_id, heading_1={"rich_text": rich_text})
-    except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: failed to fill heading {block_id}: {e}") from e
-
-
 def set_knowledge_relation(env: EnvConfig, page_id: str, target_page_id: str) -> bool:
     """Idempotently link an archive item to its knowledge page. Returns True when it added
     the link, False when it was already there. Notion mirrors the knowledge-page side."""
@@ -832,48 +768,6 @@ def write_misrouted(env: EnvConfig, page_id: str, reason: str | None, version: s
         raise RuntimeError(f"notion: failed to mark {page_id} Misrouted: {e}") from e
 
 
-def query_items_for_rebuild(env: EnvConfig, target: str, page_id: str) -> list:
-    """Every archive item a rebuild of `target` resets: items related to the page, plus
-    items routed there that distribute already settled (Distributed or Misrouted).
-
-    The relation arm catches an item whose route_target has since moved; the status arm
-    catches skipped and dropped items, which never got a relation. Routed items are
-    deliberately out of scope — nothing of theirs is on the page.
-
-    Notion's compound filters (and/or) nest at most two levels deep, so the two settled
-    statuses are each their own `route_target`+`status` branch of the top-level `or`
-    rather than a nested `or` inside an `and` (a third level, which Notion rejects)."""
-    validate_notion(env)
-    client = Client(auth=env.notion_token)
-    ds_id = _get_data_source_id(client, env.notion_database_id)
-    flt = {"or": [
-        {"property": "Knowledge Base", "relation": {"contains": page_id}},
-        {"and": [{"property": "route_target", "select": {"equals": target}},
-                 {"property": "status", "select": {"equals": "Distributed"}}]},
-        {"and": [{"property": "route_target", "select": {"equals": target}},
-                 {"property": "status", "select": {"equals": "Misrouted"}}]},
-    ]}
-    items, cursor = [], None
-    try:
-        while True:
-            kwargs = {"filter": flt, "page_size": 100}
-            if cursor:
-                kwargs["start_cursor"] = cursor
-            resp = client.data_sources.query(ds_id, **kwargs)
-            for page in resp.get("results", []):
-                row = _distribute_row(page)
-                status = (page.get("properties", {}).get("status", {}).get("select") or {}).get("name")
-                items.append({"page_id": row["page_id"], "source_id": row["source_id"],
-                              "title": row["title"], "status": status,
-                              "knowledge_base": row["knowledge_base"]})
-            if not resp.get("has_more"):
-                break
-            cursor = resp.get("next_cursor")
-    except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: failed to query rebuild items for {target!r}: {e}") from e
-    return items
-
-
 def remove_knowledge_relation(env: EnvConfig, page_id: str, target_page_id: str) -> bool:
     """Unlink an archive item from one knowledge page, keeping every other link. Returns
     True when it removed the link, False (and writes nothing) when it was not there.
@@ -897,24 +791,6 @@ def remove_knowledge_relation(env: EnvConfig, page_id: str, target_page_id: str)
         return True
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(f"notion: failed to unlink {page_id} -> {target_page_id}: {e}") from e
-
-
-def reset_item_to_tagged(env: EnvConfig, page_id: str) -> None:
-    """Item -> Tagged with its routing and distribute state cleared, so route and distribute
-    treat it as never having run. Text fields clear with `[]`, as in requeue — an
-    empty-content span would read back as an empty string rather than as unset."""
-    validate_notion(env)
-    client = Client(auth=env.notion_token)
-    props = {
-        "status": _select("Tagged"),
-        "route_target": {"select": None},
-        "distribute_notes": {"rich_text": []},
-        "distribute_version": {"rich_text": []},
-    }
-    try:
-        client.pages.update(page_id=page_id, properties=props)
-    except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: failed to reset {page_id} to Tagged: {e}") from e
 
 
 def append_children(

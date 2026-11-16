@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from insta_save.kb_tree import _HEADING_LEVELS, Node, _span_href, plain_text
+from insta_save.kb_tree import _HEADING_LEVELS, Node, _span_href, _span_text, plain_text
 
 log = logging.getLogger(__name__)
 
@@ -64,8 +64,16 @@ def _protected_text(node: Node) -> str:
     return text if node.user_prefix is None else text[: node.user_prefix]
 
 
-def _hrefs(node: Node) -> set:
-    return {h for h in (_span_href(s) for s in node.rich_text) if h}
+def _hrefs(node: Node, *, protected_only: bool = False) -> set:
+    """Link hrefs in the node's spans; `protected_only` limits them to a merged block's user
+    prefix, since ISA's tail may go (a rebuild cuts it) but the user's own links may not."""
+    spans, used = [], 0
+    for span in node.rich_text:
+        if protected_only and node.user_prefix is not None and used >= node.user_prefix:
+            break
+        spans.append(span)
+        used += len(_span_text(span))
+    return {h for h in (_span_href(s) for s in spans) if h}
 
 
 def _row_cells(row: Node) -> list:
@@ -157,7 +165,7 @@ def user_block_violations(before: list, after: list, *, widen_tables: set) -> li
         protected = _protected_text(node)
         if not plain_text(live).startswith(protected):
             problems.append(f"user block {node_id} ({node.type}) had its text changed")
-        elif not _hrefs(node) <= _hrefs(live):
+        elif not _hrefs(node, protected_only=True) <= _hrefs(live):
             problems.append(f"user block {node_id} ({node.type}) lost a link")
 
     for parent_id in {pid for _, pid, _ in old.values()}:

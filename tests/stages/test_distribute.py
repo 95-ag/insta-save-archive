@@ -8,7 +8,6 @@ import pytest
 
 from insta_save.backends.base import TerminalBackendError
 from insta_save.config.routes import Routes
-from insta_save.markdown_blocks import blocks_to_markdown
 from insta_save.stages import distribute as dist
 
 TAGS = {"fitness-workouts", "mobility-posture"}
@@ -151,612 +150,9 @@ def _env(tmp_path):
     return env
 
 
-def _h1(text, bid="h1"):
-    return {
-        "id": bid,
-        "type": "heading_1",
-        "heading_1": {"rich_text": [{"plain_text": text, "annotations": {"bold": False}}]},
-    }
-
-
-def _bullet(text, bid):
-    return {
-        "id": bid,
-        "type": "bulleted_list_item",
-        "bulleted_list_item": {"rich_text": [{"plain_text": text, "annotations": {"bold": False}}]},
-    }
-
-
 ROUTES = Routes(
     by_tag=[("fitness-workouts", "Page A"), ("mobility-posture", "Page A"), ("web-dev", "Page C")]
 )
-
-
-def test_content_blocks_starts_at_the_first_h1():
-    blocks = [
-        {"id": "toc", "type": "table_of_contents", "table_of_contents": {}},
-        {"id": "d", "type": "divider", "divider": {}},
-        _h1("Workouts"),
-        _bullet("a", "b1"),
-    ]
-    assert [b["id"] for b in dist._content_blocks(blocks)] == ["h1", "b1"]
-
-
-def test_content_blocks_refuses_when_quick_access_is_an_h1():
-    with pytest.raises(RuntimeError, match="Quick Access"):
-        dist._content_blocks([_h1("🔗 Quick Access")])
-
-
-def _read_block(bid, btype, text="", *, has_children=False):
-    body = {}
-    if btype != "divider":
-        spans = [{"plain_text": text, "annotations": {"bold": False}, "href": None}] if text else []
-        body = {"rich_text": spans}
-    return {"id": bid, "type": btype, "has_children": has_children, btype: body}
-
-
-def _to_read_shape(block, bid):
-    btype = block["type"]
-    spans = []
-    for span in block[btype]["rich_text"]:
-        text = span["text"]
-        spans.append(
-            {
-                "plain_text": text["content"],
-                "annotations": {"bold": bool((span.get("annotations") or {}).get("bold"))},
-                "href": (text.get("link") or {}).get("url"),
-            }
-        )
-    return {"id": bid, "type": btype, "has_children": False, btype: {"rich_text": spans}}
-
-
-class _FakePage:
-    """A live page's ordered top-level blocks, mutated the way the Notion adapter would."""
-
-    WRITES = {
-        "replace_section_blocks",
-        "set_heading_text",
-        "set_knowledge_relation",
-        "write_distributed",
-    }
-
-    def __init__(self, blocks, *, fail_on_replace=False):
-        self.blocks = copy.deepcopy(blocks)
-        self.log = []
-        self.fail_on_replace = fail_on_replace
-        self._ids = 0
-
-    def patch(self, monkeypatch):
-        for name in ("get_page_blocks", *self.WRITES):
-            monkeypatch.setattr(dist, name, getattr(self, name))
-        return self
-
-    def writes(self):
-        return [entry for entry in self.log if entry[0] in self.WRITES]
-
-    def ids(self):
-        return [b["id"] for b in self.blocks]
-
-    def render(self):
-        return blocks_to_markdown(dist._content_blocks(self.blocks))
-
-    def get_page_blocks(self, env, pid):
-        self.log.append(("get_page_blocks", pid))
-        return copy.deepcopy(self.blocks)
-
-    def replace_section_blocks(self, env, pid, *, after_block_id, delete_block_ids, blocks):
-        self.log.append(("replace_section_blocks", after_block_id, list(delete_block_ids)))
-        if self.fail_on_replace:
-            raise RuntimeError("notion down")
-        self.blocks = [b for b in self.blocks if b["id"] not in delete_block_ids]
-        position = self.ids().index(after_block_id) + 1
-        last = after_block_id
-        for block in blocks:
-            self._ids += 1
-            last = f"new{self._ids}"
-            self.blocks.insert(position, _to_read_shape(block, last))
-            position += 1
-        return last
-
-    def set_heading_text(self, env, bid, text):
-        self.log.append(("set_heading_text", bid, text))
-        block = next(b for b in self.blocks if b["id"] == bid)
-        block["heading_1"]["rich_text"] = (
-            [{"plain_text": text, "annotations": {"bold": False}, "href": None}] if text else []
-        )
-
-    def set_knowledge_relation(self, env, pid, kp):
-        self.log.append(("set_knowledge_relation", pid, kp))
-        return True
-
-    def write_distributed(self, env, pid, version, notes=None):
-        self.log.append(("write_distributed", pid, notes))
-
-
-# ---------------------------------------------------------------------------
-# preview
-# ---------------------------------------------------------------------------
-
-
-class _RebuildPage(_FakePage):
-    """A live page plus the archive items pointing at it, sharing ONE ordered call log so a
-    test can assert that every item write precedes every page write."""
-
-    ITEM_WRITES = {"remove_knowledge_relation", "reset_item_to_tagged"}
-    PAGE_WRITES = {"replace_section_blocks", "set_heading_text"}
-    WRITES = _FakePage.WRITES | ITEM_WRITES
-
-    def __init__(self, blocks, items=(), *, fail_on_reset=None):
-        super().__init__(blocks)
-        self.items = {item["page_id"]: copy.deepcopy(item) for item in items}
-        self.fail_on_reset = fail_on_reset
-
-    def patch(self, monkeypatch):
-        super().patch(monkeypatch)
-        for name in ("get_knowledge_page", "query_items_for_rebuild"):
-            monkeypatch.setattr(dist, name, getattr(self, name))
-        return self
-
-    def get_knowledge_page(self, env, name):
-        self.log.append(("get_knowledge_page", name))
-        return "kp"
-
-    def query_items_for_rebuild(self, env, target, page_id):
-        self.log.append(("query_items_for_rebuild", target, page_id))
-        return [
-            {k: item[k] for k in ("page_id", "source_id", "title", "status", "knowledge_base")}
-            for item in copy.deepcopy(list(self.items.values()))
-            if page_id in item["knowledge_base"]
-            or (item["route_target"] == target and item["status"] in {"Distributed", "Misrouted"})
-        ]
-
-    def remove_knowledge_relation(self, env, pid, kp):
-        self.log.append(("remove_knowledge_relation", pid, kp))
-        item = self.items[pid]
-        if kp not in item["knowledge_base"]:
-            return False
-        item["knowledge_base"] = [k for k in item["knowledge_base"] if k != kp]
-        return True
-
-    def reset_item_to_tagged(self, env, pid):
-        self.log.append(("reset_item_to_tagged", pid))
-        if pid == self.fail_on_reset:
-            raise RuntimeError("notion down")
-        self.items[pid].update(
-            status="Tagged", route_target=None, distribute_notes=None, distribute_version=None
-        )
-
-    def page_writes(self):
-        return [entry for entry in self.log if entry[0] in self.PAGE_WRITES]
-
-
-def _archive_item(pid, status, *, knowledge_base=(), route_target="Page A", title=None):
-    return {
-        "page_id": pid,
-        "source_id": f"s-{pid}",
-        "title": title,
-        "status": status,
-        "route_target": route_target,
-        "knowledge_base": list(knowledge_base),
-        "distribute_notes": "note",
-        "distribute_version": "v",
-    }
-
-
-def _distributed_page_blocks():
-    return [
-        {"id": "toc", "type": "table_of_contents", "has_children": False},
-        _read_block("qa", "heading_2", "🔗 Quick Access"),
-        _read_block("qdv", "divider"),
-        _read_block("qp", "paragraph", "links"),
-        _read_block("hx", "heading_1", "X"),
-        _read_block("x2", "heading_2", "X topic"),
-        _read_block("xb", "bulleted_list_item", "x tip"),
-        _read_block("xp", "paragraph", "x prose"),
-        _read_block("dv", "divider"),
-        _read_block("ep", "paragraph"),
-        _read_block("hy", "heading_1", "Y"),
-        _read_block("y3", "heading_3", "Y detail"),
-        _read_block("yb", "bulleted_list_item", "y tip"),
-    ]
-
-
-def _rebuild_items():
-    return [
-        _archive_item("folded", "Distributed", knowledge_base=["other-kp", "kp"], title="F"),
-        _archive_item("skipped", "Distributed"),
-        _archive_item("dropped", "Misrouted", title="D"),
-        _archive_item("moved", "Routed", knowledge_base=["kp"], route_target="Page B"),
-        _archive_item("pending", "Routed"),
-    ]
-
-
-_TEMPLATE_ABOVE = ["toc", "qa", "qdv", "qp"]
-
-
-def test_rebuild_preview_reports_sections_counts_and_items_without_writing(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result == dist.RebuildPreview(
-        sections=[("X", 3), ("Y", 3)],
-        blocks_to_delete=6,
-        blocks_kept=2,
-        items=[
-            ("s-folded", "F", "Distributed"),
-            ("s-skipped", None, "Distributed"),
-            ("s-dropped", "D", "Misrouted"),
-            ("s-moved", None, "Routed"),
-        ],
-        relations_only=[],
-        refused=[],
-        heading_needs_clearing=True,
-    )
-    assert page.writes() == []
-
-
-def test_rebuild_preview_reports_refusals(tmp_path, monkeypatch):
-    blocks = _distributed_page_blocks() + [
-        _read_block("hz", "heading_1", "Z", has_children=True),
-        _read_block("zn", "numbered_list_item", "hidden"),
-        _read_block("zc", "bulleted_list_item", "parent", has_children=True),
-    ]
-    page = _RebuildPage(blocks).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result.refused == [("Z", ["has_children", "numbered_list_item"])]
-    assert page.writes() == []
-
-
-@pytest.mark.parametrize(
-    "bad_blocks, kind",
-    [
-        ([_read_block("zn", "numbered_list_item", "hidden")], "numbered_list_item"),
-        ([_read_block("zc", "bulleted_list_item", "parent", has_children=True)], "has_children"),
-        ([{"id": "zt", "type": "toggle", "has_children": False, "toggle": {}}], "toggle"),
-    ],
-)
-def test_rebuild_refuses_unshowable_content_before_any_write(
-    tmp_path, monkeypatch, bad_blocks, kind
-):
-    blocks = _distributed_page_blocks() + [_read_block("hz", "heading_1", "Z")] + bad_blocks
-    page = _RebuildPage(blocks, _rebuild_items()).patch(monkeypatch)
-    before_items = copy.deepcopy(page.items)
-    with pytest.raises(RuntimeError, match=rf"section 'Z' holds blocks .*{kind}") as exc:
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert "'X'" not in str(exc.value) and "'Y'" not in str(exc.value)
-    assert page.writes() == []
-    assert page.items == before_items
-
-
-def test_rebuild_refuses_a_heading_1_with_children(tmp_path, monkeypatch):
-    blocks = _distributed_page_blocks()
-    blocks[10] = _read_block("hy", "heading_1", "Y", has_children=True)
-    page = _RebuildPage(blocks, _rebuild_items()).patch(monkeypatch)
-    with pytest.raises(RuntimeError, match=r"section 'Y' holds blocks .*has_children"):
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.writes() == []
-
-
-def test_rebuild_writes_every_item_before_touching_the_page(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    dist.rebuild(_env(tmp_path), target="Page A")
-    kinds = [entry[0] for entry in page.writes()]
-    last_item_write = max(i for i, k in enumerate(kinds) if k in _RebuildPage.ITEM_WRITES)
-    first_page_write = min(i for i, k in enumerate(kinds) if k in _RebuildPage.PAGE_WRITES)
-    assert last_item_write < first_page_write
-
-
-def test_rebuild_resets_scoped_items_and_preserves_other_relations(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    counts = dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.items["folded"]["knowledge_base"] == ["other-kp"]
-    for pid in ("folded", "skipped", "dropped", "moved"):
-        item = page.items[pid]
-        assert item["status"] == "Tagged" and item["route_target"] is None
-        assert item["distribute_notes"] is None and item["distribute_version"] is None
-        assert "kp" not in item["knowledge_base"]
-    assert page.items["pending"]["status"] == "Routed"
-    assert page.items["pending"]["route_target"] == "Page A"
-    assert counts == {
-        "items_reset": 4,
-        "relations_removed": 2,
-        "relations_only": 0,
-        "blocks_deleted": 6,
-        "heading_cleared": True,
-        "page_skipped": False,
-    }
-
-
-def test_rebuild_restores_the_page_to_its_template(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.ids() == _TEMPLATE_ABOVE + ["hx", "dv", "ep"]
-    assert page.blocks[: len(_TEMPLATE_ABOVE)] == _distributed_page_blocks()[: len(_TEMPLATE_ABOVE)]
-    assert dist._heading_text(page.blocks[4]) == ""
-    assert ("set_heading_text", "hx", "") in page.log
-
-
-def test_rebuild_stops_before_the_page_when_an_item_write_fails(tmp_path, monkeypatch):
-    page = _RebuildPage(
-        _distributed_page_blocks(), _rebuild_items(), fail_on_reset="skipped"
-    ).patch(monkeypatch)
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.page_writes() == []
-    assert page.ids() == [b["id"] for b in _distributed_page_blocks()]
-
-
-def test_rebuild_clears_the_staging_files(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    env = _env(tmp_path)
-    d = dist.staging_dir(env, "Page A")
-    for name in dist._STAGED_FILES:
-        (d / name).write_text("stale", encoding="utf-8")
-    dist.rebuild(env, target="Page A")
-    assert not any((d / name).exists() for name in dist._STAGED_FILES)
-
-
-def test_rebuild_twice_makes_no_writes_the_second_time(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    env = _env(tmp_path)
-    dist.rebuild(env, target="Page A")
-    after_first = len(page.log)
-    counts = dist.rebuild(env, target="Page A")
-    assert [e for e in page.log[after_first:] if e[0] in page.WRITES] == []
-    assert counts == {
-        "items_reset": 0,
-        "relations_removed": 0,
-        "relations_only": 0,
-        "blocks_deleted": 0,
-        "heading_cleared": False,
-        "page_skipped": False,
-    }
-
-
-def test_rebuild_resets_items_but_skips_a_page_with_no_heading_1(tmp_path, monkeypatch):
-    blocks = [
-        {"id": "toc", "type": "table_of_contents", "has_children": False},
-        _read_block("qa", "heading_2", "🔗 Quick Access"),
-        _read_block("qp", "paragraph", "links"),
-    ]
-    page = _RebuildPage(blocks, _rebuild_items()).patch(monkeypatch)
-    counts = dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.page_writes() == []
-    assert page.ids() == ["toc", "qa", "qp"]
-    assert page.items["folded"]["status"] == "Tagged"
-    assert counts == {
-        "items_reset": 4,
-        "relations_removed": 2,
-        "relations_only": 0,
-        "blocks_deleted": 0,
-        "heading_cleared": False,
-        "page_skipped": True,
-    }
-
-
-# ---------------------------------------------------------------------------
-# rebuild — review fix round 1
-# ---------------------------------------------------------------------------
-
-
-def test_rebuild_refuses_a_quick_access_block_inside_a_section(tmp_path, monkeypatch):
-    blocks = _distributed_page_blocks() + [
-        _read_block("hz", "heading_1", "Z"),
-        _read_block("zq", "heading_2", "🔗 Quick Access"),
-    ]
-    page = _RebuildPage(blocks, _rebuild_items()).patch(monkeypatch)
-    before_items = copy.deepcopy(page.items)
-    with pytest.raises(RuntimeError, match=r"section 'Z' holds the Quick Access section") as exc:
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert "'X'" not in str(exc.value) and "'Y'" not in str(exc.value)
-    assert page.writes() == []
-    assert page.items == before_items
-
-
-def test_rebuild_preview_reports_a_quick_access_refusal(tmp_path, monkeypatch):
-    blocks = _distributed_page_blocks() + [
-        _read_block("hz", "heading_1", "Z"),
-        _read_block("zq", "heading_2", "🔗 Quick Access"),
-    ]
-    page = _RebuildPage(blocks).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result.refused == [("Z", ["quick_access"])]
-    assert page.writes() == []
-
-
-# ---------------------------------------------------------------------------
-# rebuild preview — review fix round 2 (R5): dirty-anchor visibility
-# ---------------------------------------------------------------------------
-
-
-def test_rebuild_preview_heading_needs_clearing_true_when_anchor_has_text(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result.heading_needs_clearing is True
-
-
-def test_rebuild_preview_heading_needs_clearing_false_when_anchor_already_empty(
-    tmp_path, monkeypatch
-):
-    blocks = [
-        {"id": "toc", "type": "table_of_contents", "has_children": False},
-        _read_block("qa", "heading_2", "🔗 Quick Access"),
-        _read_block("qp", "paragraph", "links"),
-        _read_block("anchor", "heading_1"),
-        _read_block("dv", "divider"),
-        _read_block("ep", "paragraph"),
-    ]
-    page = _RebuildPage(blocks).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result.heading_needs_clearing is False
-
-
-def test_rebuild_preview_heading_needs_clearing_false_when_no_heading_1(tmp_path, monkeypatch):
-    blocks = [
-        {"id": "toc", "type": "table_of_contents", "has_children": False},
-        _read_block("qa", "heading_2", "🔗 Quick Access"),
-        _read_block("qp", "paragraph", "links"),
-    ]
-    page = _RebuildPage(blocks).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result.heading_needs_clearing is False
-
-
-def test_rebuild_resets_before_removing_the_relation_so_a_failed_removal_can_resume(
-    tmp_path, monkeypatch
-):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    real_remove = page.remove_knowledge_relation
-
-    def _fail_on_folded(env, pid, kp):
-        if pid == "folded":
-            raise RuntimeError("notion down")
-        return real_remove(env, pid, kp)
-
-    monkeypatch.setattr(dist, "remove_knowledge_relation", _fail_on_folded)
-    with pytest.raises(RuntimeError, match="notion down"):
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.page_writes() == []
-    # reset already ran before the relation removal that then failed
-    assert page.items["folded"]["status"] == "Tagged"
-    assert "kp" in page.items["folded"]["knowledge_base"]
-
-    monkeypatch.setattr(dist, "remove_knowledge_relation", real_remove)
-    counts = dist.rebuild(_env(tmp_path), target="Page A")
-    assert "kp" not in page.items["folded"]["knowledge_base"]
-    assert counts["relations_removed"] >= 1
-    assert page.page_writes() != []
-
-
-def test_rebuild_only_removes_the_relation_for_an_item_distribute_does_not_own(
-    tmp_path, monkeypatch
-):
-    stale = _archive_item("stale", "Extracted", knowledge_base=["kp"], route_target=None, title="S")
-    page = _RebuildPage(_distributed_page_blocks(), [*_rebuild_items(), stale]).patch(monkeypatch)
-    counts = dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.items["stale"]["status"] == "Extracted"
-    assert page.items["stale"]["route_target"] is None
-    assert "kp" not in page.items["stale"]["knowledge_base"]
-    assert counts["relations_only"] == 1
-    # the owned-status items are unaffected by the addition
-    assert page.items["folded"]["status"] == "Tagged"
-
-
-def test_rebuild_preview_marks_relation_only_items(tmp_path, monkeypatch):
-    stale = _archive_item("stale", "Extracted", knowledge_base=["kp"], route_target=None, title="S")
-    page = _RebuildPage(_distributed_page_blocks(), [*_rebuild_items(), stale]).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert ("s-stale", "S", "Extracted") in result.relations_only
-    assert ("s-stale", "S", "Extracted") in result.items
-    assert page.writes() == []
-
-
-def test_rebuild_refuses_when_the_page_changes_during_the_item_loop(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    real_get = page.get_page_blocks
-    calls = {"n": 0}
-
-    def _get_page_blocks(env, pid):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            page.blocks.append(_read_block("zc", "bulleted_list_item", "parent", has_children=True))
-        return real_get(env, pid)
-
-    monkeypatch.setattr(dist, "get_page_blocks", _get_page_blocks)
-    with pytest.raises(RuntimeError, match="changed during rebuild"):
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert page.page_writes() == []
-    # items were already reset before the fresh check fired
-    assert page.items["folded"]["status"] == "Tagged"
-
-
-def test_rebuild_page_step_failure_leaves_items_reset_and_a_rerun_completes_the_page(
-    tmp_path, monkeypatch
-):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    real_replace = page.replace_section_blocks
-
-    def _fail_once(env, pid, **kw):
-        monkeypatch.setattr(dist, "replace_section_blocks", real_replace)
-        raise RuntimeError("notion down")
-
-    monkeypatch.setattr(dist, "replace_section_blocks", _fail_once)
-    with pytest.raises(RuntimeError, match="failed while clearing"):
-        dist.rebuild(_env(tmp_path), target="Page A")
-    for pid in ("folded", "skipped", "dropped", "moved"):
-        assert page.items[pid]["status"] == "Tagged"
-    assert page.page_writes() == []
-
-    counts = dist.rebuild(_env(tmp_path), target="Page A")
-    assert counts["items_reset"] == 0  # already reset on the failed attempt
-    assert page.ids() == _TEMPLATE_ABOVE + ["hx", "dv", "ep"]
-
-
-# ---------------------------------------------------------------------------
-# rebuild — review fix round 2
-# ---------------------------------------------------------------------------
-
-
-def test_rebuild_does_not_refuse_a_bullet_that_merely_mentions_quick_access(tmp_path, monkeypatch):
-    blocks = _distributed_page_blocks() + [
-        _read_block("hz", "heading_1", "Z"),
-        _read_block("zb", "bulleted_list_item", "Pin it to the Quick Access toolbar"),
-    ]
-    page = _RebuildPage(blocks, _rebuild_items()).patch(monkeypatch)
-    dist.rebuild(_env(tmp_path), target="Page A")
-    # Z was an ordinary (non-first) section, so it — bullet included — was deleted normally,
-    # not refused.
-    assert page.ids() == _TEMPLATE_ABOVE + ["hx", "dv", "ep"]
-
-
-def test_rebuild_preview_does_not_flag_a_bullet_that_merely_mentions_quick_access(
-    tmp_path, monkeypatch
-):
-    blocks = _distributed_page_blocks() + [
-        _read_block("hz", "heading_1", "Z"),
-        _read_block("zb", "bulleted_list_item", "Pin it to the Quick Access toolbar"),
-    ]
-    page = _RebuildPage(blocks).patch(monkeypatch)
-    result = dist.rebuild_preview(_env(tmp_path), target="Page A")
-    assert result.refused == []
-
-
-def test_rebuild_heading_clear_failure_uses_the_rebuild_wording(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-
-    def _fail_heading(env, bid, text):
-        raise RuntimeError("notion down")
-
-    monkeypatch.setattr(dist, "set_heading_text", _fail_heading)
-    with pytest.raises(RuntimeError, match="failed while clearing") as exc:
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert "items were already reset" in str(exc.value)
-    for pid in ("folded", "skipped", "dropped", "moved"):
-        assert page.items[pid]["status"] == "Tagged"
-    # the block delete already landed before the heading-clear call that then failed
-    assert page.ids() == _TEMPLATE_ABOVE + ["hx", "dv", "ep"]
-
-
-def test_rebuild_reraises_fresh_read_template_error_with_rebuild_wording(tmp_path, monkeypatch):
-    page = _RebuildPage(_distributed_page_blocks(), _rebuild_items()).patch(monkeypatch)
-    real_get = page.get_page_blocks
-    calls = {"n": 0}
-
-    def _get_page_blocks(env, pid):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            qa = next(b for b in page.blocks if b["id"] == "qa")
-            qa["type"] = "heading_1"
-            qa["heading_1"] = qa.pop("heading_2")
-        return real_get(env, pid)
-
-    monkeypatch.setattr(dist, "get_page_blocks", _get_page_blocks)
-    with pytest.raises(RuntimeError, match="items were already reset") as exc:
-        dist.rebuild(_env(tmp_path), target="Page A")
-    assert "nothing on the page was deleted" in str(exc.value)
-    assert "Quick Access" in str(exc.value)
-    assert page.page_writes() == []
-    # items were already reset before the fresh re-read that then failed
-    assert page.items["folded"]["status"] == "Tagged"
 
 
 # ---- prepare and fill on the block tree ------------------------------------------------------
@@ -1445,3 +841,228 @@ def test_preview_reports_a_guard_violation(tmp_path):
     bad = _place("a", points=[{"label": "Cost", "text": "99 dollars"}])
     env, _ = _stage_proposal(tmp_path, ops=[bad], items=[_routed("a", REEL_A)])
     assert any("99" in v for v in dist.preview(env, target="Page A").violations)
+
+
+# ---- rebuild keeps the user's text ------------------------------------------------------------
+
+LINK_OLD = FOLDED
+LINK_A = REEL_A
+WRITE_KINDS = {"trash", "update", "reset", "unrelate"}
+
+
+class _RebuildLive(_Live):
+    """The live page plus the archive items pointing at it, one ordered event log."""
+
+    def __init__(self, blocks, items):
+        super().__init__(blocks)
+        self.items = {i["page_id"]: copy.deepcopy(i) for i in items}
+        self.mutate_on_unrelate = None
+
+    def query_items_on_page(self, env, target, page_id):
+        self.events.append("query")
+        return [
+            copy.deepcopy(i)
+            for i in self.items.values()
+            if page_id in i["knowledge_base"]
+            or (i["route_target"] == target and i["status"] in ("Routed", "Distributed"))
+        ]
+
+    def remove_knowledge_relation(self, env, pid, kp):
+        item = self.items[pid]
+        if kp not in item["knowledge_base"]:
+            return False
+        self.events.append("unrelate")
+        item["knowledge_base"] = [k for k in item["knowledge_base"] if k != kp]
+        if self.mutate_on_unrelate:
+            self.mutate_on_unrelate(self)
+        return True
+
+    def reset_item_to_routed(self, env, pid):
+        self.events.append("reset")
+        self.items[pid]["status"] = "Routed"
+
+    def install(self, monkeypatch):
+        super().install(monkeypatch)
+        monkeypatch.setattr(dist, "get_knowledge_page", lambda env, name: "kp")
+        monkeypatch.setattr(dist, "query_items_on_page", self.query_items_on_page)
+        monkeypatch.setattr(dist, "remove_knowledge_relation", self.remove_knowledge_relation)
+        monkeypatch.setattr(dist, "reset_item_to_routed", self.reset_item_to_routed)
+        return self
+
+    def writes(self):
+        return [e for e in self.events if e in WRITE_KINDS]
+
+
+def _row(pid, link, status="Distributed", *, related=True, target="Page A"):
+    return {
+        "page_id": pid,
+        "source_id": pid,
+        "title": f"t-{pid}",
+        "ig_link": link,
+        "status": status,
+        "route_target": target,
+        "knowledge_base": ["kp"] if related else [],
+    }
+
+
+def _rebuild_page():
+    return [
+        _tblock("h1", "heading_1", [_span("Workouts")]),
+        _tblock("u1", "bulleted_list_item", [_span("my own tip")]),
+        _tblock("e1", "bulleted_list_item", [_span("Old entry "), _span("t-old", LINK_OLD)]),
+        _tblock("e2", "bulleted_list_item", [_span("A entry "), _span("t-a", LINK_A)]),
+    ]
+
+
+def _rebuild_env(tmp_path, guard=None):
+    env = _env(tmp_path)
+    if guard is not None:
+        path = tmp_path / "guard.json"
+        path.write_text(json.dumps({"Page A": {"blocks": guard}}), encoding="utf-8")
+        env.kb_user_blocks = str(path)
+    return env
+
+
+def _rebuild(tmp_path, monkeypatch, blocks, items, guard=None):
+    live = _RebuildLive(blocks, items).install(monkeypatch)
+    return live, _rebuild_env(tmp_path, guard)
+
+
+TWO_ITEMS = [_row("old", LINK_OLD), _row("a", LINK_A)]
+
+
+def test_rebuild_trashes_only_isa_blocks(tmp_path, monkeypatch):
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page(), TWO_ITEMS)
+    counts = dist.rebuild(env, target="Page A")
+    assert live.trashed == ["e1", "e2"]  # the user's bullet and the anchor heading stay
+    assert counts["isa_blocks_trashed"] == 2
+
+
+def test_rebuild_strips_merged_tail_to_prefix(tmp_path, monkeypatch):
+    blocks = _rebuild_page() + [
+        _tblock(
+            "m1",
+            "bulleted_list_item",
+            [_span("my tip"), _span(" — more "), _span("t-a", LINK_A)],
+        )
+    ]
+    guard = [
+        {
+            "id": "m1",
+            "kind": "merged",
+            "sha256": kb_tree.text_sha256("my tip"),
+            "user_prefix_chars": 6,
+        }
+    ]
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, TWO_ITEMS, guard)
+    counts = dist.rebuild(env, target="Page A")
+    kept = live._find("m1")[0]["bulleted_list_item"]["rich_text"]
+    assert [s["text"]["content"] for s in kept] == ["my tip"]
+    assert "m1" not in live.trashed and counts["tails_stripped"] == 1
+
+
+def test_rebuild_keeps_unrecorded_merged_block_and_its_item(tmp_path, monkeypatch):
+    blocks = _rebuild_page()[:3] + [
+        _tblock("k1", "bulleted_list_item", [_span("mine "), _span("t-a", LINK_A)])
+    ]
+    guard = [{"id": "k1", "kind": "yours", "sha256": kb_tree.text_sha256("mine t-a")}]
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, TWO_ITEMS, guard)
+    preview = dist.rebuild_preview(env, target="Page A")
+    assert preview.unrecorded_merged == ["k1"]
+    counts = dist.rebuild(env, target="Page A")
+    assert live.items["a"]["status"] == "Distributed"
+    assert live.items["a"]["knowledge_base"] == ["kp"]
+    assert live.items["old"]["status"] == "Routed"
+    assert "k1" not in live.trashed and counts["kept_distributed"] == 1
+
+
+def test_rebuild_resets_items_to_routed_keeping_target(tmp_path, monkeypatch):
+    items = [
+        _row("old", LINK_OLD),
+        _row("mis", "https://www.instagram.com/reel/MIS/", "Misrouted"),
+        _row("ext", "https://www.instagram.com/reel/EXT/", "Extracted"),
+    ]
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page()[:3], items)
+    counts = dist.rebuild(env, target="Page A")
+    assert [live.items[p]["status"] for p in ("old", "mis", "ext")] == [
+        "Routed",
+        "Routed",
+        "Extracted",
+    ]
+    assert all(i["knowledge_base"] == [] for i in live.items.values())
+    assert all(i["route_target"] == "Page A" for i in live.items.values())
+    assert counts["items_reset"] == 2 and counts["relations_removed"] == 3
+
+
+def test_rebuild_trashes_heading_emptied_by_it_but_not_users_empty_heading(tmp_path, monkeypatch):
+    blocks = [
+        _tblock("h1", "heading_1", [_span("Workouts")]),
+        _tblock("h2", "heading_2", [_span("Sub")]),
+        _tblock("e2", "bulleted_list_item", [_span("A entry "), _span("t-a", LINK_A)]),
+        _tblock("h3", "heading_2", [_span("Mine, empty")]),
+    ]
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, [_row("a", LINK_A)])
+    counts = dist.rebuild(env, target="Page A")
+    assert live.trashed == ["e2", "h2"] and counts["headings_trashed"] == 1
+
+
+def test_rebuild_refuses_when_guard_violation_predicted(tmp_path, monkeypatch):
+    isa = _tblock(
+        "e1",
+        "bulleted_list_item",
+        [_span("Old entry "), _span("t-old", LINK_OLD)],
+        children=[_tblock("c1", "bulleted_list_item", [_span("my note under it")])],
+    )
+    blocks = [_tblock("h1", "heading_1", [_span("Workouts")]), isa]
+    guard = [{"id": "c1", "kind": "yours", "sha256": kb_tree.text_sha256("my note under it")}]
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, [_row("old", LINK_OLD)], guard)
+    with pytest.raises(RuntimeError, match="user block c1"):
+        dist.rebuild(env, target="Page A")
+    assert live.writes() == []
+
+
+def test_rebuild_refuses_a_quick_access_heading_in_the_region(tmp_path, monkeypatch):
+    blocks = _rebuild_page() + [_tblock("qa", "heading_2", [_span("🔗 Quick Access")])]
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, TWO_ITEMS)
+    with pytest.raises(RuntimeError, match="Quick Access"):
+        dist.rebuild(env, target="Page A")
+    assert live.writes() == []
+
+
+def test_rebuild_refuses_when_the_page_changes_during_the_item_loop(tmp_path, monkeypatch):
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page(), TWO_ITEMS)
+    live.mutate_on_unrelate = lambda page: page.blocks.append(
+        _tblock("late", "bulleted_list_item", [_span("typed meanwhile")])
+    )
+    with pytest.raises(RuntimeError, match="changed during rebuild"):
+        dist.rebuild(env, target="Page A")
+    assert live.trashed == []
+
+
+def test_rebuild_rerun_is_noop(tmp_path, monkeypatch):
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page(), TWO_ITEMS)
+    dist.rebuild(env, target="Page A")
+    done = list(live.writes())
+    counts = dist.rebuild(env, target="Page A")
+    assert live.writes() == done
+    assert counts["isa_blocks_trashed"] == 0 and counts["items_reset"] == 0
+
+
+def test_rebuild_clears_the_staging_files(tmp_path, monkeypatch):
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page(), TWO_ITEMS)
+    staged = dist.staging_dir(env, "Page A") / "batch.json"
+    staged.write_text("{}", encoding="utf-8")
+    dist.rebuild(env, target="Page A")
+    assert not staged.exists()
+
+
+def test_rebuild_preview_counts_without_writing(tmp_path, monkeypatch):
+    live, env = _rebuild(tmp_path, monkeypatch, _rebuild_page(), TWO_ITEMS)
+    preview = dist.rebuild_preview(env, target="Page A")
+    assert preview.isa_blocks == 2 and preview.merged_tails == 0
+    assert preview.user_blocks_kept == 2 and preview.headings_emptied == []
+    assert [(sid, status) for sid, _, status in preview.items] == [
+        ("old", "Distributed"),
+        ("a", "Distributed"),
+    ]
+    assert live.writes() == []

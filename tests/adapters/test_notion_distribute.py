@@ -63,21 +63,6 @@ def test_get_knowledge_page_fails_loud_when_ambiguous(monkeypatch):
         notion.get_knowledge_page(_Env(), "Page B")
 
 
-def test_get_page_blocks_paginates(monkeypatch):
-    def _list(**kw):
-        if kw.get("start_cursor") is None:
-            return {"results": [{"id": "b1"}], "has_more": True, "next_cursor": "c1"}
-        return {"results": [{"id": "b2"}], "has_more": False}
-
-    _patch(
-        monkeypatch,
-        types.SimpleNamespace(
-            blocks=types.SimpleNamespace(children=types.SimpleNamespace(list=_list))
-        ),
-    )
-    assert [b["id"] for b in notion.get_page_blocks(_Env(), "page")] == ["b1", "b2"]
-
-
 def _routed_page():
     return {
         "id": "pg",
@@ -177,67 +162,6 @@ def _api_error():
         headers=httpx.Headers(),
         raw_body_text="boom",
     )
-
-
-def test_replace_section_blocks_inserts_then_deletes(monkeypatch):
-    blocks = _Blocks()
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    notion.replace_section_blocks(
-        _Env(), "pg", after_block_id="h1", delete_block_ids=["b1", "b2"], blocks=[{"x": 1}]
-    )
-    assert blocks.deleted == ["b1", "b2"]
-    assert blocks.appends == [("h1", 1)]
-
-
-def test_replace_section_blocks_inserts_every_block_before_deleting(monkeypatch):
-    blocks = _Blocks()
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    notion.replace_section_blocks(
-        _Env(),
-        "pg",
-        after_block_id="h1",
-        delete_block_ids=["b1", "b2"],
-        blocks=[{"x": i} for i in range(150)],
-    )
-    kinds = [kind for kind, _ in blocks.calls]
-    assert kinds == ["append", "append", "delete", "delete"]
-
-
-def test_replace_section_blocks_failed_insert_deletes_nothing(monkeypatch):
-    blocks = _Blocks(append_error=_api_error())
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    with pytest.raises(RuntimeError, match="failed to replace section on pg"):
-        notion.replace_section_blocks(
-            _Env(), "pg", after_block_id="h1", delete_block_ids=["b1"], blocks=[{"x": 1}]
-        )
-    assert [kind for kind, _ in blocks.calls] == ["append"]
-
-
-def test_replace_section_blocks_chunks_at_100_and_reanchors(monkeypatch):
-    blocks = _Blocks()
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    last = notion.replace_section_blocks(
-        _Env(),
-        "pg",
-        after_block_id="h1",
-        delete_block_ids=[],
-        blocks=[{"x": i} for i in range(250)],
-    )
-    assert [n for _, n in blocks.appends] == [100, 100, 50]
-    assert [a for a, _ in blocks.appends] == ["h1", "new-1-99", "new-2-99"]
-    assert last == "new-3-49"
-
-
-def test_replace_section_blocks_with_no_blocks_returns_the_anchor(monkeypatch):
-    blocks = _Blocks()
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    assert (
-        notion.replace_section_blocks(
-            _Env(), "pg", after_block_id="h1", delete_block_ids=[], blocks=[]
-        )
-        == "h1"
-    )
-    assert blocks.appends == []
 
 
 def test_set_knowledge_relation_is_idempotent(monkeypatch):
@@ -363,87 +287,6 @@ REBUILD_FILTER = {
 }
 
 
-def _compound_filter_depth(node) -> int:
-    """Recursively measure and/or nesting depth. Notion's API allows compound filters
-    (and/or) to nest at most two levels deep — a leaf property filter contributes 0."""
-    if not isinstance(node, dict):
-        return 0
-    for key in ("and", "or"):
-        if key in node:
-            return 1 + max((_compound_filter_depth(child) for child in node[key]), default=0)
-    return 0
-
-
-def test_query_items_for_rebuild_sends_the_scope_filter_and_paginates(monkeypatch):
-    seen = []
-
-    def _query(ds, **kw):
-        seen.append((ds, kw))
-        if kw.get("start_cursor") is None:
-            return {"results": [_routed_page()], "has_more": True, "next_cursor": "c1"}
-        return {"results": [{"id": "pg2", "properties": {}}], "has_more": False}
-
-    _patch(monkeypatch, types.SimpleNamespace(data_sources=types.SimpleNamespace(query=_query)))
-    rows = notion.query_items_for_rebuild(_Env(), "Page A", "kp")
-    assert [ds for ds, _ in seen] == ["ds-db", "ds-db"]
-    assert all(kw["filter"] == REBUILD_FILTER for _, kw in seen)
-    assert seen[1][1]["start_cursor"] == "c1"
-    assert [r["page_id"] for r in rows] == ["pg", "pg2"]
-
-
-def test_query_items_for_rebuild_maps_the_fields(monkeypatch):
-    page = _routed_page()
-    page["properties"]["status"] = {"select": {"name": "Distributed"}}
-    bare = {"id": "pg2", "properties": {}}
-    _patch(
-        monkeypatch,
-        types.SimpleNamespace(
-            data_sources=types.SimpleNamespace(
-                query=lambda ds, **kw: {"results": [page, bare], "has_more": False}
-            )
-        ),
-    )
-    rows = notion.query_items_for_rebuild(_Env(), "Page A", "kp")
-    assert rows == [
-        {
-            "page_id": "pg",
-            "source_id": "ABC",
-            "title": "Hip drills",
-            "status": "Distributed",
-            "knowledge_base": ["kp"],
-        },
-        {
-            "page_id": "pg2",
-            "source_id": None,
-            "title": None,
-            "status": None,
-            "knowledge_base": [],
-        },
-    ]
-
-
-def test_query_items_for_rebuild_filter_nests_at_most_two_levels(monkeypatch):
-    seen = []
-
-    def _query(ds, **kw):
-        seen.append(kw)
-        return {"results": [], "has_more": False}
-
-    _patch(monkeypatch, types.SimpleNamespace(data_sources=types.SimpleNamespace(query=_query)))
-    notion.query_items_for_rebuild(_Env(), "Page A", "kp")
-    assert _compound_filter_depth(seen[0]["filter"]) <= 2
-
-
-@pytest.mark.parametrize("error", [RequestTimeoutError(), httpx.ConnectError("boom"), _api_error()])
-def test_query_items_for_rebuild_wraps_notion_errors(monkeypatch, error):
-    def _query(ds, **kw):
-        raise error
-
-    _patch(monkeypatch, types.SimpleNamespace(data_sources=types.SimpleNamespace(query=_query)))
-    with pytest.raises(RuntimeError, match="failed to query rebuild items"):
-        notion.query_items_for_rebuild(_Env(), "Page A", "kp")
-
-
 def _relation_pages(relation, updates, *, has_more=False):
     return types.SimpleNamespace(
         retrieve=lambda page_id: {
@@ -502,56 +345,6 @@ def test_remove_knowledge_relation_wraps_write_errors(monkeypatch, error):
     _patch(monkeypatch, types.SimpleNamespace(pages=pages))
     with pytest.raises(RuntimeError, match="failed to unlink pg -> kp"):
         notion.remove_knowledge_relation(_Env(), "pg", "kp")
-
-
-def test_reset_item_to_tagged_clears_distribute_state(monkeypatch):
-    updates = []
-    _patch(
-        monkeypatch,
-        types.SimpleNamespace(
-            pages=types.SimpleNamespace(
-                update=lambda page_id, properties: updates.append((page_id, properties))
-            )
-        ),
-    )
-    notion.reset_item_to_tagged(_Env(), "pg")
-    assert updates == [
-        (
-            "pg",
-            {
-                "status": {"select": {"name": "Tagged"}},
-                "route_target": {"select": None},
-                "distribute_notes": {"rich_text": []},
-                "distribute_version": {"rich_text": []},
-            },
-        )
-    ]
-
-
-@pytest.mark.parametrize("error", [RequestTimeoutError(), httpx.ConnectError("boom"), _api_error()])
-def test_reset_item_to_tagged_wraps_write_errors(monkeypatch, error):
-    def _update(page_id, properties):
-        raise error
-
-    _patch(monkeypatch, types.SimpleNamespace(pages=types.SimpleNamespace(update=_update)))
-    with pytest.raises(RuntimeError, match="failed to reset pg to Tagged"):
-        notion.reset_item_to_tagged(_Env(), "pg")
-
-
-def test_set_heading_text_writes_a_truly_empty_heading_for_empty_text(monkeypatch):
-    blocks = _Blocks()
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    notion.set_heading_text(_Env(), "h1", "")
-    assert blocks.updates == [("h1", {"heading_1": {"rich_text": []}})]
-
-
-def test_set_heading_text_fills_non_empty_text(monkeypatch):
-    blocks = _Blocks()
-    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
-    notion.set_heading_text(_Env(), "h1", "Workouts")
-    assert blocks.updates == [
-        ("h1", {"heading_1": {"rich_text": [{"text": {"content": "Workouts"}}]}})
-    ]
 
 
 def test_append_children_chunks_and_reanchors(monkeypatch):

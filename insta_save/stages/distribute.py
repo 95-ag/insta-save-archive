@@ -22,15 +22,11 @@ from insta_save.adapters.notion import (
     append_children,
     get_blocks_deep,
     get_knowledge_page,
-    get_page_blocks,
     get_page_boundary,
-    query_items_for_rebuild,
     query_items_on_page,
     query_routed_for_target,
     remove_knowledge_relation,
-    replace_section_blocks,
-    reset_item_to_tagged,
-    set_heading_text,
+    reset_item_to_routed,
     set_knowledge_relation,
     trash_blocks,
     update_rich_text,
@@ -40,7 +36,6 @@ from insta_save.backends import claude_p
 from insta_save.backends.base import TerminalBackendError, is_terminal_error
 from insta_save.kb_guard import load_user_blocks
 from insta_save.kb_tree import build_tree, classify, content_region, tree_from_json, tree_to_json
-from insta_save.markdown_blocks import blocks_to_markdown
 
 log = logging.getLogger(__name__)
 
@@ -142,6 +137,7 @@ def chunk_buckets(buckets, *, max_items, char_budget) -> list:
 
 
 _QUICK_ACCESS_MARKER = "Quick Access"
+_HEADING_TYPES = {"heading_1", "heading_2", "heading_3"}
 
 _STAGED_FILES = (
     "batch.json",
@@ -172,28 +168,6 @@ def _clear_staging(env, target) -> None:
     d = staging_dir(env, target)
     for name in _STAGED_FILES:
         (d / name).unlink(missing_ok=True)
-
-
-def _heading_text(block) -> str:
-    return blocks_to_markdown([block]).lstrip("#").strip()
-
-
-def _content_blocks(blocks) -> list:
-    """The content region: everything from the page's FIRST heading_1 onward.
-
-    Above it sits template furniture (table of contents, Quick Access, dividers) that this
-    stage never reads or rewrites. Quick Access uses a lower heading level by convention;
-    if it ever becomes an H1 the anchor cannot be identified, so stop rather than guess."""
-    for index, block in enumerate(blocks or []):
-        if block.get("type") == "heading_1":
-            text = _heading_text(block)
-            if _QUICK_ACCESS_MARKER in text:
-                raise RuntimeError(
-                    f"distribute: the page's first heading_1 is the {text!r} template section — "
-                    "the content anchor cannot be identified; fix the page template first"
-                )
-            return list(blocks[index:])
-    return []
 
 
 _FILL_ATTEMPTS = 3  # 1 initial + 2 retries for a transient or malformed reply
@@ -539,22 +513,6 @@ def _render_buckets(buckets) -> str:
     return "\n".join(lines)
 
 
-# The markdown review shows these, and a divider carries no content, so a section holding only
-# these can be replaced without deleting anything the reviewer never saw.
-
-
-def _sections(blocks) -> list:
-    """[(heading_block, [content_blocks])] for each H1 in the content region, in page order —
-    duplicates included, so a caller that must see every section never loses one."""
-    sections = []
-    for block in blocks:
-        if block.get("type") == "heading_1":
-            sections.append((block, []))
-        elif sections:
-            sections[-1][1].append(block)
-    return sections
-
-
 # Fallback note for an item the model reports as skipped without giving a reason — it
 # restates what 'skipped' means, and never invents a specific one (data-integrity.md).
 _SKIP_NOTE = "no new information — already covered on the page"
@@ -793,89 +751,6 @@ def apply(env, *, target, version) -> dict:
     return counts
 
 
-@dataclass(frozen=True)
-class RebuildPreview:
-    """Read-only summary of what `rebuild` would do for a target. `sections` carries
-    `(heading_text, blocks_to_delete)` per H1 section of the content region — the first
-    heading_1 itself is kept (emptied), every later one counts as deleted. `blocks_kept` counts
-    the dividers and empty paragraphs left in place. `items` carries `(source_id, title,
-    status)` with `title` `None` when the item has none, for every item in scope.
-    `relations_only` is the subset of `items` (same shape) whose status distribute does not
-    own — `rebuild` removes only their relation to the page, leaving status and fields
-    untouched. `refused` carries `(heading_text, sorted kinds)` for each section that makes
-    `rebuild` refuse. `heading_needs_clearing` is True when the content region's first
-    heading_1 (the template anchor) still carries text — a rebuild would empty it even when
-    there are no items or blocks to touch."""
-
-    sections: list
-    blocks_to_delete: int
-    blocks_kept: int
-    items: list
-    relations_only: list
-    refused: list
-    heading_needs_clearing: bool
-
-
-def _is_template_spacing(block) -> bool:
-    """Dividers and empty paragraphs belong to the page template, so a rebuild keeps them."""
-    btype = block.get("type")
-    if btype == "paragraph":
-        return not blocks_to_markdown([block]).strip()
-    return btype == "divider"
-
-
-def _rebuild_deletes(region) -> list:
-    """Content-region blocks a rebuild deletes: all but the first heading_1 (the template
-    anchor, emptied instead) and the template spacing."""
-    return [b for b in region[1:] if not _is_template_spacing(b)]
-
-
-_HEADING_TYPES = {"heading_1", "heading_2", "heading_3"}
-
-
-def _has_quick_access(block) -> bool:
-    """True only for a HEADING carrying the marker — a bullet or paragraph that merely
-    mentions "Quick Access" in prose is not the template section and must not refuse."""
-    return block.get("type") in _HEADING_TYPES and _QUICK_ACCESS_MARKER in blocks_to_markdown(
-        [block]
-    )
-
-
-# Block types the review can show; a rebuild refuses a section holding any other, since it
-# would delete what the reviewer never saw.
-_SHOWABLE_TYPES = {"heading_2", "heading_3", "bulleted_list_item", "paragraph", "divider"}
-
-
-def _unshowable_kinds(content) -> list:
-    """What in a section the review never showed: unrendered block types, and child blocks
-    (sub-bullets, toggle contents) that Notion deletes together with their parent."""
-    kinds = []
-    for block in content:
-        btype = block.get("type")
-        if btype not in _SHOWABLE_TYPES and btype not in kinds:
-            kinds.append(btype)
-    if any(block.get("has_children") for block in content):
-        kinds.append("has_children")
-    return kinds
-
-
-def _rebuild_refusals(region) -> list:
-    """[(heading_text, sorted kinds)] for each section holding what the markdown review never
-    shows, or a `🔗 Quick Access` heading that has strayed into the content region — global-
-    constraints.md: that section is never touched, so a rebuild must refuse rather than
-    delete it. Checks the H1 itself for children too: deleting it would take them along."""
-    refused = []
-    for heading, content in _sections(region):
-        kinds = _unshowable_kinds(content)
-        if heading.get("has_children") and "has_children" not in kinds:
-            kinds.append("has_children")
-        if any(_has_quick_access(b) for b in [heading, *content]):
-            kinds.append("quick_access")
-        if kinds:
-            refused.append((_heading_text(heading), sorted(kinds)))
-    return refused
-
-
 def refusal_messages(refused) -> list:
     """One or two messages per refused section — the Quick Access refusal is worded
     separately from an unshowable-block-type refusal since they are different problems for
@@ -893,139 +768,224 @@ def refusal_messages(refused) -> list:
     return messages
 
 
-def _reraise_clearing_failure(target, exc) -> None:
-    """Shared wording for either page-step write (block delete, heading clear) failing after
-    the item loop has already committed — the same recovery applies to both: nothing else on
-    the page was touched, and re-running rebuild picks up where this left off."""
-    raise RuntimeError(
-        f"distribute.rebuild: failed while clearing {target!r} — items were "
-        f"already reset; re-run rebuild to finish: {exc}"
-    ) from exc
+@dataclass(frozen=True)
+class RebuildPreview:
+    """Read-only summary of what `rebuild` would do for a target. `isa_blocks` counts the
+    top-level ISA blocks that go (their children go with them); `merged_tails` the user blocks
+    ISA merged onto, cut back to the user's own prefix; `headings_emptied` the user headings
+    left empty only by this removal; `user_blocks_kept` the user's blocks that stay. `items`
+    carries `(source_id, title, status)` for every item in scope; `unrecorded_merged` the ids
+    of user blocks that carry an item's link with no recorded prefix — they and their items are
+    left as they are."""
+
+    isa_blocks: int
+    merged_tails: int
+    headings_emptied: list
+    user_blocks_kept: int
+    items: list
+    unrecorded_merged: list
 
 
-# Statuses distribute owns: `rebuild` resets these to Tagged. Any other status (Extracted,
-# Queued, Failed, Tagged, ...) means distribute never finished with the item, so a stale
-# `Knowledge Base` relation is the only thing rebuild touches — the item's own state is left
-# for whatever stage actually owns it.
-_REBUILD_OWNED_STATUSES = {"Routed", "Distributed", "Misrouted"}
+@dataclass(frozen=True)
+class _RebuildPlan:
+    isa_roots: list  # ISA nodes not nested in another ISA node
+    tails: list  # (node, spans cut to the user's prefix)
+    headings: list  # user headings this removal leaves empty
+    kept: int
+    unrecorded: list  # user nodes carrying an item link with no recorded prefix
+    unrecorded_keys: set
+
+
+def _user_nodes(nodes):
+    """Every node outside ISA's subtrees, depth first."""
+    for node in nodes:
+        if node.provenance != "isa":
+            yield node
+            yield from _user_nodes(node.children)
+
+
+def _isa_roots(nodes):
+    for node in nodes:
+        if node.provenance == "isa":
+            yield node
+        else:
+            yield from _isa_roots(node.children)
+
+
+def _sibling_lists(nodes):
+    yield nodes
+    for node in nodes:
+        yield from _sibling_lists(node.children)
+
+
+def _prefix_spans(spans, chars) -> list:
+    """The spans covering the first `chars` characters of their text, the last one cut."""
+    kept, used = [], 0
+    for span in spans:
+        text = kb_tree._span_text(span)
+        room = chars - used
+        if room <= 0:
+            break
+        if len(text) > room:
+            span = copy.deepcopy(span)
+            if "plain_text" in span:
+                span["plain_text"] = text[:room]
+            if "text" in span:
+                span["text"]["content"] = text[:room]
+            kept.append(span)
+            break
+        kept.append(span)
+        used += len(text)
+    return kept
+
+
+def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
+    """What a rebuild removes and keeps, and proof the user's blocks survive it. Raises before
+    any write when the region holds the Quick Access section or the removal would touch a user
+    block the guard protects."""
+    for node in kb_guard._walk(region):
+        if node.type in _HEADING_TYPES and _QUICK_ACCESS_MARKER in kb_tree.plain_text(node):
+            raise RuntimeError(
+                f"distribute.rebuild: block {node.id} is the Quick Access section inside the "
+                "content region — edit it in Notion first"
+            )
+    roots = list(_isa_roots(region))
+    gone = {n.id for root in roots for n in kb_guard._walk([root])}
+    remaining = {n.id for n in kb_guard._walk(region)} - gone
+    tails = [
+        (n, _prefix_spans(n.rich_text, n.user_prefix))
+        for n in _user_nodes(region)
+        if n.user_prefix is not None and len(kb_tree.plain_text(n)) > n.user_prefix
+    ]
+    # region[0] is the template's content anchor: appends hang off it, so it is never removed.
+    headings = [
+        n
+        for siblings in _sibling_lists(region)
+        for n in siblings
+        if n.type in _HEADING_TYPES
+        and n is not region[0]
+        and n.provenance != "isa"
+        and kb_guard._emptied_by_isa_removal(n, siblings, remaining)
+    ]
+    unrecorded = [
+        n
+        for n in _user_nodes(region)
+        if n.user_prefix is None and kb_tree._own_link_keys(n) & page_link_keys
+    ]
+    predicted = _without(region, gone | {h.id for h in headings})
+    cut = {n.id: spans for n, spans in tails}
+    for node in kb_guard._walk(predicted):
+        if node.id in cut:
+            node.rich_text = cut[node.id]
+    problems = kb_guard.user_block_violations(region, predicted, widen_tables=set())
+    if problems:
+        raise RuntimeError(
+            "distribute.rebuild: it would touch the user's text — " + "; ".join(problems)
+        )
+    return _RebuildPlan(
+        isa_roots=roots,
+        tails=tails,
+        headings=headings,
+        kept=sum(1 for n in kb_guard._walk(predicted) if n.provenance == "user"),
+        unrecorded=unrecorded,
+        unrecorded_keys={k for n in unrecorded for k in kb_tree._own_link_keys(n)},
+    )
+
+
+def _page_items(rows, page_id) -> list:
+    """Items whose link marks a block as ISA's: related to the page, or already Distributed
+    onto it. A merely Routed item's link in a user's block does not."""
+    return [
+        r
+        for r in rows
+        if page_id in r.get("knowledge_base", []) or r.get("status") == "Distributed"
+    ]
+
+
+def _link_keys(rows) -> set:
+    return {k for k in (kb_tree.link_key(r.get("ig_link") or "") for r in rows) if k}
+
+
+def _classified_region(env, target, page_id, rows) -> list:
+    region = content_region(build_tree(get_blocks_deep(env, page_id)))
+    classify(
+        region,
+        page_item_links={r["ig_link"] for r in _page_items(rows, page_id) if r.get("ig_link")},
+        user_blocks=load_user_blocks(env.kb_user_blocks, target),
+    )
+    return region
+
+
+def _plan_rebuild(env, target):
+    page_id = get_knowledge_page(env, target)
+    rows = query_items_on_page(env, target, page_id)
+    region = _classified_region(env, target, page_id, rows)
+    return page_id, rows, region, _rebuild_plan(region, _link_keys(_page_items(rows, page_id)))
 
 
 def rebuild_preview(env, *, target) -> RebuildPreview:
     """What `rebuild` would do for `target`. Notion reads only — never writes."""
-    page_id = get_knowledge_page(env, target)
-    region = _content_blocks(get_page_blocks(env, page_id))
-    items = query_items_for_rebuild(env, target, page_id)
-    deleted_ids = {b["id"] for b in _rebuild_deletes(region)}
-    sections = [
-        (
-            _heading_text(heading),
-            sum(1 for b in [heading, *content] if b["id"] in deleted_ids),
-        )
-        for heading, content in _sections(region)
-    ]
-    rows = [(item["source_id"], item.get("title"), item.get("status")) for item in items]
+    _, rows, _, plan = _plan_rebuild(env, target)
     return RebuildPreview(
-        sections=sections,
-        blocks_to_delete=len(deleted_ids),
-        blocks_kept=sum(1 for b in region if _is_template_spacing(b)),
-        items=rows,
-        relations_only=[
-            row
-            for row, item in zip(rows, items)
-            if item.get("status") not in _REBUILD_OWNED_STATUSES
-        ],
-        refused=_rebuild_refusals(region),
-        heading_needs_clearing=bool(region) and bool(_heading_text(region[0])),
+        isa_blocks=len(plan.isa_roots),
+        merged_tails=len(plan.tails),
+        headings_emptied=[kb_tree.plain_text(h) for h in plan.headings],
+        user_blocks_kept=plan.kept,
+        items=[(r["source_id"], r.get("title"), r.get("status")) for r in rows],
+        unrecorded_merged=[n.id for n in plan.unrecorded],
     )
 
 
 def rebuild(env, *, target) -> dict:
-    """Reset `target` to its template and every item distributed onto it back to Tagged, so
-    route and distribute can run again. Destructive on the live page.
+    """Take ISA's entries off `target` and put its items back to Routed, keeping every block
+    that is the user's. Trashed blocks are restorable from Notion's trash.
 
-    Refuses before any write when the content region holds anything the markdown review
-    cannot show (other block types, child blocks, a strayed Quick Access section): a rebuild
-    must never delete content the user had no way to see first.
+    Refuses before any write when the removal would touch a user block or the region holds the
+    Quick Access section. Items go FIRST, page second: a failure among the items leaves the
+    page untouched and a re-run picks up the rest, whereas a page cleared before its items would
+    leave relations pointing at removed content. An item whose link sits in a user block with no
+    recorded prefix is left related and Distributed — that block stays, so its entry is still
+    there. The page is then re-read and re-planned, and refused if it changed meanwhile. A
+    Distributed or Misrouted item is reset to Routed (`route_target` untouched); any other
+    status loses only its relation.
 
-    Items go FIRST, page second: a failure among the items leaves the page untouched and a
-    re-run picks up the rest, whereas a page wiped before its items would leave relations
-    pointing at removed content. Within one item, the reset runs BEFORE the relation removal:
-    if the removal then fails, the item is left Tagged but still related, so a re-run's
-    relation-arm query catches it again — reordered the other way, a failed reset after a
-    successful removal would drop the item out of scope on re-run.
-
-    Only an item whose status distribute owns (Routed, Distributed, Misrouted) is reset to
-    Tagged; any other status is left alone and only unlinked (`relations_only`).
-
-    Because the item loop can run long, the page step re-reads the page and re-runs the
-    refusal check on that fresh read before deleting anything — a page edited mid-run is
-    caught here rather than blindly cleared.
-
-    Re-running is safe: an already-reset page with no items in scope makes no writes.
-    Returns {"items_reset", "relations_removed", "relations_only", "blocks_deleted",
-    "heading_cleared", "page_skipped"}."""
-    page_id = get_knowledge_page(env, target)
-    region = _content_blocks(get_page_blocks(env, page_id))
-    items = query_items_for_rebuild(env, target, page_id)
-
-    refused = _rebuild_refusals(region)
-    if refused:
-        problems = "; ".join(refusal_messages(refused))
-        raise RuntimeError(f"distribute.rebuild: {problems} — edit it in Notion first")
-
-    counts = {"items_reset": 0, "relations_removed": 0, "relations_only": 0, "blocks_deleted": 0}
-    for item in items:
-        if item.get("status") in _REBUILD_OWNED_STATUSES:
-            reset_item_to_tagged(env, item["page_id"])
+    Re-running is safe: with nothing left to remove it writes nothing.
+    Returns {"items_reset", "relations_removed", "isa_blocks_trashed", "tails_stripped",
+    "headings_trashed", "kept_distributed"}."""
+    page_id, rows, region, plan = _plan_rebuild(env, target)
+    counts = {
+        "items_reset": 0,
+        "relations_removed": 0,
+        "isa_blocks_trashed": 0,
+        "tails_stripped": 0,
+        "headings_trashed": 0,
+        "kept_distributed": 0,
+    }
+    for row in rows:
+        if kb_tree.link_key(row.get("ig_link") or "") in plan.unrecorded_keys:
+            counts["kept_distributed"] += 1
+            continue
+        if remove_knowledge_relation(env, row["page_id"], page_id):
+            counts["relations_removed"] += 1
+        if row.get("status") in ("Distributed", "Misrouted"):
+            reset_item_to_routed(env, row["page_id"])
             counts["items_reset"] += 1
-            if remove_knowledge_relation(env, item["page_id"], page_id):
-                counts["relations_removed"] += 1
-        else:
-            if remove_knowledge_relation(env, item["page_id"], page_id):
-                counts["relations_removed"] += 1
-            counts["relations_only"] += 1
 
-    try:
-        fresh_region = _content_blocks(get_page_blocks(env, page_id))
-    except RuntimeError as exc:
+    fresh = _classified_region(env, target, page_id, rows)
+    if kb_tree.normalise(fresh) != kb_tree.normalise(region):
         raise RuntimeError(
-            f"distribute.rebuild: {target!r} changed during rebuild — items were already "
-            f"reset and nothing on the page was deleted: {exc}"
-        ) from exc
-    if _rebuild_refusals(fresh_region):
-        raise RuntimeError(
-            f"distribute.rebuild: {target!r} changed during rebuild — nothing on the page was "
-            "deleted (items were already reset; re-running rebuild is safe)"
+            f"distribute.rebuild: {target!r} changed during rebuild — items were already reset "
+            "and nothing on the page was touched; re-running rebuild is safe"
         )
-
-    heading_cleared = False
-    page_skipped = not fresh_region
-    if page_skipped:
-        log.warning("distribute.rebuild: %s has no heading_1 — page left as is", target)
-    else:
-        anchor = fresh_region[0]
-        delete_ids = [b["id"] for b in _rebuild_deletes(fresh_region)]
-        if delete_ids:
-            try:
-                replace_section_blocks(
-                    env,
-                    page_id,
-                    after_block_id=anchor["id"],
-                    delete_block_ids=delete_ids,
-                    blocks=[],
-                )
-            except RuntimeError as exc:
-                _reraise_clearing_failure(target, exc)
-            counts["blocks_deleted"] = len(delete_ids)
-        if _heading_text(anchor):
-            try:
-                set_heading_text(env, anchor["id"], "")
-            except RuntimeError as exc:
-                _reraise_clearing_failure(target, exc)
-            heading_cleared = True
-
+    plan = _rebuild_plan(fresh, _link_keys(_page_items(rows, page_id)))
+    for node, spans in plan.tails:
+        update_rich_text(env, node.id, node.type, kb_ops.write_spans(spans))
+    doomed = [n.id for n in plan.isa_roots] + [h.id for h in plan.headings]
+    if doomed:
+        trash_blocks(env, doomed)
+    counts["isa_blocks_trashed"] = len(plan.isa_roots)
+    counts["tails_stripped"] = len(plan.tails)
+    counts["headings_trashed"] = len(plan.headings)
     _clear_staging(env, target)
-    counts["heading_cleared"] = heading_cleared
-    counts["page_skipped"] = page_skipped
     log.info("distribute.rebuild: %s — %s", target, counts)
     return counts
