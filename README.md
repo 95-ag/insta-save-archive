@@ -98,8 +98,8 @@ flowchart LR
 - **Extract-path** items (collections you mark `extract=yes`) get transcript/OCR, then LLM enrichment.
 - **Deterministic** items (`extract=no`) are tagged straight from their collection — no transcript, no LLM.
 - **Calibrate** is a one-time human gate per group that locks its tag vocabulary before enrich runs.
-- **Distribute** (attended-only, not part of `isa run`) folds a `Routed` item's content into its
-  Knowledge-DB page; off-topic drops land in `Misrouted` instead — see [Distribute](#distribute-optional).
+- **Distribute** (attended-only, not part of `isa run`) files a `Routed` item into its
+  Knowledge-DB page (an entry, or a one-line pointer for thin items) — see [Distribute](#distribute-optional).
 
 `isa run` handles discovery and import, then a **sequencer** drives each group through the
 remaining steps one action at a time. `--fresh` (incremental mode) forces a re-crawl to catch new
@@ -123,7 +123,7 @@ the URL. Schema properties are created automatically on first write.
 | `DATA_DIR` | optional; durable app data — crawl snapshots, slide images, backups (default `data`). `TMP_DIR` is staging only and safe to wipe |
 | `ENRICH_VERSION` | optional; overrides the default enrich prompt version (`v2.1-enrich`) |
 | `NOTION_KNOWLEDGE_DATABASE_ID` | the Knowledge-DB id — only for `distribute` |
-| `DISTRIBUTE_VERSION` | optional; overrides the default distribute prompt version (`v2.3-distribute`) |
+| `DISTRIBUTE_VERSION` | optional; overrides the default distribute prompt version (`v3.0-distribute`) |
 | `NOTION_RECIPE_DATABASE_ID` | the recipe DB id — only for `recipe` |
 | `NOTION_GROCERY_DATABASE_ID` | the grocery DB id — only for `recipe`, to link ingredients |
 | `RECIPE_VERSION` | optional; overrides the default recipe prompt version (`v1.0-recipe`) |
@@ -254,7 +254,8 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --retry-failed        # reprocess items currently in Failed
           --fresh               # force a current re-crawl (incremental mode)
           --apply               # apply a staged result: enrich (session backends) results.json, a reviewed distribute proposal, or staged recipe rows
-          --rebuild             # distribute only: reset a page to its template + its items to Tagged; mutually exclusive with --apply
+          --rebuild             # distribute only: remove ISA's entries from a page, keep your text, reset its items to Routed; mutually exclusive with --apply and --tables
+          --tables              # distribute only: run just the table pass on --target
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
           --retag               # enrich only, needs --group: requeue items tagged under an older enrich version
           --yes                 # distribute/recipe --apply and distribute --rebuild: skip the confirmation prompt
@@ -353,64 +354,81 @@ existing grocery rows by name and **never create one**; anything unmatched is li
 ## Distribute (optional)
 
 `route` only **labels** an item's destination (`route_target`); `distribute` is the stage that
-actually folds a routed item's content into its target page in the Knowledge DB,
-section by section, then sets a two-way relation back to the archive item. It's **attended
-only** — it never runs as part of `isa run --mode first-time|incremental`, and every apply goes
-through a diff review. The prompt favors a handful of broad top-level sections — reusing an
-existing heading when it fits, rather than one heading per item.
+files a routed item into its target page in the Knowledge DB and sets a two-way relation back to
+the archive item. It's **attended only** — it never runs as part of `isa run --mode
+first-time|incremental`, and every apply goes through a review. A page holds your own writing as
+well as ISA's, so distribute only ever **adds after** your blocks and removes only what it wrote
+itself.
 
 ```bash
 isa run --stage distribute --target "<page name>"
 isa run --stage distribute --target "<page name>" --apply
+isa run --stage distribute --target "<page name>" --tables
 ```
 
-The first command writes **no page content**. It does touch Notion in two small ways: it ensures
-the archive schema has the distribute properties and statuses, and it marks items already linked
-to the page as `Distributed` without a model call. Then it prepares the batch, calls the backend,
-and stages `tmp/distribute/<slug>/` — including `diff.txt` (the per-section unified diff to review)
-and `proposed.md` (hand-editable before applying). Re-running the first command discards whatever
-is staged, **including a hand-edited `proposed.md`** — apply your edits before restaging.
+**What it writes.** The model returns placement operations, not a rewritten page, and Python
+applies them to the page's block tree. Each item becomes one **entry**: a bold lead, the item's
+own link (`🔗 <title>`, or `🎬 Watch: <title>` for a reel), and labelled points nested under it
+(`Why`, `How`, `Steps`, `Watch out`…; steps are numbered). One link per entry, never a line that
+gathers several. An item that repeats an existing entry **merges** into it (its link is added); one
+that covers your own text merges after your words, which stay untouched. An item too thin for an
+entry (a cover slide, a promo) becomes a one-line **pointer** — it is filed, never rejected, so
+distribute never sets `Misrouted`. New facts come only from the item's title and summary; a number
+or name the item doesn't carry is refused and the call retried.
 
-Both commands print a change summary first: each changed section (new/replaced, lines added/
-removed), then the items to check by hand — dropped (with reason), not mentioned (will be marked
-`Distributed` with a duplicate-skip note), and folded items whose link is missing (will stay
-`Routed`). Staging prints this summary and stops — nothing is written to the page yet.
+**Table pass.** `fill` then runs a second call that groups entries which share the same few facts
+(websites, tools, fonts, prompts) into a table, with the IG link as the last column. `--tables`
+runs only that pass, for a page with nothing new to file. A table of your own is never touched —
+except the ones listed in `run.json` → `distribute.widen_tables` (block ids), which may gain
+columns, and only if every cell you wrote comes through byte for byte.
 
-`--apply` prints the same summary, then asks: **Apply these changes** / **Show the full diff** /
-**Cancel — write nothing**. Cancelling (or Ctrl-C) writes nothing and keeps the staged files for
-next time. Pass `--yes` to skip the prompt for scripted use; without it, a non-interactive run
-(no terminal attached) refuses to apply rather than write unattended.
+**Your text is guarded.** `data/kb-user-blocks.json` (override with `KB_USER_BLOCKS`) lists blocks
+known to be yours, matched by a hash of their live text. Any block that isn't provably ISA's — it
+carries no item link belonging to this page — is treated as yours anyway. A proposal that removes,
+rewords, reorders or re-parents a block of yours, drops a link from it, or loses or invents a fact
+is refused, with no override. `run.json` → `distribute.refuse_pages` lists pages that hold only
+your own material; nothing is filed into them.
 
-Once you confirm, apply re-reads the live page, aborts if it changed since staging, then writes
-the reviewed sections and marks items `Distributed` (folded in, or skipped as a pure duplicate) or
-`Misrouted` (dropped as off-topic — its tags need fixing). It refuses, before writing anything, to
-rewrite a section it can't safely replace (one holding blocks the diff can't show, or nested
-blocks). A folded item whose link isn't on the applied page is left `Routed` for the next run and
-reported as a count.
+The first command writes **no page content**. It touches Notion in two small ways: it ensures the
+archive schema has the distribute properties and statuses, and it marks items already linked to
+the page as `Distributed` without a model call. It stages `tmp/distribute/<slug>/` — `review.txt`
+(the page as it would read) and `diff.txt` (what changes) — and prints a summary: items placed,
+tables, items skipped as already covered, items in no op (they stay `Routed`), and any guard
+violation.
+
+`--apply` prints the same summary and **refuses on a violation**. Interactively it asks **Review
+or apply?** — *Review the diff first* prints the diff and then asks **Apply / Show the full diff /
+Cancel**; *Apply now* writes at once; *Cancel* writes nothing and keeps the staged files. `--yes`
+skips the prompt; a non-interactive run without it refuses.
+
+Apply re-reads the live page and refuses if it changed since staging. Then it **appends** the
+new blocks, re-reads the page and checks it equals the proposal, and only then trashes the blocks
+the proposal replaces — so a failure before the check removes nothing, and an interrupted apply
+re-run resumes instead of appending twice. Items are marked `Distributed` and linked to the page
+only when their link is verified on it; an item named in no op stays `Routed`. An apply that placed at least
+one item adds `inbox` to the page's `stage+action`.
 
 ### Rebuilding a page
 
-If a page's routing or tags were wrong and you want to redo it, `--rebuild` resets it back to its
-template and returns its items to `Tagged` — without touching anything still `Routed` or waiting on
-a future distribute run:
+If a page was written by an older prompt, `--rebuild` removes ISA's entries and returns the items
+to `Routed`, keeping your text:
 
 ```bash
 isa run --stage distribute --target "<page name>" --rebuild
 ```
 
-It resets every item related to the page, plus any `Distributed`/`Misrouted` item whose
-`route_target` is the page: the relation to the page is removed, status goes back to `Tagged`, and
-`route_target`, `distribute_notes`, `distribute_version` are cleared. Items are reset **before**
-the page content is touched, so a failure partway through never leaves a relation pointing at
-content that's already gone. The page's content region (everything from the first `heading_1`
-onward) is then deleted back to an empty template — dividers and empty paragraphs are kept, and the
-first `heading_1` is re-emptied to restore the build anchor. Like `--apply`'s section replace, it
-refuses, before writing anything, on a page holding content it can't safely show in a review (blocks
-outside headings/paragraphs/bullets/dividers, or anything with children).
+It trashes every block that is provably ISA's (with its children), cuts a block ISA merged onto
+back to your own words (using the recorded prefix length), and trashes a heading only when this
+removal left it empty. Every other block stays. Items related to the page, or `Distributed` onto
+it, go back to `Routed` with their `route_target` kept and the distribute notes cleared; an item
+in any other status loses only its relation. An item whose link sits in a block of yours with no
+recorded prefix stays related and `Distributed` — that block stays too. Items are reset **before**
+the page is touched, then the page is re-read and the removal re-checked against your blocks; a
+page that changed meanwhile is refused. Trashed blocks are restorable from Notion's trash.
 
-`--rebuild` shares the apply confirmation flow (**Rebuild** / **Cancel**, `--yes` to skip, refuses
-non-interactively), is mutually exclusive with `--apply`, is idempotent, and clears the page's
-staging directory.
+`--rebuild` shows a preview and the confirmation (**Rebuild** / **Cancel**, `--yes` to skip,
+refused non-interactively), is mutually exclusive with `--apply` and `--tables`, is idempotent,
+and clears the page's staging directory. After it, run the stage and `--apply` to refile.
 
 Requires `NOTION_KNOWLEDGE_DATABASE_ID` set in `.env` (see [Setup](#setup)).
 
