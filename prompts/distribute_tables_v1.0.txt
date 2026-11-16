@@ -12,7 +12,9 @@ WHEN A TABLE
 - Bullets stay for how-tos, which have their own steps and caveats.
 - An entry becomes a row only if every fact it carries fits the columns. If one would be lost,
   leave that entry as a bullet.
-- Convert only entries that already carry an id and are not marked `(yours)`.
+- Convert only entries that already carry an id and are not marked `(yours)`. Convert the
+  top-level entry, the one with the item's link on its first line; its sub-points fold into the
+  row, so never name a sub-point (How, Why, Steps and the like) as `from`.
 - IG link is the last column. Name it the last column; its cell is written for you from the
   item, so give every column but the last for each row (or all of them, the last is replaced).
 - Put the table under the heading that owns the subject: `under` is that heading's id, `after`

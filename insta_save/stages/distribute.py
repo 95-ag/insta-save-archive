@@ -149,6 +149,7 @@ _STAGED_FILES = (
     "proposal.json",
     "diff.txt",
     "rebuild-links.json",
+    "failed-reply.txt",
 )
 
 
@@ -230,15 +231,20 @@ def _tree_numbering_hint(nodes) -> str:
     )
 
 
-def _fill_call(prompt, model, *, call, sleep, label, check):
+def _fill_call(prompt, model, *, call, sleep, label, check, keep=None):
     """One model call, parsed and validated by `check`. Retries transient failures AND a reply
     that is malformed or breaks a guard (claude-p is non-deterministic and usually succeeds on
-    retry). A terminal error — auth expiry, usage limit — raises immediately."""
+    retry). A terminal error — auth expiry, usage limit — raises immediately. `keep` is a path
+    that receives the latest reply that failed, so a refusal can be diagnosed afterwards."""
     last = None
     for attempt in range(1, _FILL_ATTEMPTS + 1):
+        reply = None
         try:
-            return check(call(prompt, model))
+            reply = call(prompt, model)
+            return check(reply)
         except Exception as exc:  # noqa: BLE001 — classify, then retry or stop
+            if keep is not None and reply is not None:
+                keep.write_text(reply, encoding="utf-8")
             if is_terminal_error(exc):
                 raise TerminalBackendError(
                     f"claude-p hit a terminal error during distribute ({label}): {exc}"
@@ -419,7 +425,13 @@ def fill(
 
         try:
             new_ops, new_skipped, running = _fill_call(
-                prompt, model, call=call, sleep=sleep, label=label, check=check
+                prompt,
+                model,
+                call=call,
+                sleep=sleep,
+                label=label,
+                check=check,
+                keep=d / "failed-reply.txt",
             )
         except RuntimeError as exc:
             # A chunk that exhausts its retries must not discard the chunks that succeeded: its
@@ -470,6 +482,7 @@ def fill(
                 sleep=sleep,
                 label=f"{target} table pass",
                 check=check_tables,
+                keep=d / "failed-reply.txt",
             )
         except RuntimeError as exc:
             if tables_only or not chunks_done:

@@ -541,3 +541,9 @@ def test_a_level_one_heading_holding_only_an_empty_subheading_is_refused():
 
 def test_an_existing_empty_heading_is_not_this_checks_business():
     assert _placed_problems([_entry_op()]) == []
+
+
+def test_parse_tables_refuses_a_sub_point_that_carries_no_item_link():
+    reply = _table_reply(["Site", "3 coats"]).replace('"e1"', '"e1c"')
+    with pytest.raises(ValueError, match="e1c.*no item link"):
+        kb_ops.parse_tables(reply, tree=_entry_tree(), widen_tables=set())

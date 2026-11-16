@@ -568,6 +568,29 @@ def test_placement_prompt_carries_the_heading_level_rule():
     assert "a heading with nothing under it is refused" in flat
 
 
+def test_table_prompt_tells_the_model_to_convert_the_top_level_entry():
+    flat = " ".join(TABLES.split())
+    assert "Convert the top-level entry" in flat and "its sub-points fold into the row" in flat
+
+
+def test_fill_call_keeps_the_last_reply_when_every_attempt_fails(tmp_path):
+    def refuse(text):
+        raise ValueError("bad reply")
+
+    kept = tmp_path / "failed-reply.txt"
+    with pytest.raises(RuntimeError, match="failed after"):
+        dist._fill_call(
+            "prompt",
+            "model",
+            call=lambda prompt, model: "THE RAW REPLY",
+            sleep=lambda seconds: None,
+            label="x",
+            check=refuse,
+            keep=kept,
+        )
+    assert kept.read_text(encoding="utf-8") == "THE RAW REPLY"
+
+
 def test_template_substitution_is_one_pass():
     out = dist._fill_template("{page} then {items}", {"page": "{items}", "items": "X"})
     assert out == "{items} then X"

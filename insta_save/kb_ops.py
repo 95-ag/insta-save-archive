@@ -223,6 +223,11 @@ def parse_tables(text: str, *, tree: list, widen_tables: set) -> dict:
             raise ValueError(f"unknown block {entry_id!r} in 'from'")
         if node.provenance != "isa" or node.type != "bulleted_list_item":
             raise ValueError(f"block {entry_id!r} is not ISA's entry")
+        if not item_links(node):
+            raise ValueError(
+                f"block {entry_id!r} has no item link: it is a sub-point, so convert the "
+                "top-level entry that holds it"
+            )
         if entry_id in used:
             raise ValueError(f"entry {entry_id!r} is converted more than once")
         used.add(entry_id)
