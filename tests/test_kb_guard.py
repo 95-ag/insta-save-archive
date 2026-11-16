@@ -392,3 +392,13 @@ def test_ungrounded_flags_invented_url():
     source = "title summary https://instagram.com/reel/A/ 3 steps"
     assert kb_guard.ungrounded("see https://made.up/x for 3 steps", source) == {"https://made.up/x"}
     assert kb_guard.ungrounded("3 steps", source) == set()
+
+
+def test_a_ratio_restating_two_source_percentages_is_grounded():
+    source = "Cream is 30% water: 70% paint; milk is 50% water: 50% paint"
+    assert kb_guard.ungrounded("Mix cream at 30:70 and milk at 50:50", source) == set()
+
+
+def test_a_ratio_with_a_number_the_source_never_states_is_still_flagged():
+    source = "Cream is 30% water: 70% paint"
+    assert kb_guard.ungrounded("Mix cream at 30:80", source) == {"30:80"}

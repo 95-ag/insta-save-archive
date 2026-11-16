@@ -226,4 +226,13 @@ def fact_loss(old: Node, new_texts: list) -> set:
 def ungrounded(text: str, source: str) -> set:
     """Numbers and URLs in `text` that the source never states — invented detail."""
     urls, numbers, _, _ = _scan(text)
-    return {t for t in urls | numbers if not _present(t, source)}
+    return {t for t in urls | numbers if not _stated(t, source)}
+
+
+def _stated(token: str, source: str) -> bool:
+    """A source can give a ratio as two percentages ("30% water: 70% paint") that an entry
+    restates as `30:70`; such a ratio counts as stated when every number in it is."""
+    if _present(token, source):
+        return True
+    parts = token.split(":")
+    return len(parts) > 1 and all(p and p[0].isdigit() and _present(p, source) for p in parts)
