@@ -526,6 +526,15 @@ def test_prompt_files_carry_every_slot_and_rule():
     assert "IG link is the last column" in TABLES
 
 
+def test_placement_prompt_carries_the_no_overlap_and_small_group_rules():
+    flat = " ".join(PLACEMENT.split())
+    assert "HEADINGS THAT DO NOT OVERLAP" in flat
+    assert "Use one axis where the content lets you" in flat
+    assert "each item has one obvious home" in flat
+    assert "the one doing the structural work" in flat
+    assert "KEEP GROUPS SMALL" in flat and "split it on the same axis into level-3 headings" in flat
+
+
 def test_template_substitution_is_one_pass():
     out = dist._fill_template("{page} then {items}", {"page": "{items}", "items": "X"})
     assert out == "{items} then X"

@@ -41,6 +41,16 @@ PLACING AN ITEM
 - A near-twin with facts of its own gets its own entry beside the existing one.
 - Where a table already holds items of this kind, add the item as a row (`add_row`) in that table
   rather than as a bullet.
+- HEADINGS THAT DO NOT OVERLAP. Group by whatever axis this page's own content and boundary
+  allow (a material, a tool, a stage, a topic): follow the axis the existing headings already use,
+  or pick the one that fits the items when there is none. Use one axis where the content lets you;
+  where it does not, the headings must still be distinct enough that each item has one obvious
+  home, and a purpose or audience heading (`decor`, `for kids`, `ideas`) is never set beside
+  headings of another kind that could also hold the same item. Put an item under the main thing
+  it names, or, when it names several, the one doing the structural work. The reader must be able
+  to say where a new item goes without weighing two headings.
+- KEEP GROUPS SMALL. About ten entries to a heading is the most: when a heading would pass that,
+  split it on the same axis into level-3 headings under it instead of adding more.
 - Add a heading (`add_heading`, level 1–3, text in the page's own numbering style) only where no
   existing heading owns the subject. Give it a `ref` to put entries under it in the same reply. Never
   copy an existing heading, and never leave a heading with nothing under it.
