@@ -710,8 +710,10 @@ TO_TABLE = {
 }
 
 
-def _stage_proposal(tmp_path, *, ops, items, skipped=(), tables=None, page_items=(OLD_ITEM,)):
-    env, d = _stage(tmp_path, items=items, page_items=page_items)
+def _stage_proposal(
+    tmp_path, *, ops, items, skipped=(), tables=None, page_items=(OLD_ITEM,), blocks=None
+):
+    env, d = _stage(tmp_path, items=items, blocks=blocks, page_items=page_items)
     proposal = {
         "ops": ops,
         "skipped": list(skipped),
@@ -758,6 +760,53 @@ def test_apply_appends_then_verifies_then_trashes(tmp_path, monkeypatch):
         "bulleted_list_item",
         "table",
     ]
+
+
+def _anchor_page(*, under_anchor=False):
+    blocks = [
+        _tblock("a0", "heading_1", []),
+        _tblock("h1", "heading_1", [_span("Workouts")]),
+        _tblock("u1", "bulleted_list_item", [_span("my own tip")]),
+        _tblock("e1", "bulleted_list_item", [_span("Old entry "), _span("t-old", FOLDED)]),
+    ]
+    if under_anchor:
+        blocks.insert(1, _tblock("x1", "bulleted_list_item", [_span("note under the anchor")]))
+    return blocks
+
+
+def _apply_on(tmp_path, monkeypatch, blocks):
+    env, _ = _stage_proposal(
+        tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)], tables=TO_TABLE, blocks=blocks
+    )
+    live = _Live(blocks)
+    live.install(monkeypatch)
+    _apply(env)
+    return live
+
+
+def test_apply_trashes_an_empty_template_heading_followed_by_another_h1(tmp_path, monkeypatch):
+    live = _apply_on(tmp_path, monkeypatch, _anchor_page())
+    assert set(live.trashed) == {"e1", "a0"}
+    assert live.blocks[0]["id"] == "h1"
+
+
+def test_apply_keeps_an_empty_template_heading_with_a_block_under_it(tmp_path, monkeypatch):
+    live = _apply_on(tmp_path, monkeypatch, _anchor_page(under_anchor=True))
+    assert live.trashed == ["e1"] and live.blocks[0]["id"] == "a0"
+
+
+def test_apply_keeps_a_template_heading_that_has_text(tmp_path, monkeypatch):
+    blocks = _anchor_page()
+    blocks[0] = _tblock("a0", "heading_1", [_span("Notes")])
+    live = _apply_on(tmp_path, monkeypatch, blocks)
+    assert live.trashed == ["e1"]
+
+
+def test_apply_keeps_an_empty_template_heading_when_no_h1_follows(tmp_path, monkeypatch):
+    blocks = _anchor_page()
+    blocks[1] = _tblock("h1", "heading_2", [_span("Workouts")])
+    live = _apply_on(tmp_path, monkeypatch, blocks)
+    assert live.trashed == ["e1"]
 
 
 def test_apply_stops_before_trash_on_verify_mismatch(tmp_path, monkeypatch):

@@ -720,6 +720,23 @@ def _live_region(env, page_id) -> list:
     return content_region(build_tree(get_blocks_deep(env, page_id)))
 
 
+def _unused_template_anchor(region):
+    """Id of the template's empty content-anchor heading when the filled page leads with its own
+    level-1 heading, so nothing hangs under the anchor. Rebuild keeps it: a rebuilt page may have
+    no heading of its own left."""
+    if len(region) < 2:
+        return None
+    first, second = region[0], region[1]
+    if (
+        first.type == "heading_1"
+        and not kb_tree.plain_text(first).strip()
+        and not first.children
+        and second.type == "heading_1"
+    ):
+        return first.id
+    return None
+
+
 def apply(env, *, target, version) -> dict:
     """Write the reviewed proposal to the page, then the item state.
 
@@ -762,11 +779,15 @@ def apply(env, *, target, version) -> dict:
             f"distribute.apply: {target!r} changed since prepare — re-run prepare to restage"
         )
 
+    unused_anchor = _unused_template_anchor(live)
+    gone = set(removals) | ({unused_anchor} if unused_anchor else set())
     present = set(kb_guard._index(live))
-    still_there = [i for i in removals if i in present]
+    still_there = [i for i in removals if i in present] + (
+        [unused_anchor] if unused_anchor in present else []
+    )
     if still_there:
         trash_blocks(env, still_there)
-    counts = _write_items(env, page_id, staged, _without(live, set(removals)), version)
+    counts = _write_items(env, page_id, staged, _without(live, gone), version)
     counts["inbox_added"] = bool(counts["placed"]) and add_page_action(env, page_id, "inbox")
     for name in _STAGED_FILES:
         (staged.dir / name).unlink(missing_ok=True)
