@@ -33,7 +33,7 @@ from insta_save.adapters.notion import (
     write_distributed,
 )
 from insta_save.backends import claude_p
-from insta_save.backends.base import TerminalBackendError, is_terminal_error
+from insta_save.helpers.model_call import call_checked
 from insta_save.kb_guard import load_user_blocks
 from insta_save.kb_tree import build_tree, classify, content_region, tree_from_json, tree_to_json
 
@@ -172,8 +172,6 @@ def _clear_staging(env, target) -> None:
         (d / name).unlink(missing_ok=True)
 
 
-_FILL_ATTEMPTS = 3  # 1 initial + 2 retries for a transient or malformed reply
-_RETRY_BACKOFF_S = 2.0
 _SLOT = re.compile(r"\{(page_name|boundary|numbering|page|items|widen_tables)\}")
 
 
@@ -229,37 +227,6 @@ def _tree_numbering_hint(nodes) -> str:
         f"this page numbers its headings — mirror the same scheme; "
         f"the next top-level number is {max(numbers) + 1}"
     )
-
-
-def _fill_call(prompt, model, *, call, sleep, label, check, keep=None):
-    """One model call, parsed and validated by `check`. Retries transient failures AND a reply
-    that is malformed or breaks a guard (claude-p is non-deterministic and usually succeeds on
-    retry). A terminal error — auth expiry, usage limit — raises immediately. `keep` is a path
-    that receives the latest reply that failed, so a refusal can be diagnosed afterwards."""
-    last = None
-    for attempt in range(1, _FILL_ATTEMPTS + 1):
-        reply = None
-        try:
-            reply = call(prompt, model)
-            return check(reply)
-        except Exception as exc:  # noqa: BLE001 — classify, then retry or stop
-            if keep is not None and reply is not None:
-                keep.write_text(reply, encoding="utf-8")
-            if is_terminal_error(exc):
-                raise TerminalBackendError(
-                    f"claude-p hit a terminal error during distribute ({label}): {exc}"
-                ) from exc
-            last = exc
-            log.warning(
-                "distribute.fill: attempt %d/%d failed for %s — %s",
-                attempt,
-                _FILL_ATTEMPTS,
-                label,
-                exc,
-            )
-            if attempt < _FILL_ATTEMPTS:
-                sleep(_RETRY_BACKOFF_S * attempt)
-    raise RuntimeError(f"distribute.fill: {label} failed after {_FILL_ATTEMPTS} attempts: {last}")
 
 
 def prepare(
@@ -424,12 +391,12 @@ def fill(
             return new_ops, new_skipped, after
 
         try:
-            new_ops, new_skipped, running = _fill_call(
+            new_ops, new_skipped, running = call_checked(
                 prompt,
                 model,
                 call=call,
                 sleep=sleep,
-                label=label,
+                label=f"distribute.fill: {label}",
                 check=check,
                 keep=d / "failed-reply.txt",
             )
@@ -475,12 +442,12 @@ def fill(
             return parsed, after
 
         try:
-            tables, running = _fill_call(
+            tables, running = call_checked(
                 prompt,
                 model,
                 call=call,
                 sleep=sleep,
-                label=f"{target} table pass",
+                label=f"distribute.fill: {target} table pass",
                 check=check_tables,
                 keep=d / "failed-reply.txt",
             )
