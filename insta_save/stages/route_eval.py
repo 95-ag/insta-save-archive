@@ -16,7 +16,8 @@ from typing import Literal
 NOT_BOUNDARY_TARGETS = frozenset({"Intelligence Database", "My recipes"})
 
 # The nine AI items hand-placed in S6, which the design names as the router's test cases.
-AI_ITEM_PREFIXES = (
+# Each is the LAST 12 characters of the item's page id (the design calls them prefixes).
+AI_ITEM_SUFFIXES = (
     "f515da00f9f5",
     "de8bf0c06db7",
     "e7c7b6d4cd48",
@@ -114,7 +115,7 @@ def key_report(key: list[KeyItem]) -> list[str]:
         f"  {n:4d}  {page}" for page, n in sorted(per_page.items(), key=lambda t: (-t[1], t[0]))
     ]
     lines.append("AI test items in the answer set:")
-    for prefix in AI_ITEM_PREFIXES:
-        found = any(i.startswith(prefix) for i in ids)
-        lines.append(f"  {prefix}  {'yes' if found else 'NO'}")
+    for suffix in AI_ITEM_SUFFIXES:
+        found = any(i.endswith(suffix) for i in ids)
+        lines.append(f"  {suffix}  {'yes' if found else 'NO'}")
     return lines

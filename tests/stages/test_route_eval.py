@@ -107,3 +107,11 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
     assert "answers: 1" in out and "Page A" in out
     with pytest.raises(SystemExit):
         isa.main(["run", "--stage", "route", "--build-key"])
+
+
+def test_key_report_finds_ai_items_by_page_id_suffix():
+    suffix = route_eval.AI_ITEM_SUFFIXES[0]
+    hit = _build([_item(f"38455afd-7055-810e-9b86-{suffix}", kb=["kp-b"])])
+    lines = route_eval.key_report(hit)
+    assert f"  {suffix}  yes" in lines
+    assert f"  {route_eval.AI_ITEM_SUFFIXES[1]}  NO" in lines
