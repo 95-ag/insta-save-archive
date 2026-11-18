@@ -106,3 +106,28 @@ def test_shipped_prompt_has_the_slots():
     text = Path("prompts/route_boundary_v1.0.txt").read_text(encoding="utf-8")
     assert "{pages}" in text and "{items}" in text
     assert rb.render_prompt([_item("i1")], {"i1": "Page A"}, [PAGES[0]]).count("{pages}") == 0
+
+
+def test_damaged_reason_does_not_cost_the_decision():
+    reply = '{"id": "i1", "page": "Page B", "reason": "it says "quoted" and then is cut off'
+    out, _ = _run([_item("i1")], {"i1": "Page A"}, [reply])
+    assert out["i1"].target == "Page B" and out["i1"].reason is None
+
+
+def test_damaged_line_without_an_id_is_still_rejected():
+    with pytest.raises(RuntimeError, match="failed after 3 attempts"):
+        _run([_item("i1")], {"i1": "Page A"}, ['{"page": "Page B", "reason": "cut off'])
+
+
+def test_damaged_line_naming_an_unknown_page_is_still_rejected():
+    with pytest.raises(RuntimeError, match="failed after 3 attempts"):
+        _run([_item("i1")], {"i1": "Page A"}, ['{"id": "i1", "page": "Nowhere", "reason": "cut'])
+
+
+def test_failed_reply_is_kept_for_diagnosis(tmp_path):
+    kept = tmp_path / "failed-reply.txt"
+    with pytest.raises(RuntimeError):
+        rb.check_boundaries([_item("i1")], {"i1": "Page A"}, PAGES, refuse=REFUSE, model="m",
+                            call=lambda p, m: "not json at all", sleep=lambda s: None,
+                            keep=kept)
+    assert kept.read_text(encoding="utf-8") == "not json at all"

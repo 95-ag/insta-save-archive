@@ -667,6 +667,7 @@ def _boundary(monkeypatch, decisions, *, calls=None):
 
     monkeypatch.setattr(route, "check_boundaries", fake)
     monkeypatch.setattr(route, "query_knowledge_boundaries", lambda env: ["pages"])
+    monkeypatch.setattr(route, "_failed_reply_path", lambda env: None)
 
 
 def _dec(pid, target, changed=True, reason="r"):
@@ -726,6 +727,7 @@ def test_terminal_error_writes_nothing(monkeypatch):
     monkeypatch.setattr(route, "write_route",
                         lambda *a: (_ for _ in ()).throw(AssertionError("wrote")))
     monkeypatch.setattr(route, "query_knowledge_boundaries", lambda env: [])
+    monkeypatch.setattr(route, "_failed_reply_path", lambda env: None)
 
     def boom(*a, **k):
         raise TerminalBackendError("usage limit")

@@ -15,6 +15,8 @@ from insta_save.helpers.model_call import call_checked
 
 PROMPT_PATH = Path("prompts/route_boundary_v1.0.txt")
 _SLOT = re.compile(r"\{(pages|items)\}")
+_ID = re.compile(r'"id"\s*:\s*"([^"]+)"')
+_PAGE = re.compile(r'"page"\s*:\s*(null|"((?:[^"\\]|\\.)*)")')
 _SUMMARY_CAP = 800  # keeps a 25-item batch well inside one call
 
 
@@ -58,13 +60,24 @@ def render_prompt(items, proposals, candidates) -> str:
     return _SLOT.sub(lambda m: values[m.group(1)], template)
 
 
+def _salvage(line: str) -> dict:
+    """The decision on a line whose free-text reason broke the JSON. The id and page are what a
+    write needs; the reason is only a note, so losing it costs nothing. A line with no readable id
+    and page is still an error, so a guess is never written."""
+    id_match, page_match = _ID.search(line), _PAGE.search(line)
+    if not id_match or not page_match:
+        raise ValueError("a reply line is not valid JSON and holds no readable id and page")
+    page = None if page_match.group(1) == "null" else page_match.group(2)
+    return {"id": id_match.group(1), "page": page, "reason": None}
+
+
 def parse_decisions(reply: str, ids, candidates) -> dict[str, tuple[str | None, str | None]]:
     """Validate a JSON-Lines reply against the batch. Any bad line, unknown or refused page,
     unknown id, missing id or duplicated id raises ValueError, so the caller retries rather
     than writing a guess."""
     objects, bad_lines = parse_results_jsonl(reply)
-    if bad_lines:
-        raise ValueError(f"{len(bad_lines)} reply line(s) are not valid JSON")
+    for line in bad_lines:
+        objects.append(_salvage(line))
     wanted, names, found = set(ids), set(candidates), {}
     for obj in objects:
         item_id, page = obj.get("id"), obj.get("page")
@@ -91,6 +104,7 @@ def check_boundaries(
     call=claude_p.consolidate,
     sleep=time.sleep,
     batch_size: int = 25,
+    keep: Path | None = None,
 ) -> dict[str, Decision]:
     """Decide each item's page. A proposal that is not a candidate (no boundary, refused, or
     another stage's destination) stands untouched with no call; every other item — proposal a
@@ -115,6 +129,7 @@ def check_boundaries(
             sleep=sleep,
             label=f"route.boundary batch {start // batch_size + 1}",
             check=lambda reply, ids=ids: parse_decisions(reply, ids, names),
+            keep=keep,
         )
         for item_id, (target, reason) in found.items():
             decisions[item_id] = Decision(item_id, target, target != proposals.get(item_id), reason)

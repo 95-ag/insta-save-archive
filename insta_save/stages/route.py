@@ -4,6 +4,7 @@ Missing/empty routes.json => routing disabled (every item stays Tagged).
 summary/externals untouched."""
 
 import logging
+from pathlib import Path
 
 from insta_save.adapters.notion import (
     get_item_status,
@@ -42,6 +43,12 @@ def _check_enabled(run_cfg) -> bool:
     return run_cfg is not None and run_cfg.route.boundary_check
 
 
+def _failed_reply_path(env) -> Path:
+    path = Path(env.data_dir) / "route-eval" / "failed-reply.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def _boundary_decisions(env, items, routes, collections_cfg, run_cfg) -> dict:
     """One boundary check over the run's selected items, before any write. Tags are the
     proposals; the check keeps a proposal its page's boundary accepts and moves the rest."""
@@ -61,6 +68,7 @@ def _boundary_decisions(env, items, routes, collections_cfg, run_cfg) -> dict:
         refuse=set(run_cfg.distribute.refuse_pages),
         model=run_cfg.route.model,
         batch_size=run_cfg.route.batch_size,
+        keep=_failed_reply_path(env),
     )
 
 
