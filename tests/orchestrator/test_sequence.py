@@ -755,3 +755,14 @@ def test_a_route_group_that_routes_something_is_neither_unmapped_nor_skipped(mon
     plan, calls = _loop_with_route_result(monkeypatch, {"routed": 3, "unrouted": 2, "failed": 0})
     assert plan.unmapped == []
     assert [s["group"] for s in plan.skipped] == ["GroupOne"]
+
+
+def test_sequencer_passes_run_cfg_to_route(monkeypatch):
+    cfg = _collections_cfg("G", "uncategorized")
+    _patch(monkeypatch, [_page("Tagged", ["G"])])
+    calls = _patch_stages(monkeypatch)
+    run_cfg = SimpleNamespace(extract=None, output_language="english")
+    step = SimpleNamespace(action="route", group="G", count=1)
+    sequence._execute_step(None, run_cfg, cfg, _fake_vocab(), _backend(automated=True),
+                           Routes(), step, None)
+    assert calls["route"][0]["run_cfg"] is run_cfg

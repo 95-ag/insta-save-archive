@@ -126,8 +126,22 @@ def _decided_by_line(decided: dict) -> str:
     """Render the "how was the route decided" breakdown shared by the route and reroute
     summaries: how many items' destinations were actually changed by the item's primary
     topic versus decided by plain by_tag/collection/group order (review fix round 1)."""
-    return (f"  decided by primary topic: {decided.get('primary', 0)}, "
-            f"by rule order: {decided.get('order', 0)}")
+    line = (
+        f"  decided by primary topic: {decided.get('primary', 0)}, "
+        f"by rule order: {decided.get('order', 0)}"
+    )
+    if "boundary" in decided:
+        line += f", by boundary: {decided['boundary']}"
+    return line
+
+
+def _boundary_change_lines(changes: list[dict]) -> list[str]:
+    """One line per item the boundary check sent somewhere other than the tags did."""
+    return [
+        f"  {c['title'] or c['source_id']}: {c['from_target'] or '(none)'} → "
+        f"{c['to_target'] or 'stays Tagged'} — {c['reason']}"
+        for c in changes
+    ]
 
 
 def _build_route_key(env, collections_cfg) -> list[str]:
@@ -169,7 +183,7 @@ def _evaluate_route_key(env, run_cfg) -> list[str]:
         proposals,
         query_knowledge_boundaries(env),
         refuse=set(run_cfg.distribute.refuse_pages),
-        model=run_cfg.distribute.model,
+        model=run_cfg.route.model,
     )
     report = route_eval.score(key, decisions)
     out = Path(env.data_dir) / "route-eval" / f"{datetime.now():%Y%m%d-%H%M}.json"
@@ -597,13 +611,17 @@ def dispatch_run(args) -> None:
                 r = run_reroute_stage(env, routes, collections_cfg, progress,
                                       limit=args.limit, group=args.group,
                                       source_id=args.source_id, dry_run=args.dry_run,
+                                      run_cfg=_guard(_load_run),
                                       write_delay=0 if args.dry_run else env.notion_write_delay)
             print(_format_reroute_summary(r, args.dry_run))
+            for line in _boundary_change_lines(r.get("boundary_changes", [])):
+                print(line)
             return
         with StageProgress("Route") as progress:
             r = run_route_stage(env, routes, collections_cfg, progress,
                                 limit=args.limit, group=args.group,
                                 source_id=args.source_id, dry_run=args.dry_run,
+                                run_cfg=_guard(_load_run),
                                 write_delay=0 if args.dry_run else env.notion_write_delay)
         print(f"Route: {r.get('routed', 0)} → Routed, {r.get('unrouted', 0)} left Tagged "
               f"(no mapping){' (dry-run)' if args.dry_run else ''}.")
@@ -611,6 +629,8 @@ def dispatch_run(args) -> None:
         # test_route_summary_omits_the_decided_by_breakdown_when_nothing_routed.
         if r.get("routed", 0):
             print(_decided_by_line(r.get("decided_by", {})))
+        for line in _boundary_change_lines(r.get("boundary_changes", [])):
+            print(line)
         return
 
     if args.stage == "distribute":

@@ -109,3 +109,15 @@ def test_distribute_reads_refuse_pages_and_widen_tables(tmp_path):
     cfg = runcfg.load_run_config(_write(tmp_path, {"mode": "incremental", **body}))
     assert cfg.distribute.refuse_pages == ("Own Notes",)
     assert cfg.distribute.widen_tables == ("blk1",)
+
+
+def test_route_section_defaults_off(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
+    assert cfg.route == runcfg.RouteConfig(
+        boundary_check=False, model="claude-opus", batch_size=25)
+
+
+def test_route_section_reads_its_own_values(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {
+        "route": {"boundary_check": True, "model": "m2", "batch_size": 10}}))
+    assert cfg.route == runcfg.RouteConfig(True, "m2", 10)

@@ -383,6 +383,7 @@ def _route_common(monkeypatch):
     import insta_save.stages.route as route_mod
     monkeypatch.setattr(isa, "_load_env", lambda: type("E", (), {"notion_write_delay": 0.4})())
     monkeypatch.setattr(isa, "_load_collections", lambda: "COLS")
+    monkeypatch.setattr(isa, "_load_run", lambda: None)  # route reads run.json for the flag
     monkeypatch.setattr(isa, "ensure_schema", lambda env: None)
     monkeypatch.setattr(isa, "setup_logging", lambda name: "logpath")
     monkeypatch.setattr(isa, "StageProgress", lambda title: _FakeProgress2())
@@ -395,7 +396,7 @@ def _route_common(monkeypatch):
 def test_route_dispatches_with_group(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None, run_cfg=None,
                         dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"limit": limit, "group": group, "dry_run": dry_run}
         return {"routed": 3, "unrouted": 1, "failed": 0}
@@ -413,7 +414,7 @@ def test_route_passes_source_id(monkeypatch):
     calls = {}
 
     def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None,
-                        source_id=None, dry_run=False, write_delay=0.0):
+                        source_id=None, run_cfg=None, dry_run=False, write_delay=0.0):
         calls["source_id"] = source_id
         return {"routed": 1, "unrouted": 0, "failed": 0}
 
@@ -426,7 +427,7 @@ def test_route_passes_source_id(monkeypatch):
 def test_route_dispatches_dry_run(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None, run_cfg=None,
                         dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"limit": limit, "group": group, "dry_run": dry_run}
         return {"routed": 0, "unrouted": 2, "failed": 0}
@@ -444,7 +445,7 @@ def test_route_reroute_dispatches_to_reroute_stage_not_route_stage(monkeypatch, 
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("wrong stage fn")))
     calls = {}
 
-    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
+    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None, run_cfg=None,
                           dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"limit": limit, "group": group, "dry_run": dry_run}
         return {"rerouted": 2, "unrouted": 1, "unchanged": 3, "failed": 0,
@@ -510,7 +511,7 @@ def test_route_reroute_dry_run_marks_summary(monkeypatch, capsys):
     route_mod = _route_common(monkeypatch)
     calls = {}
 
-    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
+    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None, run_cfg=None,
                           dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"dry_run": dry_run}
         return {"rerouted": 0, "unrouted": 0, "unchanged": 0, "failed": 0, "moves": {}}
@@ -1104,7 +1105,7 @@ def test_route_dry_run_forces_write_delay_zero(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
 
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None, run_cfg=None,
                         dry_run=False, write_delay=0.0):
         calls["write_delay"] = write_delay
         return {"routed": 0, "unrouted": 1, "failed": 0}
@@ -1122,7 +1123,7 @@ def test_route_non_dry_forwards_notion_write_delay(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
 
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None, run_cfg=None,
                         dry_run=False, write_delay=0.0):
         calls["write_delay"] = write_delay
         return {"routed": 2, "unrouted": 0, "failed": 0}
@@ -2027,3 +2028,20 @@ def test_enrich_prepare_defaults_to_text_lane(monkeypatch, capsys):
     isa_mod.dispatch_run(args)
     assert captured["kinds"] == {"Reel", "IGTV"}
     assert "lane=text" in capsys.readouterr().out
+
+
+def test_route_prints_boundary_moves_and_the_boundary_count(monkeypatch, capsys):
+    route_mod = _route_common(monkeypatch)
+    monkeypatch.setattr(route_mod, "run_route_stage", lambda *a, **k: {
+        "routed": 1, "unrouted": 1, "failed": 0,
+        "decided_by": {"primary": 0, "order": 0, "boundary": 1},
+        "boundary_changes": [
+            {"title": "A post", "source_id": "s1", "from_target": "Page A",
+             "to_target": "Page B", "reason": "B owns it"},
+            {"title": None, "source_id": "s2", "from_target": "Page A",
+             "to_target": None, "reason": "no page owns it"}]})
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "route", "--dry-run"]))
+    out = capsys.readouterr().out
+    assert "by boundary: 1" in out
+    assert "A post: Page A → Page B — B owns it" in out
+    assert "s2: Page A → stays Tagged — no page owns it" in out

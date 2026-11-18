@@ -366,7 +366,8 @@ def _execute_step(env, run_cfg, collections_cfg, vocab, backend, routes,
         write_delay = getattr(env, "notion_write_delay", 0.0)
         with pf(f"Route · {step.group}") as progress:
             return run_route_stage(env, routes, collections_cfg, progress,
-                                   group=step.group, write_delay=write_delay)
+                                   group=step.group, write_delay=write_delay,
+                                   run_cfg=run_cfg)
     return None
 
 

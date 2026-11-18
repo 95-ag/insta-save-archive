@@ -177,7 +177,8 @@ def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path,
 
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
     run_cfg = types.SimpleNamespace(
-        distribute=types.SimpleNamespace(model="mdl", refuse_pages=("Mine",)))
+        distribute=types.SimpleNamespace(refuse_pages=("Mine",)),
+        route=types.SimpleNamespace(model="mdl"))
     monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
     monkeypatch.setattr(isa, "_load_collections", lambda: None)
     monkeypatch.setattr(isa, "ensure_schema",

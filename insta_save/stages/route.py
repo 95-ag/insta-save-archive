@@ -5,8 +5,14 @@ summary/externals untouched."""
 
 import logging
 
-from insta_save.adapters.notion import get_item_status, write_route, write_unroute
+from insta_save.adapters.notion import (
+    get_item_status,
+    query_knowledge_boundaries,
+    write_route,
+    write_unroute,
+)
 from insta_save.orchestrator.runner import run_priority_stage
+from insta_save.stages.route_boundary import check_boundaries
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +38,60 @@ def select_route_items(items, collections_cfg, *, group, source_id) -> list[dict
     return [it for it in items if _in_group(it)]
 
 
+def _check_enabled(run_cfg) -> bool:
+    return run_cfg is not None and run_cfg.route.boundary_check
+
+
+def _boundary_decisions(env, items, routes, collections_cfg, run_cfg) -> dict:
+    """One boundary check over the run's selected items, before any write. Tags are the
+    proposals; the check keeps a proposal its page's boundary accepts and moves the rest."""
+    proposals = {
+        it["page_id"]: routes.route_for(
+            it.get("tags", []),
+            it.get("collections", []),
+            [collections_cfg.group_of(c) for c in it.get("collections", [])],
+            primary_topic=it.get("primary_topic"),
+        )
+        for it in items
+    }
+    return check_boundaries(
+        items,
+        proposals,
+        query_knowledge_boundaries(env),
+        refuse=set(run_cfg.distribute.refuse_pages),
+        model=run_cfg.route.model,
+        batch_size=run_cfg.route.batch_size,
+    )
+
+
+def _selector(env, routes, collections_cfg, run_cfg, *, group, source_id, limit, decisions):
+    """The select_fn handed to the runner: choose the run's items, then (flag on) decide all of
+    them in one go so a terminal backend error stops the run before the first write."""
+
+    def select(items):
+        chosen = select_route_items(items, collections_cfg, group=group, source_id=source_id)
+        if _check_enabled(run_cfg):
+            if limit is not None:
+                chosen = chosen[:limit]
+            decisions.update(_boundary_decisions(env, chosen, routes, collections_cfg, run_cfg))
+        return chosen
+
+    return select
+
+
+def _record_change(changes, item, decision, from_target) -> None:
+    if decision is not None and decision.changed:
+        changes.append(
+            {
+                "title": item.get("title"),
+                "source_id": item.get("source_id"),
+                "from_target": from_target,
+                "to_target": decision.target,
+                "reason": decision.reason,
+            }
+        )
+
+
 def _decision_source(routes, tags, collections, groups, primary_topic, target) -> str:
     """Classify how an already-resolved `target` (routes.route_for, primary topic
     included) was decided: "primary" only when the item's primary topic actually
@@ -42,25 +102,36 @@ def _decision_source(routes, tags, collections, groups, primary_topic, target) -
     return "primary" if target != order_target else "order"
 
 
-def _route_item(env, item, routes, collections_cfg, *, dry_run=False, decided=None) -> str:
+def _route_item(env, item, routes, collections_cfg, *, dry_run=False, decided=None,
+                decisions=None, changes=None) -> str:
     tags, collections = item.get("tags", []), item.get("collections", [])
     groups = [collections_cfg.group_of(c) for c in collections]
     primary_topic = item.get("primary_topic")
     target = routes.route_for(tags, collections, groups, primary_topic=primary_topic)
+    decision = (decisions or {}).get(item["page_id"])
+    if decision is not None:
+        if changes is not None:
+            _record_change(changes, item, decision, target)
+        target = decision.target
     if target is None:
         return "unrouted"
     if not dry_run:
         write_route(env, item["page_id"], target)
     if decided is not None:
-        by = _decision_source(routes, tags, collections, groups, primary_topic, target)
+        if decision is not None and decision.changed:
+            by = "boundary"
+        else:
+            by = _decision_source(routes, tags, collections, groups, primary_topic, target)
         decided[by] = decided.get(by, 0) + 1
     return "routed"
 
 
 def run_route_stage(env, routes, collections_cfg, progress, *, limit=None, group=None,
-                    source_id=None, dry_run=False, write_delay: float = 0.0) -> dict:
+                    source_id=None, dry_run=False, write_delay: float = 0.0,
+                    run_cfg=None) -> dict:
     """Drive routing over Tagged items. Counters: routed / unrouted / failed, plus
-    "decided_by": {"primary": n, "order": n} — how many of the routed items' targets
+    "decided_by": {"primary": n, "order": n} (plus "boundary": n and "boundary_changes", the
+    list of items the boundary check moved, when run_cfg.route.boundary_check is on) — how many of the routed items' targets
     were actually changed by the item's primary topic (differs from the order-only
     answer) versus decided by plain by_tag/collection/group order (review fix round 1;
     same semantics as run_reroute_stage's breakdown).
@@ -69,21 +140,28 @@ def run_route_stage(env, routes, collections_cfg, progress, *, limit=None, group
     (there is nothing to throttle when nothing is written)."""
     effective_delay = 0.0 if dry_run else write_delay
     decided: dict = {"primary": 0, "order": 0}
+    decisions: dict = {}
+    changes: list = []
+    checking = _check_enabled(run_cfg)
+    if checking:
+        decided["boundary"] = 0
     counts = run_priority_stage(
         env, "Tagged",
         lambda e, it, ctx: _route_item(e, it, routes, collections_cfg, dry_run=dry_run,
-                                       decided=decided),
+                                       decided=decided, decisions=decisions, changes=changes),
         progress, limit=limit,
-        select_fn=lambda items: select_route_items(
-            items, collections_cfg, group=group, source_id=source_id),
+        select_fn=_selector(env, routes, collections_cfg, run_cfg, group=group,
+                            source_id=source_id, limit=limit, decisions=decisions),
         stage_key="route", bar_label="Route (Tagged)",
         write_delay=effective_delay, delay_on={"routed"})
     counts["decided_by"] = decided
+    if checking:
+        counts["boundary_changes"] = changes
     return counts
 
 
 def _reroute_item(env, item, routes, collections_cfg, moves: dict, *, decided=None,
-                  dry_run=False) -> str:
+                  dry_run=False, decisions=None, changes=None) -> str:
     """Re-evaluate one already-Routed item's target against the current routes config.
 
     `moves` is a shared (old_target, new_target) -> count accumulator the caller collects
@@ -105,9 +183,22 @@ def _reroute_item(env, item, routes, collections_cfg, moves: dict, *, decided=No
     groups = [collections_cfg.group_of(c) for c in collections]
     primary_topic = item.get("primary_topic")
     target = routes.route_for(tags, collections, groups, primary_topic=primary_topic)
+    decision = (decisions or {}).get(item["page_id"])
+    if decision is not None:
+        target = decision.target
     current = item.get("route_target")
     if target == current and current is not None:
         return "unchanged"
+    if decision is not None and changes is not None:
+        changes.append(
+            {
+                "title": item.get("title"),
+                "source_id": item.get("source_id"),
+                "from_target": current,
+                "to_target": target,
+                "reason": decision.reason,
+            }
+        )
     if target is None:
         if not dry_run:
             write_unroute(env, item["page_id"])
@@ -117,13 +208,18 @@ def _reroute_item(env, item, routes, collections_cfg, moves: dict, *, decided=No
         write_route(env, item["page_id"], target)
     moves[(current, target)] = moves.get((current, target), 0) + 1
     if decided is not None:
-        by = _decision_source(routes, tags, collections, groups, primary_topic, target)
+        if decision is not None and decision.target != routes.route_for(
+            tags, collections, groups, primary_topic=primary_topic
+        ):
+            by = "boundary"
+        else:
+            by = _decision_source(routes, tags, collections, groups, primary_topic, target)
         decided[by] = decided.get(by, 0) + 1
     return "rerouted"
 
 
 def _reroute_item_guarded(env, item, routes, collections_cfg, moves: dict, *, decided=None,
-                          dry_run=False) -> str:
+                          dry_run=False, decisions=None, changes=None) -> str:
     """The per-item function run_reroute_stage actually drives: same decision as
     _reroute_item, plus a stale-read guard around the real write.
 
@@ -137,18 +233,20 @@ def _reroute_item_guarded(env, item, routes, collections_cfg, moves: dict, *, de
     decision recorded — if the item has already left Routed."""
     if dry_run:
         return _reroute_item(env, item, routes, collections_cfg, moves, decided=decided,
-                             dry_run=True)
-    preview = _reroute_item(env, item, routes, collections_cfg, {}, dry_run=True)
+                             dry_run=True, decisions=decisions, changes=changes)
+    preview = _reroute_item(env, item, routes, collections_cfg, {}, dry_run=True,
+                            decisions=decisions)
     if preview == "unchanged":
         return "unchanged"
     if get_item_status(env, item["page_id"]) != "Routed":
         return "skipped_stale"
     return _reroute_item(env, item, routes, collections_cfg, moves, decided=decided,
-                         dry_run=False)
+                         dry_run=False, decisions=decisions, changes=changes)
 
 
 def run_reroute_stage(env, routes, collections_cfg, progress, *, limit=None, group=None,
-                      source_id=None, dry_run=False, write_delay: float = 0.0) -> dict:
+                      source_id=None, dry_run=False, write_delay: float = 0.0,
+                      run_cfg=None) -> dict:
     """Re-evaluate already-Routed items against routes.json (never Distributed/Misrouted —
     their content already landed on a page; rebuild handles those). Counters: unchanged /
     rerouted / unrouted / skipped_stale / failed, plus "moves": {(old_target, new_target):
@@ -161,15 +259,23 @@ def run_reroute_stage(env, routes, collections_cfg, progress, *, limit=None, gro
     effective_delay = 0.0 if dry_run else write_delay
     moves: dict = {}
     decided: dict = {"primary": 0, "order": 0}
+    decisions: dict = {}
+    changes: list = []
+    checking = _check_enabled(run_cfg)
+    if checking:
+        decided["boundary"] = 0
     counts = run_priority_stage(
         env, "Routed",
         lambda e, it, ctx: _reroute_item_guarded(e, it, routes, collections_cfg, moves,
-                                                 decided=decided, dry_run=dry_run),
+                                                 decided=decided, dry_run=dry_run,
+                                                 decisions=decisions, changes=changes),
         progress, limit=limit,
-        select_fn=lambda items: select_route_items(
-            items, collections_cfg, group=group, source_id=source_id),
+        select_fn=_selector(env, routes, collections_cfg, run_cfg, group=group,
+                            source_id=source_id, limit=limit, decisions=decisions),
         stage_key="reroute", bar_label="Reroute (Routed)",
         write_delay=effective_delay, delay_on={"rerouted", "unrouted"})
     counts["moves"] = moves
     counts["decided_by"] = decided
+    if checking:
+        counts["boundary_changes"] = changes
     return counts

@@ -32,6 +32,14 @@ class DistributeConfig:
 
 
 @dataclass(frozen=True)
+class RouteConfig:
+    # Off until the user turns it on per run: the model check is evaluated, not proven (ARCHITECTURE §7).
+    boundary_check: bool = False
+    model: str = "claude-sonnet"
+    batch_size: int = 25
+
+
+@dataclass(frozen=True)
 class ExtractConfig:
     transcript_model: str
     transcript_vad: bool
@@ -57,6 +65,7 @@ class RunConfig:
     recipe: DistributeConfig = field(
         default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
     )
+    route: RouteConfig = field(default_factory=RouteConfig)
 
 
 def _require(value, valid, label):
@@ -106,6 +115,12 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         backend=_require(rec_raw.get("backend", "claude-p"), VALID_BACKENDS, "recipe.backend"),
         model=rec_raw.get("model", distribute.model),
     )
+    route_raw = data.get("route", {})
+    route = RouteConfig(
+        boundary_check=bool(route_raw.get("boundary_check", False)),
+        model=route_raw.get("model", distribute.model),
+        batch_size=int(route_raw.get("batch_size", 25)),
+    )
     return RunConfig(
         mode=mode,
         enrich=enrich,
@@ -119,4 +134,5 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         output_language=output_language,
         distribute=distribute,
         recipe=recipe,
+        route=route,
     )

@@ -624,3 +624,145 @@ def test_route_stages_select_through_select_route_items_not_runner_group(monkeyp
         picked = seen[status]["select_fn"](
             [_item("s1"), _item("s2", collections=["a-coll"])])
         assert [i["page_id"] for i in picked] == ["s1"]
+
+
+# ---------------------------------------------------------------------------
+# Boundary check wired into route / reroute
+# ---------------------------------------------------------------------------
+
+from types import SimpleNamespace
+
+from insta_save.backends.base import TerminalBackendError
+from insta_save.stages.route_boundary import Decision
+
+
+def _cfg(check=True):
+    return SimpleNamespace(
+        route=SimpleNamespace(boundary_check=check, model="m", batch_size=25),
+        distribute=SimpleNamespace(refuse_pages=("Mine",)),
+    )
+
+
+class _MiniRunner:
+    """Stands in for run_priority_stage: query -> select_fn -> process each item."""
+
+    def __init__(self, items):
+        self.items, self.status, self.events = items, None, []
+
+    def __call__(self, env, status, fn, progress, *, select_fn=None, limit=None, **kw):
+        self.status = status
+        chosen = select_fn(self.items) if select_fn else self.items
+        counts = {}
+        for item in chosen[:limit] if limit is not None else chosen:
+            counter = fn(env, item, None)
+            counts[counter] = counts.get(counter, 0) + 1
+        return counts
+
+
+def _boundary(monkeypatch, decisions, *, calls=None):
+    def fake(items, proposals, pages, **kw):
+        if calls is not None:
+            calls.append((items, proposals, kw))
+        return {i["page_id"]: decisions[i["page_id"]] for i in items}
+
+    monkeypatch.setattr(route, "check_boundaries", fake)
+    monkeypatch.setattr(route, "query_knowledge_boundaries", lambda env: ["pages"])
+
+
+def _dec(pid, target, changed=True, reason="r"):
+    return Decision(pid, target, changed, reason)
+
+
+def test_route_with_check_off_is_unchanged(monkeypatch):
+    runner = _MiniRunner([_item("p1", tags=["tool"])])
+    monkeypatch.setattr(route, "run_priority_stage", runner)
+    monkeypatch.setattr(route, "write_route", lambda *a: None)
+    monkeypatch.setattr(route, "check_boundaries",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    counts = route.run_route_stage(None, Routes(by_tag=[("tool", "T")]), _Cfg(), None,
+                                   run_cfg=_cfg(check=False))
+    assert counts["routed"] == 1 and counts["decided_by"] == {"primary": 0, "order": 1}
+    assert "boundary_changes" not in counts
+
+
+def test_route_writes_the_boundary_target(monkeypatch):
+    written = {}
+    monkeypatch.setattr(route, "run_priority_stage", _MiniRunner([_item("p1", tags=["tool"])]))
+    monkeypatch.setattr(route, "write_route", lambda env, pid, tgt: written.update({pid: tgt}))
+    calls = []
+    _boundary(monkeypatch, {"p1": _dec("p1", "Boundary Page")}, calls=calls)
+    counts = route.run_route_stage(None, Routes(by_tag=[("tool", "T")]), _Cfg(), None,
+                                   run_cfg=_cfg())
+    assert written == {"p1": "Boundary Page"}
+    assert calls[0][1] == {"p1": "T"} and calls[0][2]["refuse"] == {"Mine"}
+    assert counts["decided_by"]["boundary"] == 1
+    assert counts["boundary_changes"][0]["to_target"] == "Boundary Page"
+
+
+def test_route_null_boundary_leaves_item_tagged(monkeypatch):
+    monkeypatch.setattr(route, "run_priority_stage", _MiniRunner([_item("p1", tags=["tool"])]))
+    monkeypatch.setattr(route, "write_route",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("wrote")))
+    _boundary(monkeypatch, {"p1": _dec("p1", None)})
+    counts = route.run_route_stage(None, Routes(by_tag=[("tool", "T")]), _Cfg(), None,
+                                   run_cfg=_cfg())
+    assert counts == {"unrouted": 1, "decided_by": {"primary": 0, "order": 0, "boundary": 0},
+                      "boundary_changes": counts["boundary_changes"]}
+
+
+def test_decided_by_counts_boundary_changes(monkeypatch):
+    items = [_item("a", tags=["tool"]), _item("b", tags=["tool"])]
+    monkeypatch.setattr(route, "run_priority_stage", _MiniRunner(items))
+    monkeypatch.setattr(route, "write_route", lambda *a: None)
+    _boundary(monkeypatch, {"a": _dec("a", "T", changed=False), "b": _dec("b", "Other")})
+    counts = route.run_route_stage(None, Routes(by_tag=[("tool", "T")]), _Cfg(), None,
+                                   run_cfg=_cfg())
+    assert counts["decided_by"] == {"primary": 0, "order": 1, "boundary": 1}
+
+
+def test_terminal_error_writes_nothing(monkeypatch):
+    items = [_item("a", tags=["tool"]), _item("b", tags=["tool"])]
+    monkeypatch.setattr(route, "run_priority_stage", _MiniRunner(items))
+    monkeypatch.setattr(route, "write_route",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("wrote")))
+    monkeypatch.setattr(route, "query_knowledge_boundaries", lambda env: [])
+
+    def boom(*a, **k):
+        raise TerminalBackendError("usage limit")
+
+    monkeypatch.setattr(route, "check_boundaries", boom)
+    with pytest.raises(TerminalBackendError):
+        route.run_route_stage(None, Routes(by_tag=[("tool", "T")]), _Cfg(), None, run_cfg=_cfg())
+
+
+def test_reroute_unchanged_when_boundary_keeps_current_target(monkeypatch):
+    runner = _MiniRunner([_routed_item("p1", tags=["tool"], route_target="Keep")])
+    monkeypatch.setattr(route, "run_priority_stage", runner)
+    monkeypatch.setattr(route, "write_route",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("wrote")))
+    monkeypatch.setattr(route, "get_item_status",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("read")))
+    _boundary(monkeypatch, {"p1": _dec("p1", "Keep")})
+    counts = route.run_reroute_stage(None, Routes(by_tag=[("tool", "Tag")]), _Cfg(), None,
+                                     run_cfg=_cfg())
+    assert counts["unchanged"] == 1 and counts["moves"] == {}
+
+
+def test_reroute_never_reads_distributed_or_misrouted(monkeypatch):
+    runner = _MiniRunner([])
+    monkeypatch.setattr(route, "run_priority_stage", runner)
+    route.run_reroute_stage(None, Routes(), _Cfg(), None, run_cfg=_cfg(check=False))
+    assert runner.status == "Routed"
+
+
+def test_reroute_moves_to_the_boundary_target_with_the_stale_read_guard(monkeypatch):
+    runner = _MiniRunner([_routed_item("p1", tags=["tool"], route_target="Old")])
+    monkeypatch.setattr(route, "run_priority_stage", runner)
+    written = {}
+    monkeypatch.setattr(route, "write_route", lambda env, pid, tgt: written.update({pid: tgt}))
+    monkeypatch.setattr(route, "get_item_status", lambda env, pid: "Routed")
+    _boundary(monkeypatch, {"p1": _dec("p1", "New")})
+    counts = route.run_reroute_stage(None, Routes(by_tag=[("tool", "Tag")]), _Cfg(), None,
+                                     run_cfg=_cfg())
+    assert written == {"p1": "New"} and counts["moves"] == {("Old", "New"): 1}
+    assert counts["decided_by"]["boundary"] == 1

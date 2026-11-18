@@ -222,6 +222,14 @@ isa run --stage route --reroute             # re-evaluate Routed items, write ch
 isa run --stage route --reroute --dry-run   # preview before/after counts, write nothing
 ```
 
+**Boundary check (optional, off by default).** Set `"route": {"boundary_check": true}` in
+`config/run.json` and `route` / `route --reroute` ask a model, in batches of `batch_size` (default 25),
+whether the page the tags propose actually owns each item by its live `Boundary` text, moving it to the
+page that does (or leaving it `Tagged` when none does). Always run it with `--dry-run` first: the dry
+run still calls the model and prints the per-item decisions without writing. `isa run --stage route
+--build-key` freezes the hand-placement answer key and `--evaluate` scores the check against it; neither
+writes to Notion.
+
 `--group <name>` selects items by the group they are enriched under (not by every collection they
 sit in), falling back to the collections' group for items that went the deterministic branch.
 `--source-id <id>` routes exactly one item, whatever its collections — the way to reach an item that
