@@ -115,3 +115,78 @@ def test_key_report_finds_ai_items_by_page_id_suffix():
     lines = route_eval.key_report(hit)
     assert f"  {suffix}  yes" in lines
     assert f"  {route_eval.AI_ITEM_SUFFIXES[1]}  NO" in lines
+
+
+# ---- scoring ---------------------------------------------------------------------------------
+
+from insta_save.stages.route_boundary import Decision
+
+
+def _ki(pid, expected, tag_route, kind):
+    return route_eval.KeyItem(pid, f"s-{pid}", f"t-{pid}", None, [], [], None, expected,
+                              tag_route, kind)
+
+
+def _dec(pid, target, reason="why"):
+    return Decision(pid, target, False, reason)
+
+
+def test_score_counts_tag_and_new_hits_per_page():
+    key = [_ki("a1", "A", "B", "answer"), _ki("a2", "A", "B", "answer"),
+           _ki("c1", "B", "B", "control")]
+    report = route_eval.score(key, {"a1": _dec("a1", "A"), "a2": _dec("a2", "B"),
+                                    "c1": _dec("c1", "B")})
+    assert (report.answer_tag, report.answer_new, report.answer_total) == (0, 1, 2)
+    assert (report.control_tag, report.control_new, report.control_total) == (1, 1, 1)
+    assert report.per_page["A"] == route_eval.PageScore(0, 1, 2)
+    assert report.per_page["B"] == route_eval.PageScore(1, 1, 1)
+
+
+def _report(answer_tag, answer_new, control_tag, control_new):
+    return route_eval.EvalReport(answer_tag, answer_new, control_tag, control_new, 10, 10, {}, [])
+
+
+def test_ships_requires_answer_gain_and_no_control_loss():
+    assert route_eval.ships(_report(0, 5, 10, 10)) is True
+    assert route_eval.ships(_report(0, 5, 10, 9)) is False
+    assert route_eval.ships(_report(5, 5, 10, 10)) is False
+
+
+def test_every_wrong_new_route_is_a_miss():
+    key = [_ki("a1", "A", "B", "answer"), _ki("c1", "B", "B", "control"),
+           _ki("c2", "B", "B", "control")]
+    report = route_eval.score(key, {"a1": _dec("a1", "C", "wrong page"),
+                                    "c1": _dec("c1", None, "none owns it"),
+                                    "c2": _dec("c2", "B")})
+    assert [(m.page_id, m.expected, m.new_route, m.reason, m.kind) for m in report.misses] == [
+        ("a1", "A", "C", "wrong page", "answer"), ("c1", "B", None, "none owns it", "control")]
+
+
+def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path, capsys):
+    from insta_save.adapters import notion as notion_mod
+    from insta_save.adapters.notion import PageBoundary
+    from insta_save.stages import route_boundary
+
+    key = [_ki("a1", "A", "B", "answer"), _ki("c1", "B", "B", "control")]
+    route_eval.write_answer_key(tmp_path / "route-answer-key.json", key)
+    seen = {}
+
+    def fake_check(items, proposals, pages, **kw):
+        seen.update(proposals=proposals, model=kw["model"], refuse=kw["refuse"])
+        return {"a1": _dec("a1", "A"), "c1": _dec("c1", "B")}
+
+    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
+    run_cfg = types.SimpleNamespace(
+        distribute=types.SimpleNamespace(model="mdl", refuse_pages=("Mine",)))
+    monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
+    monkeypatch.setattr(isa, "_load_collections", lambda: None)
+    monkeypatch.setattr(isa, "ensure_schema",
+                        lambda env: (_ for _ in ()).throw(AssertionError("schema write")))
+    monkeypatch.setattr(route_boundary, "check_boundaries", fake_check)
+    monkeypatch.setattr(notion_mod, "query_knowledge_boundaries",
+                        lambda env: [PageBoundary("k", "A", "b", None, None)])
+    isa.main(["run", "--stage", "route", "--evaluate"])
+    out = capsys.readouterr().out
+    assert seen == {"proposals": {"a1": "B", "c1": "B"}, "model": "mdl", "refuse": {"Mine"}}
+    assert "tag 0/1 -> boundary 1/1" in out and "\nSHIP\n" in out
+    assert len(list((tmp_path / "route-eval").glob("*.json"))) == 1

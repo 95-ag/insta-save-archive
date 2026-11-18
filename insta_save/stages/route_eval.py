@@ -12,6 +12,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from insta_save.stages.route_boundary import Decision
+
 # Not boundary pages: project 3 owns the Intelligence Database, the recipe stage owns recipes.
 NOT_BOUNDARY_TARGETS = frozenset({"Intelligence Database", "My recipes"})
 
@@ -118,4 +120,98 @@ def key_report(key: list[KeyItem]) -> list[str]:
     for suffix in AI_ITEM_SUFFIXES:
         found = any(i.endswith(suffix) for i in ids)
         lines.append(f"  {suffix}  {'yes' if found else 'NO'}")
+    return lines
+
+
+@dataclass(frozen=True)
+class PageScore:
+    tag_hits: int
+    new_hits: int
+    total: int
+
+
+@dataclass(frozen=True)
+class Miss:
+    page_id: str
+    title: str | None
+    expected: str
+    tag_route: str | None
+    new_route: str | None
+    reason: str | None
+    kind: str
+
+
+@dataclass(frozen=True)
+class EvalReport:
+    answer_tag: int
+    answer_new: int
+    control_tag: int
+    control_new: int
+    answer_total: int
+    control_total: int
+    per_page: dict[str, PageScore]
+    misses: list[Miss]
+
+
+def score(key: list[KeyItem], decisions: dict[str, Decision]) -> EvalReport:
+    """Tag routing against boundary routing on the key. Both are scored against `expected`."""
+    totals = {"answer": [0, 0, 0], "control": [0, 0, 0]}  # tag hits, new hits, total
+    pages: dict[str, list[int]] = {}
+    misses: list[Miss] = []
+    for item in key:
+        decision = decisions[item.page_id]
+        tag_hit = item.tag_route == item.expected
+        new_hit = decision.target == item.expected
+        for row in (totals[item.kind], pages.setdefault(item.expected, [0, 0, 0])):
+            row[0] += tag_hit
+            row[1] += new_hit
+            row[2] += 1
+        if not new_hit:
+            misses.append(
+                Miss(
+                    item.page_id,
+                    item.title,
+                    item.expected,
+                    item.tag_route,
+                    decision.target,
+                    decision.reason,
+                    item.kind,
+                )
+            )
+    a, c = totals["answer"], totals["control"]
+    return EvalReport(
+        a[0],
+        a[1],
+        c[0],
+        c[1],
+        a[2],
+        c[2],
+        {page: PageScore(*row) for page, row in pages.items()},
+        misses,
+    )
+
+
+def ships(report: EvalReport) -> bool:
+    """The ship bar: the boundary check must gain on the answers without losing a control."""
+    return report.answer_new > report.answer_tag and report.control_new >= report.control_tag
+
+
+def format_report(report: EvalReport) -> list[str]:
+    verdict = "SHIP" if ships(report) else "NO SHIP"
+    lines = [
+        f"answers:  tag {report.answer_tag}/{report.answer_total} -> "
+        f"boundary {report.answer_new}/{report.answer_total}",
+        f"controls: tag {report.control_tag}/{report.control_total} -> "
+        f"boundary {report.control_new}/{report.control_total}",
+        verdict,
+        "per page (expected page: tag -> boundary of total):",
+    ]
+    for page, ps in sorted(report.per_page.items(), key=lambda t: (-t[1].total, t[0])):
+        lines.append(f"  {page}: {ps.tag_hits} -> {ps.new_hits} of {ps.total}")
+    lines.append(f"misses ({len(report.misses)}):")
+    for m in report.misses:
+        lines.append(
+            f"  [{m.kind}] {m.title or m.page_id}: expected {m.expected}, "
+            f"boundary said {m.new_route}, tags said {m.tag_route} — {m.reason}"
+        )
     return lines

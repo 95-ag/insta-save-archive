@@ -1,6 +1,7 @@
 """isa — Insta-Save v2 CLI entrypoint. Arg surface only; stages are stubbed until built."""
 
 import argparse
+from dataclasses import asdict
 import json
 import os
 import sys
@@ -147,6 +148,39 @@ def _build_route_key(env, collections_cfg) -> list[str]:
     ]
 
 
+def _evaluate_route_key(env, run_cfg) -> list[str]:
+    """Run the boundary check over the frozen answer key and score it; returns the lines to
+    print. Writes only the report file under DATA_DIR/route-eval/."""
+    from insta_save.adapters.notion import query_knowledge_boundaries
+    from insta_save.stages import route_boundary, route_eval
+
+    key_path = Path(env.data_dir) / "route-answer-key.json"
+    if not key_path.exists():
+        raise SystemExit(
+            f"{key_path} not found — build it first: isa run --stage route --build-key"
+        )
+    key = route_eval.load_answer_key(key_path)
+    items = [
+        {"page_id": k.page_id, "title": k.title, "summary": k.summary, "tags": k.tags} for k in key
+    ]
+    proposals = {k.page_id: k.tag_route for k in key}
+    decisions = route_boundary.check_boundaries(
+        items,
+        proposals,
+        query_knowledge_boundaries(env),
+        refuse=set(run_cfg.distribute.refuse_pages),
+        model=run_cfg.distribute.model,
+    )
+    report = route_eval.score(key, decisions)
+    out = Path(env.data_dir) / "route-eval" / f"{datetime.now():%Y%m%d-%H%M}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(asdict(report), indent=2, ensure_ascii=False, default=str) + "\n",
+        encoding="utf-8",
+    )
+    return [*route_eval.format_report(report), f"wrote {_rel(str(out))}"]
+
+
 def _format_reroute_summary(r: dict, dry_run: bool) -> str:
     """Render a run_reroute_stage result: the headline counts, how the moved items' new
     targets were decided, then one line per old -> new move so a reviewer can confirm only
@@ -209,6 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--group", default=None)
     run.add_argument("--build-key", action="store_true",
                      help="route: build the frozen answer key from live Notion (read-only)")
+    run.add_argument("--evaluate", action="store_true",
+                     help="route: score boundary routing against tag routing on the answer key")
     run.add_argument("--source-id", default=None,
                      help="route: route this one item (e.g. a collection-less item)")
     run.add_argument("--limit", type=int, default=None)
@@ -544,6 +580,11 @@ def dispatch_run(args) -> None:
         collections_cfg = _guard(_load_collections)
         if args.build_key:  # before ensure_schema: this path writes nothing to Notion
             for line in _build_route_key(env, collections_cfg):
+                print(line)
+            return
+        if args.evaluate:  # model calls, but no Notion write
+            run_cfg = _guard(_load_run)
+            for line in _evaluate_route_key(env, run_cfg):
                 print(line)
             return
         ensure_schema(env)
