@@ -44,6 +44,7 @@ def run_priority_stage(
     collections_cfg=None,
     write_delay: float = 0.0,
     delay_on: set | None = None,
+    select_fn=None,
 ) -> dict:
     """
     Drive a per-item stage over items in a given status, reporting into a StageProgress.
@@ -71,6 +72,8 @@ def run_priority_stage(
         collections_cfg: CollectionsConfig used to resolve group membership (required when
                          group is set; no-op if group is None).
         write_delay:     seconds to sleep after a real Notion write. 0.0 disables the delay.
+        select_fn:       optional select_fn(items) -> items, replacing the `group` filter
+                         (route selects by enrich_group, which needs its own rule).
         delay_on:        set of counter names that represent a real Notion write (e.g.
                          {"tagged", "queued"}). sleep fires only when the counter returned
                          by process_fn is in this set. None disables the delay regardless
@@ -81,7 +84,9 @@ def run_priority_stage(
     """
     items = query_by_status(env, read_status)
 
-    if group is not None and collections_cfg is not None:
+    if select_fn is not None:
+        items = select_fn(items)
+    elif group is not None and collections_cfg is not None:
         items = [
             it for it in items
             if any(collections_cfg.group_of(c) == group for c in it.get("collections", []))

@@ -395,7 +395,7 @@ def _route_common(monkeypatch):
 def test_route_dispatches_with_group(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
                         dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"limit": limit, "group": group, "dry_run": dry_run}
         return {"routed": 3, "unrouted": 1, "failed": 0}
@@ -408,10 +408,25 @@ def test_route_dispatches_with_group(monkeypatch):
     assert calls["kwargs"]["dry_run"] is False
 
 
+def test_route_passes_source_id(monkeypatch):
+    route_mod = _route_common(monkeypatch)
+    calls = {}
+
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None,
+                        source_id=None, dry_run=False, write_delay=0.0):
+        calls["source_id"] = source_id
+        return {"routed": 1, "unrouted": 0, "failed": 0}
+
+    monkeypatch.setattr(route_mod, "run_route_stage", _fake_run_route)
+    args = isa.build_parser().parse_args(["run", "--stage", "route", "--source-id", "ABC"])
+    isa.dispatch_run(args)
+    assert calls["source_id"] == "ABC"
+
+
 def test_route_dispatches_dry_run(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
                         dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"limit": limit, "group": group, "dry_run": dry_run}
         return {"routed": 0, "unrouted": 2, "failed": 0}
@@ -429,7 +444,7 @@ def test_route_reroute_dispatches_to_reroute_stage_not_route_stage(monkeypatch, 
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("wrong stage fn")))
     calls = {}
 
-    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None,
+    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
                           dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"limit": limit, "group": group, "dry_run": dry_run}
         return {"rerouted": 2, "unrouted": 1, "unchanged": 3, "failed": 0,
@@ -495,7 +510,7 @@ def test_route_reroute_dry_run_marks_summary(monkeypatch, capsys):
     route_mod = _route_common(monkeypatch)
     calls = {}
 
-    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None,
+    def _fake_run_reroute(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
                           dry_run=False, write_delay=0.0):
         calls["kwargs"] = {"dry_run": dry_run}
         return {"rerouted": 0, "unrouted": 0, "unchanged": 0, "failed": 0, "moves": {}}
@@ -1089,7 +1104,7 @@ def test_route_dry_run_forces_write_delay_zero(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
 
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
                         dry_run=False, write_delay=0.0):
         calls["write_delay"] = write_delay
         return {"routed": 0, "unrouted": 1, "failed": 0}
@@ -1107,7 +1122,7 @@ def test_route_non_dry_forwards_notion_write_delay(monkeypatch):
     route_mod = _route_common(monkeypatch)
     calls = {}
 
-    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None,
+    def _fake_run_route(env, routes, collections_cfg, progress, *, limit=None, group=None, source_id=None,
                         dry_run=False, write_delay=0.0):
         calls["write_delay"] = write_delay
         return {"routed": 2, "unrouted": 0, "failed": 0}

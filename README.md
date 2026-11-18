@@ -222,6 +222,11 @@ isa run --stage route --reroute             # re-evaluate Routed items, write ch
 isa run --stage route --reroute --dry-run   # preview before/after counts, write nothing
 ```
 
+`--group <name>` selects items by the group they are enriched under (not by every collection they
+sit in), falling back to the collections' group for items that went the deterministic branch.
+`--source-id <id>` routes exactly one item, whatever its collections — the way to reach an item that
+has none.
+
 `--reroute` only touches items still `Routed` — `Distributed`/`Misrouted` items (already folded in
 or flagged) are never re-evaluated. `route_target` is rewritten only when it actually changes; an
 item whose route resolves to none returns to `Tagged` with `route_target` cleared. `--reroute`
@@ -256,6 +261,7 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --apply               # apply a staged result: enrich (session backends) results.json, a reviewed distribute proposal, or staged recipe rows
           --rebuild             # distribute only: remove ISA's entries from a page, keep your text, reset its items to Routed; mutually exclusive with --apply and --tables
           --tables              # distribute only: run just the table pass on --target
+          --source-id <id>      # route only: route this one item (e.g. a collection-less item)
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
           --retag               # enrich only, needs --group: requeue items tagged under an older enrich version
           --yes                 # distribute/recipe --apply and distribute --rebuild: skip the confirmation prompt

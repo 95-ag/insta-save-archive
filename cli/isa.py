@@ -189,6 +189,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--mode", choices=["first-time", "incremental"], default="incremental")
     run.add_argument("--stage", choices=STAGES, default=None)
     run.add_argument("--group", default=None)
+    run.add_argument("--source-id", default=None,
+                     help="route: route this one item (e.g. a collection-less item)")
     run.add_argument("--limit", type=int, default=None)
     run.add_argument("--reextract", action="store_true")
     run.add_argument("--retry-failed", action="store_true")
@@ -526,13 +528,15 @@ def dispatch_run(args) -> None:
         if args.reroute:
             with StageProgress("Reroute") as progress:
                 r = run_reroute_stage(env, routes, collections_cfg, progress,
-                                      limit=args.limit, group=args.group, dry_run=args.dry_run,
+                                      limit=args.limit, group=args.group,
+                                      source_id=args.source_id, dry_run=args.dry_run,
                                       write_delay=0 if args.dry_run else env.notion_write_delay)
             print(_format_reroute_summary(r, args.dry_run))
             return
         with StageProgress("Route") as progress:
             r = run_route_stage(env, routes, collections_cfg, progress,
-                                limit=args.limit, group=args.group, dry_run=args.dry_run,
+                                limit=args.limit, group=args.group,
+                                source_id=args.source_id, dry_run=args.dry_run,
                                 write_delay=0 if args.dry_run else env.notion_write_delay)
         print(f"Route: {r.get('routed', 0)} → Routed, {r.get('unrouted', 0)} left Tagged "
               f"(no mapping){' (dry-run)' if args.dry_run else ''}.")

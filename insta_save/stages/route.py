@@ -11,6 +11,27 @@ from insta_save.orchestrator.runner import run_priority_stage
 log = logging.getLogger(__name__)
 
 
+def select_route_items(items, collections_cfg, *, group, source_id) -> list[dict]:
+    """The items a route run covers. `source_id` wins and ignores `group` (it is the only way
+    to reach an item with no collections). `group` matches the group an item is ENRICHED
+    under, so a cross-tagged stray does not ride along with every group it touches; an item
+    with no extract=yes collection (enrich_group None) falls back to its collections' groups
+    so nothing a collection filter used to reach is stranded."""
+    if source_id is not None:
+        return [it for it in items if it.get("source_id") == source_id]
+    if group is None:
+        return list(items)
+
+    def _in_group(item):
+        collections = item.get("collections", [])
+        enriched_under = collections_cfg.enrich_group(collections)
+        if enriched_under is not None:
+            return enriched_under == group
+        return any(collections_cfg.group_of(c) == group for c in collections)
+
+    return [it for it in items if _in_group(it)]
+
+
 def _decision_source(routes, tags, collections, groups, primary_topic, target) -> str:
     """Classify how an already-resolved `target` (routes.route_for, primary topic
     included) was decided: "primary" only when the item's primary topic actually
@@ -37,7 +58,7 @@ def _route_item(env, item, routes, collections_cfg, *, dry_run=False, decided=No
 
 
 def run_route_stage(env, routes, collections_cfg, progress, *, limit=None, group=None,
-                    dry_run=False, write_delay: float = 0.0) -> dict:
+                    source_id=None, dry_run=False, write_delay: float = 0.0) -> dict:
     """Drive routing over Tagged items. Counters: routed / unrouted / failed, plus
     "decided_by": {"primary": n, "order": n} — how many of the routed items' targets
     were actually changed by the item's primary topic (differs from the order-only
@@ -52,7 +73,9 @@ def run_route_stage(env, routes, collections_cfg, progress, *, limit=None, group
         env, "Tagged",
         lambda e, it, ctx: _route_item(e, it, routes, collections_cfg, dry_run=dry_run,
                                        decided=decided),
-        progress, limit=limit, group=group, collections_cfg=collections_cfg,
+        progress, limit=limit,
+        select_fn=lambda items: select_route_items(
+            items, collections_cfg, group=group, source_id=source_id),
         stage_key="route", bar_label="Route (Tagged)",
         write_delay=effective_delay, delay_on={"routed"})
     counts["decided_by"] = decided
@@ -125,7 +148,7 @@ def _reroute_item_guarded(env, item, routes, collections_cfg, moves: dict, *, de
 
 
 def run_reroute_stage(env, routes, collections_cfg, progress, *, limit=None, group=None,
-                      dry_run=False, write_delay: float = 0.0) -> dict:
+                      source_id=None, dry_run=False, write_delay: float = 0.0) -> dict:
     """Re-evaluate already-Routed items against routes.json (never Distributed/Misrouted —
     their content already landed on a page; rebuild handles those). Counters: unchanged /
     rerouted / unrouted / skipped_stale / failed, plus "moves": {(old_target, new_target):
@@ -142,7 +165,9 @@ def run_reroute_stage(env, routes, collections_cfg, progress, *, limit=None, gro
         env, "Routed",
         lambda e, it, ctx: _reroute_item_guarded(e, it, routes, collections_cfg, moves,
                                                  decided=decided, dry_run=dry_run),
-        progress, limit=limit, group=group, collections_cfg=collections_cfg,
+        progress, limit=limit,
+        select_fn=lambda items: select_route_items(
+            items, collections_cfg, group=group, source_id=source_id),
         stage_key="reroute", bar_label="Reroute (Routed)",
         write_delay=effective_delay, delay_on={"rerouted", "unrouted"})
     counts["moves"] = moves

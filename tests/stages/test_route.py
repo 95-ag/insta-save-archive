@@ -5,7 +5,13 @@ from insta_save.config.routes import Routes
 
 
 class _Cfg:
-    def group_of(self, name): return {"a-coll": "Biz"}.get(name, "uncategorized")
+    def group_of(self, name): return {"a-coll": "Biz", "art-coll": "Art"}.get(name, "uncategorized")
+
+    def enrich_group(self, names):
+        """Mirrors CollectionsConfig: the last group among extract=yes collections; here
+        only `art-coll` and `a-coll` extract, and `det-coll` is deterministic."""
+        groups = [self.group_of(n) for n in names if n in ("a-coll", "art-coll")]
+        return groups[-1] if groups else None
 
 
 def _item(pid="p1", tags=None, collections=None):
@@ -66,7 +72,7 @@ def test_run_route_stage_dry_run_forces_write_delay_zero(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         captured["write_delay"] = write_delay
         return {}
 
@@ -82,7 +88,7 @@ def test_run_route_stage_non_dry_passes_write_delay(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         captured["write_delay"] = write_delay
         return {}
 
@@ -223,7 +229,7 @@ def test_run_reroute_stage_reads_routed_status(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         captured["status"] = status
         return {}
 
@@ -237,7 +243,7 @@ def test_run_reroute_stage_dry_run_forces_write_delay_zero(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         captured["write_delay"] = write_delay
         return {}
 
@@ -251,7 +257,7 @@ def test_run_reroute_stage_non_dry_passes_write_delay(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         captured["write_delay"] = write_delay
         return {}
 
@@ -272,7 +278,7 @@ def test_run_reroute_stage_returns_counts_and_moves(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         counts = {}
         for it in items:
             counter = fn(env, it, None)
@@ -383,7 +389,7 @@ def test_run_route_stage_returns_decided_by_counts(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         counts = {}
         for it in items:
             counter = fn(env, it, None)
@@ -404,7 +410,7 @@ def test_run_route_stage_dry_run_reports_decided_by_without_writing(monkeypatch)
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         counts = {}
         for it in items:
             counter = fn(env, it, None)
@@ -424,7 +430,7 @@ def test_run_route_stage_dry_run_reports_decided_by_without_writing(monkeypatch)
 def test_run_route_stage_reports_zero_decisions_when_nothing_routed(monkeypatch):
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         return {"failed": 0}
 
     monkeypatch.setattr(route, "run_priority_stage", _fake_runner)
@@ -535,7 +541,7 @@ def test_run_reroute_stage_returns_decided_by_counts(monkeypatch):
 
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         counts = {}
         for it in items:
             counter = fn(env, it, None)
@@ -555,9 +561,66 @@ def test_run_reroute_stage_returns_decided_by_counts(monkeypatch):
 def test_run_reroute_stage_reports_zero_decisions_when_nothing_moves(monkeypatch):
     def _fake_runner(env, status, fn, progress, *, limit=None, group=None,
                      collections_cfg=None, stage_key=None, bar_label=None,
-                     write_delay=0.0, delay_on=None):
+                     write_delay=0.0, delay_on=None, **_kw):
         return {"failed": 0}
 
     monkeypatch.setattr(route, "run_priority_stage", _fake_runner)
     r = route.run_reroute_stage(None, _P4_ROUTES, _Cfg(), None)
     assert r["decided_by"] == {"primary": 0, "order": 0}
+
+
+# ---------------------------------------------------------------------------
+# Group selection by enrich_group, and --source-id
+# ---------------------------------------------------------------------------
+
+def _sel(items, **kw):
+    kw.setdefault("group", None)
+    kw.setdefault("source_id", None)
+    return [i["page_id"] for i in route.select_route_items(items, _Cfg(), **kw)]
+
+
+def test_group_selects_by_enrich_group_not_collection():
+    stray = _item("stray", collections=["a-coll", "art-coll"])  # enriched under Art (last)
+    biz = _item("biz", collections=["a-coll"])
+    assert _sel([stray, biz], group="Biz") == ["biz"]
+    assert _sel([stray, biz], group="Art") == ["stray"]
+
+
+def test_group_falls_back_to_collection_group_when_enrich_group_is_none():
+    det = _item("det", collections=["det-coll"])
+    det["collections"] = ["det-coll"]
+
+    class _DetCfg(_Cfg):
+        def group_of(self, name):
+            return "Biz" if name == "det-coll" else super().group_of(name)
+
+    got = route.select_route_items([det], _DetCfg(), group="Biz", source_id=None)
+    assert [i["page_id"] for i in got] == ["det"]
+    assert route.select_route_items([det], _DetCfg(), group="Art", source_id=None) == []
+
+
+def test_source_id_selects_one_item_even_without_collections():
+    bare = _item("bare")
+    other = _item("other", collections=["a-coll"])
+    assert _sel([bare, other], source_id="bare", group="Biz") == ["bare"]
+
+
+def test_no_group_no_source_id_selects_everything():
+    assert _sel([_item("a"), _item("b")]) == ["a", "b"]
+
+
+def test_route_stages_select_through_select_route_items_not_runner_group(monkeypatch):
+    seen = {}
+
+    def _fake_runner(env, status, fn, progress, **kw):
+        seen[status] = kw
+        return {}
+
+    monkeypatch.setattr(route, "run_priority_stage", _fake_runner)
+    route.run_route_stage(None, Routes(), _Cfg(), None, group="Biz", source_id="s1")
+    route.run_reroute_stage(None, Routes(), _Cfg(), None, group="Biz", source_id="s1")
+    for status in ("Tagged", "Routed"):
+        assert seen[status].get("group") is None
+        picked = seen[status]["select_fn"](
+            [_item("s1"), _item("s2", collections=["a-coll"])])
+        assert [i["page_id"] for i in picked] == ["s1"]
