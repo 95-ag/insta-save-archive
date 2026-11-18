@@ -253,7 +253,7 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | distribute | recipe}
           --group <name>        # restrict to one group (e.g. calibrate a single group)
           --limit <N>           # cap items processed this run
-          --lane  {text | vision}   # enrich only: text=Reels/IGTV (default), vision=Carousels/Posts
+          --lane  {text | vision}   # enrich only: limit to one lane (text=Reels/IGTV, vision=Carousels/Posts); omitted = drain text, then vision when the backend can see images
           --target <page name>  # distribute only: the Knowledge-DB page to fold/rebuild
           --reextract           # re-run extract on already-Extracted items
           --retry-failed        # reprocess items currently in Failed
@@ -320,6 +320,8 @@ modality lanes per group** — drain text first, then vision:
 
 In **Cowork**, one kickoff message per lane drives the loop; if the session dies, restart and
 Notion status resumes exactly where it left off. `claude-p`/`local`/`api` do steps 1–3 automatically.
+One call drains the group's text lane, then its vision lane when the backend can see images;
+`--lane` limits it to one. The session backends take one lane per call (`text` when `--lane` is omitted).
 
 ## Recipe (optional)
 

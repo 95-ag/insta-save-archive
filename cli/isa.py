@@ -202,7 +202,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--headed", action="store_true")
     run.add_argument("--confirm-removed", action="append", default=None)
-    run.add_argument("--lane", choices=["text", "vision"], default="text")
+    run.add_argument("--lane", choices=["text", "vision"], default=None,
+                     help="enrich: limit to one lane (default: drain text, then vision)")
     run.add_argument("--status", action="store_true")
     run.add_argument("--select-mode", choices=["inline", "editor"], default="inline")
     run.add_argument("--target", default=None,
@@ -318,7 +319,8 @@ def dispatch_run(args) -> None:
             return
 
         statuses = ["Extracted"]
-        if args.lane == "vision":
+        lane = args.lane or "text"  # the agent-filled prepare path runs one lane per call
+        if lane == "vision":
             kinds = {"Carousel", "Post"}
             template = Path("prompts/enrich_vision_v2.1.txt").read_text(encoding="utf-8")
             image_budget = budgets.image_token_budget
@@ -340,7 +342,7 @@ def dispatch_run(args) -> None:
             print(f"Logging to {_rel(log_path)}")
             totals = enrich.drain_enrich_group(
                 env, run_cfg, collections_cfg, vocab, backend, args.group,
-                lanes=[args.lane],
+                lanes=[args.lane] if args.lane else None,
             )
             for lane_name, lane_info in totals["lanes"].items():
                 if lane_info["stop_reason"] == "drained":
@@ -381,12 +383,12 @@ def dispatch_run(args) -> None:
                                kinds=kinds, image_token_budget=image_budget,
                                output_language=run_cfg.output_language, progress=progress)
         if n == 0:
-            print(f"No items left to enrich in group {args.group} (lane={args.lane}).")
+            print(f"No items left to enrich in group {args.group} (lane={lane}).")
             # Stable machine token so an unattended prepare->fill->apply loop can detect
             # a drained group without matching the prose above.
-            print(f"ENRICH_DRAINED group={args.group} lane={args.lane}")
+            print(f"ENRICH_DRAINED group={args.group} lane={lane}")
         else:
-            print(f"Prepared {n} items (lane={args.lane}) -> tmp/enrich/prompt.txt. In a Claude session: "
+            print(f"Prepared {n} items (lane={lane}) -> tmp/enrich/prompt.txt. In a Claude session: "
                   f'"Read tmp/enrich/prompt.txt and write tmp/enrich/results.json", '
                   f"then: isa run --stage enrich --apply")
         return

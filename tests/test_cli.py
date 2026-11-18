@@ -364,10 +364,10 @@ def test_enrich_status_prints_remaining(monkeypatch, capsys):
     assert "Hustling: 7 enrichable remaining" in capsys.readouterr().out
 
 
-def test_enrich_lane_arg_defaults_text():
+def test_enrich_lane_arg_defaults_to_none_meaning_all_lanes():
     from cli.isa import build_parser
     args = build_parser().parse_args(["run", "--stage", "enrich", "--prepare", "--group", "G"])
-    assert args.lane == "text"
+    assert args.lane is None
     args2 = build_parser().parse_args(
         ["run", "--stage", "enrich", "--prepare", "--group", "G", "--lane", "vision"])
     assert args2.lane == "vision"
@@ -1972,3 +1972,58 @@ def test_retag_reports_failed_items_and_how_to_resume(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "failed 2" in out
     assert "re-run isa run --stage enrich --group Content --retag" in out
+
+
+def _automated_enrich(monkeypatch, tmp_path, *, vision_capable):
+    """Wire the automated enrich path; returns the kwargs list drain_enrich_group saw."""
+    seen = []
+    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(tmp_dir=str(tmp_path)))
+    monkeypatch.setattr(isa, "_load_run", lambda: _fake_run())
+    monkeypatch.setattr(isa, "ensure_schema", lambda env: None)
+    monkeypatch.setattr(isa, "load_vocab", lambda: "VOCAB")
+    monkeypatch.setattr(isa, "_load_collections", lambda: "COLS")
+    monkeypatch.setattr(isa, "setup_logging", lambda name: "log")
+    from insta_save.backends import base
+
+    monkeypatch.setattr(
+        base,
+        "get_backend",
+        lambda name: types.SimpleNamespace(
+            NAME="local",
+            AUTOMATED=True,
+            VISION_CAPABLE=vision_capable,
+            batch_budgets=lambda run_cfg: types.SimpleNamespace(
+                max_items=15, char_budget=80000, image_token_budget=None
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        "insta_save.stages.enrich.drain_enrich_group",
+        lambda *a, **kw: seen.append(kw) or {"lanes": {"text": {"stop_reason": "drained"}}},
+    )
+    return seen
+
+
+def test_enrich_automated_drains_all_lanes_without_lane_flag(monkeypatch, tmp_path):
+    seen = _automated_enrich(monkeypatch, tmp_path, vision_capable=True)
+    isa.main(["run", "--stage", "enrich", "--group", "G"])
+    assert seen[0]["lanes"] is None
+
+
+def test_enrich_lane_flag_limits_to_one_lane(monkeypatch, tmp_path):
+    seen = _automated_enrich(monkeypatch, tmp_path, vision_capable=True)
+    isa.main(["run", "--stage", "enrich", "--group", "G", "--lane", "vision"])
+    assert seen[0]["lanes"] == ["vision"]
+
+
+def test_enrich_prepare_defaults_to_text_lane(monkeypatch, capsys):
+    isa_mod = _patch_prepare_path(monkeypatch, prepare_return=0)
+    captured = {}
+    monkeypatch.setattr(
+        isa_mod.enrich, "prepare", lambda *a, **k: captured.update(k) or 0
+    )
+    args = isa_mod.build_parser().parse_args(
+        ["run", "--stage", "enrich", "--prepare", "--group", "G"])
+    isa_mod.dispatch_run(args)
+    assert captured["kinds"] == {"Reel", "IGTV"}
+    assert "lane=text" in capsys.readouterr().out
