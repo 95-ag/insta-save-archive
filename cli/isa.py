@@ -129,6 +129,24 @@ def _decided_by_line(decided: dict) -> str:
             f"by rule order: {decided.get('order', 0)}")
 
 
+def _build_route_key(env, collections_cfg) -> list[str]:
+    """Build and freeze the route answer key from live Notion; returns the lines to print."""
+    from insta_save.adapters.notion import query_by_status, query_knowledge_boundaries
+    from insta_save.stages import route_eval
+
+    path = Path(env.data_dir) / "route-answer-key.json"
+    if path.exists():
+        raise SystemExit(f"{path} exists — the answer key is frozen; delete it to rebuild")
+    items = query_by_status(env, "Routed") + query_by_status(env, "Distributed")
+    pages = query_knowledge_boundaries(env)
+    key = route_eval.build_answer_key(items, pages, load_routes(), collections_cfg)
+    route_eval.write_answer_key(path, key)
+    return [
+        f"wrote {_rel(str(path))} ({len(key)} items from {len(items)} read)",
+        *route_eval.key_report(key),
+    ]
+
+
 def _format_reroute_summary(r: dict, dry_run: bool) -> str:
     """Render a run_reroute_stage result: the headline counts, how the moved items' new
     targets were decided, then one line per old -> new move so a reviewer can confirm only
@@ -189,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--mode", choices=["first-time", "incremental"], default="incremental")
     run.add_argument("--stage", choices=STAGES, default=None)
     run.add_argument("--group", default=None)
+    run.add_argument("--build-key", action="store_true",
+                     help="route: build the frozen answer key from live Notion (read-only)")
     run.add_argument("--source-id", default=None,
                      help="route: route this one item (e.g. a collection-less item)")
     run.add_argument("--limit", type=int, default=None)
@@ -522,6 +542,10 @@ def dispatch_run(args) -> None:
     if args.stage == "route":
         env = _guard(_load_env)
         collections_cfg = _guard(_load_collections)
+        if args.build_key:  # before ensure_schema: this path writes nothing to Notion
+            for line in _build_route_key(env, collections_cfg):
+                print(line)
+            return
         ensure_schema(env)
         from insta_save.stages.route import run_route_stage, run_reroute_stage
         routes = load_routes()
