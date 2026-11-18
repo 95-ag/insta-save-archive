@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import unicodedata
+from dataclasses import dataclass
 
 import httpx
 from notion_client import Client
@@ -249,8 +250,12 @@ def _row(page: dict) -> dict:
     tags = [t["name"] for t in props.get("tags", {}).get("multi_select", [])]
     route_select = props.get("route_target", {}).get("select") or {}
     primary_select = props.get("primary_topic", {}).get("select") or {}
+    summary_spans = props.get("summary", {}).get("rich_text", [])
     return {
         "page_id": page["id"],
+        "title": _page_title(page) or None,
+        "summary": "".join(s.get("plain_text", "") for s in summary_spans) or None,
+        "knowledge_base": [r["id"] for r in props.get("Knowledge Base", {}).get("relation", [])],
         "source_id": sid_blocks[0]["text"]["content"] if sid_blocks else None,
         "author": author_blocks[0]["text"]["content"] if author_blocks else None,
         "ig_link": props.get("ig_link", {}).get("url"),
@@ -264,8 +269,8 @@ def _row(page: dict) -> dict:
 
 def query_by_status(env: EnvConfig, status: str) -> list[dict]:
     """Pages where status==status. Paginates.
-    Each row: {page_id, source_id, author, ig_link, type, collections, tags, route_target,
-    primary_topic}."""
+    Each row: {page_id, title, summary, knowledge_base, source_id, author, ig_link, type,
+    collections, tags, route_target, primary_topic}."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)
@@ -658,6 +663,47 @@ def get_page_boundary(env: EnvConfig, page_id: str) -> str | None:
     test, owns = _text("Boundary"), _text("Boundary owns")
     parts = [test, f"Owns: {owns}" if owns else None]
     return "\n".join(p for p in parts if p) or None
+
+
+@dataclass(frozen=True)
+class PageBoundary:
+    page_id: str
+    title: str
+    boundary: str | None
+    owns: str | None
+    redirects: str | None
+
+
+def query_knowledge_boundaries(env: EnvConfig) -> list[PageBoundary]:
+    """Every Knowledge page with its live `Boundary` / `Boundary owns` / `Boundary redirects`.
+
+    One paginated query. A page with no boundary text reads None, not an error — workspaces
+    and archived notes have none."""
+    validate_notion(env)
+    if not env.notion_knowledge_database_id:
+        raise RuntimeError("Missing NOTION_KNOWLEDGE_DATABASE_ID — set it to the Knowledge DB")
+    client = Client(auth=env.notion_token)
+    ds_id = _get_data_source_id(client, env.notion_knowledge_database_id)
+
+    def _text(props, name):
+        spans = props.get(name, {}).get("rich_text", [])
+        return "".join(s.get("plain_text", "") for s in spans).strip() or None
+
+    pages, cursor = [], None
+    while True:
+        kwargs = {"page_size": 100}
+        if cursor:
+            kwargs["start_cursor"] = cursor
+        resp = client.data_sources.query(ds_id, **kwargs)
+        for p in resp.get("results", []):
+            props = p.get("properties", {})
+            pages.append(PageBoundary(
+                p["id"], _page_title(p), _text(props, "Boundary"),
+                _text(props, "Boundary owns"), _text(props, "Boundary redirects")))
+        if not resp.get("has_more"):
+            break
+        cursor = resp.get("next_cursor")
+    return pages
 
 
 def _distribute_row(page: dict) -> dict:

@@ -639,3 +639,50 @@ def test_grocery_keys_fold_accents():
 def test_normalise_grocery_name_folds_accents():
     assert notion.normalise_grocery_name("3 Tbsp Chopped jalapeños") == "3 tbsp chopped jalapenos"
     assert notion.normalise_grocery_name("Crème Fraîche") == "creme fraiche"
+
+
+def test_row_carries_title_summary_and_knowledge_base():
+    page = {"id": "p1", "properties": {
+        "title": {"type": "title", "title": [{"plain_text": "A title"}]},
+        "summary": {"rich_text": [{"plain_text": "a"}, {"plain_text": "b"}]},
+        "Knowledge Base": {"relation": [{"id": "k1"}, {"id": "k2"}]},
+    }}
+    row = notion._row(page)
+    assert (row["title"], row["summary"], row["knowledge_base"]) == ("A title", "ab", ["k1", "k2"])
+
+
+def test_row_title_summary_none_and_knowledge_base_empty_when_absent():
+    row = notion._row({"id": "p2", "properties": {"summary": {"rich_text": []}}})
+    assert (row["title"], row["summary"], row["knowledge_base"]) == (None, None, [])
+
+
+def _knowledge_page(pid, name, **props):
+    page = {"id": pid, "properties": {"Name": {"type": "title", "title": [{"plain_text": name}]}}}
+    for key, text in props.items():
+        page["properties"][key] = {"rich_text": [{"plain_text": text[:2]}, {"plain_text": text[2:]}]}
+    return page
+
+
+def test_query_knowledge_boundaries_reads_all_three_properties_across_pages(monkeypatch):
+    first = [_knowledge_page(
+        "p1", "Page A", **{"Boundary": "test", "Boundary owns": "owns", "Boundary redirects": "to B"})]
+    responses = iter([
+        {"results": first, "has_more": True, "next_cursor": "c1"},
+        {"results": [_knowledge_page("p2", "Page B")], "has_more": False},
+    ])
+    cursors = []
+
+    def query(ds, **kw):
+        cursors.append(kw.get("start_cursor"))
+        return next(responses)
+
+    env = types.SimpleNamespace(
+        notion_token="t", notion_database_id="db", notion_knowledge_database_id="kdb")
+    monkeypatch.setattr(notion, "validate_notion", lambda e: None)
+    monkeypatch.setattr(notion, "_get_data_source_id", lambda c, db: f"ds-{db}")
+    client = types.SimpleNamespace(data_sources=types.SimpleNamespace(query=query))
+    monkeypatch.setattr(notion, "Client", lambda auth=None: client)
+    pages = notion.query_knowledge_boundaries(env)
+    assert cursors == [None, "c1"]
+    assert pages[0] == notion.PageBoundary("p1", "Page A", "test", "owns", "to B")
+    assert pages[1] == notion.PageBoundary("p2", "Page B", None, None, None)
