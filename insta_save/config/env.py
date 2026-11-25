@@ -32,6 +32,8 @@ class EnvConfig:
     notion_recipe_database_id: str = ""
     notion_grocery_database_id: str = ""
     recipe_version: str = "v1.0-recipe"
+    notion_intel_database_id: str = ""
+    intel_version: str = "v1.0-intel"
     distribute_version: str = "v3.0-distribute"
     data_dir: str = "data"
     kb_user_blocks: str = "data/kb-user-blocks.json"
@@ -75,6 +77,8 @@ def load_env() -> EnvConfig:
         notion_recipe_database_id=os.getenv("NOTION_RECIPE_DATABASE_ID", "").strip(),
         notion_grocery_database_id=os.getenv("NOTION_GROCERY_DATABASE_ID", "").strip(),
         recipe_version=os.getenv("RECIPE_VERSION", "v1.0-recipe").strip(),
+        notion_intel_database_id=os.getenv("NOTION_INTEL_DATABASE_ID", "").strip(),
+        intel_version=os.getenv("INTEL_VERSION", "v1.0-intel").strip(),
         distribute_version=os.getenv("DISTRIBUTE_VERSION", "v3.0-distribute").strip(),
         data_dir=os.getenv("DATA_DIR", "data").strip(),
         kb_user_blocks=os.getenv("KB_USER_BLOCKS", "data/kb-user-blocks.json").strip(),

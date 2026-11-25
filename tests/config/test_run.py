@@ -121,3 +121,13 @@ def test_route_section_reads_its_own_values(tmp_path):
     cfg = runcfg.load_run_config(_write(tmp_path, {
         "route": {"boundary_check": True, "model": "m2", "batch_size": 10}}))
     assert cfg.route == runcfg.RouteConfig(True, "m2", 10)
+
+
+def test_run_intel_falls_back_to_distribute(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
+    assert cfg.intel.model == cfg.distribute.model == "claude-opus"
+
+
+def test_run_intel_reads_its_block(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"intel": {"model": "claude-haiku"}}))
+    assert cfg.intel.model == "claude-haiku"

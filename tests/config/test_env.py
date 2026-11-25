@@ -117,3 +117,15 @@ def test_kb_user_blocks_defaults_and_reads_env(monkeypatch):
     assert envcfg.load_env().kb_user_blocks == "data/kb-user-blocks.json"
     monkeypatch.setenv("KB_USER_BLOCKS", "/x/g.json")
     assert envcfg.load_env().kb_user_blocks == "/x/g.json"
+
+
+def test_env_carries_the_intel_database_id(monkeypatch):
+    _set(monkeypatch, NOTION_INTEL_DATABASE_ID="abc")
+    assert envcfg.load_env().notion_intel_database_id == "abc"
+
+
+def test_env_intel_defaults(monkeypatch):
+    _set(monkeypatch)
+    cfg = envcfg.load_env()
+    assert cfg.notion_intel_database_id == ""
+    assert cfg.intel_version == "v1.0-intel"

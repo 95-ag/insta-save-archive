@@ -65,6 +65,9 @@ class RunConfig:
     recipe: DistributeConfig = field(
         default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
     )
+    intel: DistributeConfig = field(
+        default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
+    )
     route: RouteConfig = field(default_factory=RouteConfig)
 
 
@@ -115,6 +118,11 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         backend=_require(rec_raw.get("backend", "claude-p"), VALID_BACKENDS, "recipe.backend"),
         model=rec_raw.get("model", distribute.model),
     )
+    intel_raw = data.get("intel", dist_raw)
+    intel = DistributeConfig(
+        backend=_require(intel_raw.get("backend", "claude-p"), VALID_BACKENDS, "intel.backend"),
+        model=intel_raw.get("model", distribute.model),
+    )
     route_raw = data.get("route", {})
     route = RouteConfig(
         boundary_check=bool(route_raw.get("boundary_check", False)),
@@ -134,5 +142,6 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         output_language=output_language,
         distribute=distribute,
         recipe=recipe,
+        intel=intel,
         route=route,
     )
