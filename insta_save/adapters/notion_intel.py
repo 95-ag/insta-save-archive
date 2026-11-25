@@ -1,0 +1,338 @@
+"""Notion adapter for the Intelligence Database (IDB).
+
+Every IDB read and write lives here. The IDB is the user's own database, so its schema is changed
+only by `apply_intel_schema`, a one-off the user confirms. The relation's names are discovered
+from the live schema, never assumed: Notion ignores a name passed when a `dual_property` is made.
+"""
+
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+from notion_client import Client
+
+from insta_save.adapters.notion import (
+    _DISTRIBUTE_WRITE_ERRORS,
+    _chunked,
+    _distribute_row,
+    _get_data_source_id,
+    _multi_select,
+    _rich_text,
+    _select,
+    _title,
+    _url,
+    append_children,
+    get_blocks_deep,
+)
+from insta_save.config.env import validate_notion
+from insta_save.intel_cells import WRITABLE
+from insta_save.intel_match import IdbRow, normalise_domain, normalise_handle
+
+log = logging.getLogger(__name__)
+
+TARGET = "Intelligence Database"
+ARCHIVE_RELATION = "Intelligence"
+STATUS_OPTIONS = ("Imported", "Enriched", "Reviewed")
+_OPTION_TYPES = ("select", "multi_select")
+_CREATE_CHUNK = 100  # Notion caps children per pages.create call
+
+
+def _require_idb(env) -> None:
+    validate_notion(env)
+    if not env.notion_intel_database_id:
+        raise RuntimeError(
+            "Missing NOTION_RESEARCH_DATABASE_ID — set it to the Intelligence Database"
+        )
+
+
+def _title_property(props: dict) -> tuple[str, str]:
+    """(name, id) of the single title property."""
+    for name, prop in props.items():
+        if prop.get("type") == "title":
+            return name, prop["id"]
+    raise RuntimeError("notion: the Intelligence Database has no title property")
+
+
+def _relation_to(props: dict, data_source_id: str) -> str | None:
+    for name, prop in props.items():
+        if (
+            prop.get("type") == "relation"
+            and prop["relation"].get("data_source_id") == data_source_id
+        ):
+            return name
+    return None
+
+
+def plan_intel_schema(env) -> dict:
+    """What the one-off setup would change. Reads only."""
+    _require_idb(env)
+    client = Client(auth=env.notion_token)
+    idb = client.data_sources.retrieve(
+        data_source_id=_get_data_source_id(client, env.notion_intel_database_id)
+    )["properties"]
+    archive = client.data_sources.retrieve(
+        data_source_id=_get_data_source_id(client, env.notion_database_id)
+    )["properties"]
+    return {
+        "rename_title": _title_property(idb)[0] != "Name",
+        "add_status": "Research Status" not in idb,
+        "add_relation": ARCHIVE_RELATION not in archive,
+    }
+
+
+def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
+    """Snapshot the IDB schema, apply `plan`, then re-read the schema and report what is live."""
+    _require_idb(env)
+    client = Client(auth=env.notion_token)
+    idb_ds = _get_data_source_id(client, env.notion_intel_database_id)
+    archive_ds = _get_data_source_id(client, env.notion_database_id)
+
+    before = client.data_sources.retrieve(data_source_id=idb_ds)
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    (snapshot_dir / f"idb-schema-{stamp}.json").write_text(
+        json.dumps(before, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    try:
+        if plan.get("rename_title"):
+            _, title_id = _title_property(before["properties"])
+            client.data_sources.update(
+                data_source_id=idb_ds, properties={title_id: {"name": "Name"}}
+            )
+        if plan.get("add_status"):
+            options = [{"name": name} for name in STATUS_OPTIONS]
+            client.data_sources.update(
+                data_source_id=idb_ds,
+                properties={"Research Status": {"select": {"options": options}}},
+            )
+        if plan.get("add_relation"):
+            client.data_sources.update(
+                data_source_id=archive_ds,
+                properties={
+                    ARCHIVE_RELATION: {
+                        "relation": {
+                            "data_source_id": idb_ds,
+                            "type": "dual_property",
+                            "dual_property": {},
+                        }
+                    }
+                },
+            )
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: Intelligence Database schema setup failed: {e}") from e
+
+    idb = client.data_sources.retrieve(data_source_id=idb_ds)["properties"]
+    archive = client.data_sources.retrieve(data_source_id=archive_ds)["properties"]
+    return {
+        "title": _title_property(idb)[0],
+        "status_options": [
+            o["name"] for o in idb.get("Research Status", {}).get("select", {}).get("options", [])
+        ],
+        "archive_relation": ARCHIVE_RELATION if ARCHIVE_RELATION in archive else None,
+        "idb_relation": _relation_to(idb, archive_ds),
+    }
+
+
+def property_payload(column: str, value) -> dict:
+    """The Notion property body for one writable cell."""
+    column_type = WRITABLE[column]
+    if column_type == "title":
+        return _title(value)
+    if column_type == "select":
+        return _select(value)
+    if column_type == "multi_select":
+        return _multi_select(value)
+    if column_type == "url":
+        return _url(value)
+    return _rich_text(value)
+
+
+def _plain(spans: list) -> str:
+    return "".join(span.get("plain_text", "") for span in spans).strip()
+
+
+def _is_filled(column_type: str, prop: dict) -> bool:
+    if column_type == "title":
+        return bool(_plain(prop.get("title", [])))
+    if column_type == "rich_text":
+        return bool(_plain(prop.get("rich_text", [])))
+    if column_type == "select":
+        return prop.get("select") is not None
+    if column_type == "multi_select":
+        return bool(prop.get("multi_select"))
+    return bool(prop.get("url"))
+
+
+def _instagram_links(blocks: list) -> set[str]:
+    links: set[str] = set()
+    for block in blocks:
+        for span in block.get(block.get("type", ""), {}).get("rich_text", []):
+            href = span.get("href") or (span.get("text", {}).get("link") or {}).get("url")
+            if href and "instagram.com" in href:
+                links.add(href)
+        links |= _instagram_links(block.get("children", []))
+    return links
+
+
+def _build_row(env, page: dict, title_name: str, relation_name: str | None) -> IdbRow:
+    props = page.get("properties", {})
+    filled = {
+        column
+        for column, column_type in WRITABLE.items()
+        if column != "Name" and _is_filled(column_type, props.get(column, {}))
+    }
+    name = _plain(props.get(title_name, {}).get("title", [])) or None
+    if name:
+        filled.add("Name")
+    related = props.get(relation_name, {}).get("relation", []) if relation_name else []
+    return IdbRow(
+        page_id=page["id"],
+        name=name,
+        handle=normalise_handle(props.get("Instagram URL", {}).get("url")),
+        domain=normalise_domain(props.get("Shop/Website", {}).get("url")),
+        brand_type=tuple(o["name"] for o in props.get("Brand Type", {}).get("multi_select", [])),
+        research_status=(props.get("Research Status", {}).get("select") or {}).get("name"),
+        filled=frozenset(filled),
+        isa_made=bool(related) and (page.get("created_by") or {}).get("type") == "bot",
+        body_links=frozenset(_instagram_links(get_blocks_deep(env, page["id"]))),
+    )
+
+
+def _idb_schema(client: Client, env) -> tuple[str, dict, str | None]:
+    idb_ds = _get_data_source_id(client, env.notion_intel_database_id)
+    props = client.data_sources.retrieve(data_source_id=idb_ds)["properties"]
+    archive_ds = _get_data_source_id(client, env.notion_database_id)
+    return idb_ds, props, _relation_to(props, archive_ds)
+
+
+def read_idb(env) -> tuple[list[IdbRow], dict[str, set[str]]]:
+    """Every row, and the live option sets of the select columns ISA may write."""
+    _require_idb(env)
+    client = Client(auth=env.notion_token)
+    idb_ds, props, relation_name = _idb_schema(client, env)
+    title_name, _ = _title_property(props)
+    options = {
+        column: {o["name"] for o in props[column][props[column]["type"]]["options"]}
+        for column, column_type in WRITABLE.items()
+        if column_type in _OPTION_TYPES and column in props
+    }
+    rows, cursor = [], None
+    while True:
+        kwargs = {"page_size": 100}
+        if cursor:
+            kwargs["start_cursor"] = cursor
+        resp = client.data_sources.query(idb_ds, **kwargs)
+        rows.extend(_build_row(env, p, title_name, relation_name) for p in resp.get("results", []))
+        if not resp.get("has_more"):
+            return rows, options
+        cursor = resp.get("next_cursor")
+
+
+def read_idb_row(env, page_id: str) -> IdbRow:
+    """One row read live, for verifying a write."""
+    _require_idb(env)
+    client = Client(auth=env.notion_token)
+    _, props, relation_name = _idb_schema(client, env)
+    title_name, _ = _title_property(props)
+    return _build_row(env, client.pages.retrieve(page_id=page_id), title_name, relation_name)
+
+
+def create_idb_row(env, *, properties: dict, children: list) -> str:
+    _require_idb(env)
+    client = Client(auth=env.notion_token)
+    parent = {
+        "type": "data_source_id",
+        "data_source_id": _get_data_source_id(client, env.notion_intel_database_id),
+    }
+    first, *rest = _chunked(children, _CREATE_CHUNK) or [[]]
+    try:
+        page_id = client.pages.create(parent=parent, properties=properties, children=first)["id"]
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to create an Intelligence Database row: {e}") from e
+    for chunk in rest:
+        append_children(env, page_id, chunk)
+    return page_id
+
+
+def update_idb_cells(env, page_id: str, properties: dict) -> None:
+    _require_idb(env)
+    client = Client(auth=env.notion_token)
+    try:
+        client.pages.update(page_id=page_id, properties=properties)
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to update row {page_id}: {e}") from e
+
+
+def append_idb_body(env, page_id: str, children: list, *, after: str | None) -> None:
+    _require_idb(env)
+    append_children(env, page_id, children, after=after)
+
+
+def set_intel_relation(env, item_page_id: str, row_id: str) -> bool:
+    """Idempotently link an archive item to its row. True when it added the link."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    try:
+        props = client.pages.retrieve(page_id=item_page_id)["properties"]
+        current = props.get(ARCHIVE_RELATION, {}).get("relation", [])
+        if any(r["id"] == row_id for r in current):
+            return False
+        client.pages.update(
+            page_id=item_page_id,
+            properties={ARCHIVE_RELATION: {"relation": current + [{"id": row_id}]}},
+        )
+        return True
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to relate {item_page_id} -> {row_id}: {e}") from e
+
+
+def write_intel_none(env, item_page_id: str, reason: str) -> None:
+    """Record why a save fits no row. Status is untouched: the save stays Routed."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    try:
+        client.pages.update(
+            page_id=item_page_id,
+            properties={"distribute_notes": _rich_text(f"intel: none — {reason}")},
+        )
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to note {item_page_id}: {e}") from e
+
+
+def query_routed_intel(env) -> list[dict]:
+    """Routed items bound for the IDB, with the notes, collections and rows each already holds."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    ds_id = _get_data_source_id(client, env.notion_database_id)
+    flt = {
+        "and": [
+            {"property": "status", "select": {"equals": "Routed"}},
+            {"property": "route_target", "select": {"equals": TARGET}},
+        ]
+    }
+    items, cursor = [], None
+    while True:
+        kwargs = {"filter": flt, "page_size": 100}
+        if cursor:
+            kwargs["start_cursor"] = cursor
+        resp = client.data_sources.query(ds_id, **kwargs)
+        for page in resp.get("results", []):
+            props = page.get("properties", {})
+            items.append(
+                {
+                    **_distribute_row(page),
+                    "distribute_notes": _plain(
+                        props.get("distribute_notes", {}).get("rich_text", [])
+                    )
+                    or None,
+                    "collections": [
+                        c["name"] for c in props.get("collection", {}).get("multi_select", [])
+                    ],
+                    "intel": [r["id"] for r in props.get(ARCHIVE_RELATION, {}).get("relation", [])],
+                }
+            )
+        if not resp.get("has_more"):
+            return items
+        cursor = resp.get("next_cursor")
