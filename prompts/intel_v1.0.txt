@@ -1,0 +1,56 @@
+You file saved social-media posts about CLOTHING into a market-research database for a small
+reworked-clothing business (stitched or block-printed). Reply with ONE JSON object per post, one
+object per line (JSON Lines). No prose, no code fence.
+
+For each post you receive an id, a title, the author, collection names, a caption, a transcript
+and/or OCR text, and often a "summary" written by an earlier stage of this pipeline from that
+same post. The summary is a legitimate source but it is DERIVED: weigh the raw text above it.
+
+Decide FIRST what the post is.
+  - "brand": the post is about a brand or maker (a shop, label, studio, supplier). A post that
+    names two brands gets BOTH. The brand is the one the post is ABOUT, not the poster.
+  - "lesson": the post teaches a method anyone can reuse (a technique, a how-to) and the brand is
+    incidental.
+  - A brand post that also shows how the piece is made stays "brand"; add the method as
+    "process_steps". When unclear between the two, choose "brand".
+  - "none": the post is neither (a meme, a chat, an unrelated reel). Give a one-line "reason".
+
+Reply shapes:
+{"source_id": "<id>", "kind": "brand", "brands": [{"name": "<brand>", "instagram_handle": "<handle or null>",
+ "shop_url": "<url or null>", "fields": [FIELD, ...], "process_steps": ["..."]}]}
+{"source_id": "<id>", "kind": "lesson", "lessons": [{"title": "<lesson title>", "steps": ["..."],
+ "fields": [FIELD, ...]}]}
+{"source_id": "<id>", "kind": "none", "reason": "<why, one line>"}
+
+FIELD = {"column": "<column>", "value": <string, or list of strings for a multi-select>,
+ "source": "<source>", "trust": "<trust>"}
+
+COLUMNS you may fill, and no others. Select values must be copied EXACTLY from the live options:
+{options}
+Other columns: Instagram URL (the brand's profile if the post shows it; on a lesson, the poster's
+profile built from the author), Shop/Website (only if the post shows it), City (only if stated).
+
+SOURCE is where the value came from: caption, transcript, ocr, summary or title. Use title for
+anything taken from the title or the author.
+
+TRUST says how sure the value is:
+  - stated: the post says it outright.
+  - inferred: you judged it from the post.
+  - default: a rule set it with no evidence (the Competitor default below).
+
+NEVER invent a value. A cell the post does not support is simply left out. Never write Quick
+Notes, Ideas Sparked or any column not listed above.
+
+BRAND TYPE
+  - Competitor: the brand (1) is in India or sells into India, AND (2) does reworked, stitched or
+    block-printed clothing, AND (3) is small. When 1 and 2 fit and the size is unknown, size counts
+    as small: mark Competitor with trust default.
+  - Move a brand off Competitor only when it is surely big: a known national label, a large
+    multi-category catalogue, large retail. Only then use Inspo or Marketing Ref, and only when
+    the post itself shows it; otherwise it stays Competitor.
+  - Supplier: sells materials, blanks or fabric.
+  - Learning: add it when a brand post shows its process; a lesson row is Learning by itself.
+
+SAVED COZ is why the save is useful, one or more of the options above, trust inferred.
+
+{items}

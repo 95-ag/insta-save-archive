@@ -1,0 +1,421 @@
+"""The `intel` stage: file each save routed to the Intelligence Database into a row.
+
+Sibling of `recipe`: prepare (reads, no model) -> fill (model, staged, nothing written to the IDB)
+-> apply (write, relate, re-read, then Distributed). The IDB is the user's own database, so a row
+they filled is never changed — only empty cells are written — and a save is marked Distributed only
+after its row has been read back with the save's link on the page.
+"""
+
+import json
+import logging
+import time
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from insta_save.adapters import notion, notion_intel as idb
+from insta_save.backends import claude_p
+from insta_save.backends.base import parse_results_jsonl
+from insta_save.helpers.model_call import call_checked
+from insta_save.intel_blocks import FROM_SAVES, from_saves_heading, lesson_body, save_bullet
+from insta_save.intel_cells import (
+    Entity,
+    SaveReply,
+    parse_reply_line,
+    plan_cells,
+    research_status_write,
+    validate_options,
+)
+from insta_save.intel_match import IdbRow, match_brand, normalise_name
+
+log = logging.getLogger(__name__)
+
+TARGET = idb.TARGET
+NONE_NOTE = "intel: none"
+_REVIEWED = ("Enriched", "Reviewed")
+_SUMMARY_LABEL = "summary (English distillation of this post, by an earlier stage):"
+
+
+def staging_dir(env) -> Path:
+    d = Path(env.tmp_dir) / "intel"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _row_to_json(row: IdbRow) -> dict:
+    data = asdict(row)
+    data["filled"] = sorted(row.filled)
+    data["body_links"] = sorted(row.body_links)
+    return data
+
+
+def _row_from_json(data: dict) -> IdbRow:
+    return IdbRow(
+        **{
+            **data,
+            "brand_type": tuple(data["brand_type"]),
+            "filled": frozenset(data["filled"]),
+            "body_links": frozenset(data["body_links"]),
+        }
+    )
+
+
+def prepare(env, *, only: set[str] | None = None) -> dict:
+    """Resolve each routed save to done, or stage it for the model.
+
+    A save already related to a row that holds its link is done. A save holding no relation but
+    whose link sits on some row — left by an interrupted apply — is related, not duplicated."""
+    rows, options = idb.read_idb(env)
+    rows_by_id = {row.page_id: row for row in rows}
+    counts = {"staged": 0, "done": 0, "relinked": 0, "skipped_none": 0}
+    staged = []
+    for item in idb.query_routed_intel(env):
+        if only is not None and item["source_id"] not in only:
+            continue
+        if (item["distribute_notes"] or "").startswith(NONE_NOTE):
+            counts["skipped_none"] += 1
+            continue
+        link = item["ig_link"]
+        related = [rid for rid in item["intel"] if rid in rows_by_id]
+        if any(link in rows_by_id[rid].body_links for rid in related):
+            notion.write_distributed(env, item["page_id"], env.intel_version)
+            counts["done"] += 1
+            continue
+        holders = [row.page_id for row in rows if link in row.body_links]
+        if not item["intel"] and holders:
+            for row_id in holders:
+                idb.set_intel_relation(env, item["page_id"], row_id)
+            notion.write_distributed(env, item["page_id"], env.intel_version)
+            counts["done"] += 1
+            counts["relinked"] += 1
+            continue
+        staged.append({**item, "content": notion.get_page_content(env, item["page_id"])})
+    counts["staged"] = len(staged)
+    batch = {
+        "items": staged,
+        "rows": [_row_to_json(row) for row in rows],
+        "options": {column: sorted(values) for column, values in options.items()},
+    }
+    (staging_dir(env) / "batch.json").write_text(
+        json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    log.info("intel.prepare: %s", counts)
+    return counts
+
+
+def _render_items(items) -> str:
+    """One block per save: the raw source first, then enrich's summary, labelled as derived."""
+    out = []
+    for item in items:
+        content = item.get("content") or {}
+        parts = [
+            f"id: {item['source_id']}",
+            f"title: {item.get('title') or ''}",
+            f"author: {content.get('author') or ''}",
+            f"collections: {', '.join(item.get('collections') or [])}",
+        ]
+        for key in ("caption", "transcript", "ocr_text"):
+            if content.get(key):
+                parts.append(f"{key}: {content[key]}")
+        if item.get("summary"):
+            parts.append(f"{_SUMMARY_LABEL} {item['summary']}")
+        out.append("\n".join(parts))
+    return "\n\n---\n\n".join(out)
+
+
+def _render_options(options: dict) -> str:
+    return "\n".join(
+        f"  - {column}: {', '.join(sorted(options[column]))}" for column in sorted(options)
+    )
+
+
+def _render_prompt(template: str, options: dict, items) -> str:
+    return template.replace("{options}", _render_options(options)).replace(
+        "{items}", _render_items(items)
+    )
+
+
+def _usable(reply: SaveReply | None) -> bool:
+    """A brand or lesson reply with no usable row would mark its save done against nothing."""
+    return reply is not None and (reply.kind == "none" or bool(reply.entities))
+
+
+def _resolve(source_id, entity: Entity, rows, new_names, accept_possible) -> tuple[str, str | None]:
+    """("row", page_id), or ("new", key) where key names a row this run already made."""
+    if entity.kind == "lesson":
+        return "new", None
+    match = match_brand(entity.name, entity.handle, entity.shop_url, rows, new_names)
+    if match.kind == "row":
+        return "row", match.page_id
+    if match.kind == "possible" and source_id in accept_possible:
+        return "row", match.page_id
+    return "new", match.page_id if match.kind == "new" else None
+
+
+def _preview(rows, options, replies: list[SaveReply]) -> dict:
+    rows_by_id = {row.page_id: row for row in rows}
+    out = {
+        "new_brand": [],
+        "matched": [],
+        "possible": [],
+        "lessons": [],
+        "none": [],
+        "missing_options": set(),
+        "disagreements": [],
+    }
+    new_names: dict[str, str] = {}
+    for reply in replies:
+        if reply.kind == "none":
+            out["none"].append({"source_id": reply.source_id, "reason": reply.reason})
+            continue
+        for entity in reply.entities:
+            kept, missing = validate_options(entity.fields, options)
+            out["missing_options"].update(missing)
+            row = None
+            if entity.kind == "lesson":
+                out["lessons"].append({"source_id": reply.source_id, "title": entity.name})
+            else:
+                match = match_brand(entity.name, entity.handle, entity.shop_url, rows, new_names)
+                entry = {"source_id": reply.source_id, "name": entity.name}
+                if match.kind == "row":
+                    row = rows_by_id[match.page_id]
+                    out["matched"].append({**entry, "row": row.name})
+                elif match.kind == "possible":
+                    out["possible"].append({**entry, "row": rows_by_id[match.page_id].name})
+                    new_names.setdefault(normalise_name(entity.name), f"new:{len(new_names)}")
+                else:
+                    out["new_brand"].append({**entry, "merged": match.page_id is not None})
+                    if match.page_id is None and normalise_name(entity.name):
+                        new_names[normalise_name(entity.name)] = f"new:{len(new_names)}"
+            if row is not None:
+                for field in plan_cells(row, kept).disagreements:
+                    out["disagreements"].append(
+                        {
+                            "source_id": reply.source_id,
+                            "row": row.name,
+                            "column": field.column,
+                            "value": field.value,
+                        }
+                    )
+    out["missing_options"] = sorted([list(pair) for pair in out["missing_options"]])
+    return out
+
+
+def fill(env, *, model, template, call=None, sleep=time.sleep, chunk_size=8) -> dict:
+    """One checked model call per chunk. Stages the raw reply objects and a preview; writes nothing
+    to the IDB."""
+    call = call or claude_p.consolidate
+    d = staging_dir(env)
+    batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
+    items = batch["items"]
+    options = {column: set(values) for column, values in batch["options"].items()}
+    rows = [_row_from_json(data) for data in batch["rows"]]
+    raw_objects: list[dict] = []
+    parsed: list[SaveReply] = []
+    chunks = [items[start : start + chunk_size] for start in range(0, len(items), chunk_size)]
+    failed_chunks, last_error = 0, None
+    for number, chunk in enumerate(chunks, start=1):
+        known = {item["source_id"] for item in chunk}
+
+        def check(reply, known=known):
+            objects, bad = parse_results_jsonl(reply)
+            for raw in bad:
+                log.warning("intel.fill: unparseable reply line: %s", raw[:160])
+            usable = [(obj, parse_reply_line(obj, known)) for obj in objects]
+            usable = [(obj, reply_) for obj, reply_ in usable if _usable(reply_)]
+            if not usable:
+                raise ValueError("the reply holds no usable save")
+            return usable
+
+        try:
+            answered = call_checked(
+                _render_prompt(template, options, chunk),
+                model,
+                call=call,
+                sleep=sleep,
+                label=f"intel.fill: chunk {number}/{len(chunks)}",
+                check=check,
+                keep=d / "failed-reply.txt",
+            )
+        except RuntimeError as exc:
+            failed_chunks, last_error = failed_chunks + 1, exc
+            log.error("intel.fill: %s — its saves stay Routed", exc)
+            continue
+        for obj, reply in answered:
+            if reply.source_id not in {r.source_id for r in parsed}:
+                raw_objects.append(obj)
+                parsed.append(reply)
+        sleep(1)
+    if chunks and failed_chunks == len(chunks):
+        raise last_error
+
+    (d / "replies.json").write_text(
+        json.dumps(raw_objects, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (d / "preview.json").write_text(
+        json.dumps(_preview(rows, options, parsed), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    kinds = [reply.kind for reply in parsed]
+    return {
+        "brand": kinds.count("brand"),
+        "lesson": kinds.count("lesson"),
+        "none": kinds.count("none"),
+        "unanswered": len(items) - len(parsed),
+        "none_share": kinds.count("none") / len(items) if items else 0.0,
+    }
+
+
+def _append_brand_body(env, row_id: str, bullet: dict) -> None:
+    """Add a save's bullet under the row's `From saves` H2, creating the H2 below the clipping."""
+    blocks = notion.get_blocks_deep(env, row_id, max_depth=0)
+    last_anchor, in_section = None, False
+    for block in blocks:
+        kind = block["type"]
+        text = "".join(s.get("plain_text", "") for s in block.get(kind, {}).get("rich_text", []))
+        if kind == "heading_2" and text.strip() == FROM_SAVES:
+            in_section = True
+        elif kind.startswith("heading_"):
+            in_section = False
+        if in_section:
+            last_anchor = block["id"]
+    if last_anchor is None:
+        idb.append_idb_body(env, row_id, [from_saves_heading(), bullet], after=None)
+    else:
+        idb.append_idb_body(env, row_id, [bullet], after=last_anchor)
+
+
+def _cell_properties(plan, status) -> dict:
+    props = {column: idb.property_payload(column, f.value) for column, f in plan.writes.items()}
+    if status:
+        props["Research Status"] = idb.property_payload("Research Status", status)
+    return props
+
+
+def _verified(live: IdbRow, link: str, writes: dict) -> bool:
+    if link not in live.body_links:
+        return False
+    for column, field in writes.items():
+        if column == "Brand Type":
+            if not set(field.value) <= set(live.brand_type):
+                return False
+        elif column not in live.filled:
+            return False
+    return True
+
+
+def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[str, str, list]:
+    """Write one row's body, cells, status and relation, then read it back. Returns
+    (row_id, "created" | "updated", records); raises RuntimeError when the read-back disagrees."""
+    kept, missing = validate_options(entity.fields, options)
+    queue["missing_options"].extend(
+        {"source_id": item["source_id"], "column": c, "value": v} for c, v in missing
+    )
+    link, title = item["ig_link"], item.get("title") or item["source_id"]
+    if row_id is None:
+        plan = plan_cells(None, kept)
+        props = {
+            "Name": idb.property_payload("Name", entity.name),
+            **_cell_properties(plan, research_status_write(None)),
+        }
+        if entity.kind == "lesson":
+            children = lesson_body(list(entity.steps), title, link)
+        else:
+            children = [
+                from_saves_heading(),
+                save_bullet(title, item.get("summary"), link, list(entity.steps)),
+            ]
+        row_id = idb.create_idb_row(env, properties=props, children=children)
+        outcome = "created"
+    else:
+        _append_brand_body(
+            env, row_id, save_bullet(title, item.get("summary"), link, list(entity.steps))
+        )
+        live = idb.read_idb_row(env, row_id)
+        plan = plan_cells(live, kept)
+        props = _cell_properties(plan, research_status_write(live))
+        if props:
+            idb.update_idb_cells(env, row_id, props)
+        for field in plan.disagreements:
+            queue["disagreements"].append(
+                {
+                    "source_id": item["source_id"],
+                    "row": live.name,
+                    "column": field.column,
+                    "value": field.value,
+                }
+            )
+        if live.research_status in _REVIEWED:
+            queue["on_reviewed"].append({"source_id": item["source_id"], "row": live.name})
+        outcome = "updated"
+    idb.set_intel_relation(env, item["page_id"], row_id)
+    live = idb.read_idb_row(env, row_id)
+    stamp = datetime.now(timezone.utc).isoformat()
+    records = [
+        {
+            "source_id": item["source_id"],
+            "page_id": row_id,
+            "row_name": live.name or entity.name,
+            "column": column,
+            "value": field.value,
+            "source": field.source,
+            "trust": field.trust,
+            "written_at": stamp,
+        }
+        for column, field in plan.writes.items()
+    ]
+    if not _verified(live, link, plan.writes):
+        raise RuntimeError(f"row {row_id} did not read back with {link} and its written cells")
+    return row_id, outcome, records
+
+
+def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) -> dict:
+    """Per save: body -> cells -> status -> relation -> read back -> Distributed."""
+    d = staging_dir(env)
+    raw = json.loads((d / "replies.json").read_text(encoding="utf-8"))
+    known = {obj.get("source_id") for obj in raw}
+    replies = [r for r in (parse_reply_line(obj, known) for obj in raw) if _usable(r)]
+    items = {item["source_id"]: item for item in idb.query_routed_intel(env)}
+    rows, options = idb.read_idb(env)
+    new_names: dict[str, str] = {}
+    counts = {"created": 0, "updated": 0, "distributed": 0, "none": 0, "failed": 0}
+    queue = {"missing_options": [], "disagreements": [], "on_reviewed": [], "none": []}
+    runs_dir = Path(env.data_dir) / "idb" / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    run_file = runs_dir / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.jsonl"
+
+    for reply in replies:
+        item = items.get(reply.source_id)
+        if item is None:
+            log.warning("intel.apply: %s is no longer Routed — skipped", reply.source_id)
+            continue
+        if reply.kind == "none":
+            reason = reply.reason or "no reason given"
+            idb.write_intel_none(env, item["page_id"], reason)
+            queue["none"].append({"source_id": reply.source_id, "reason": reason})
+            counts["none"] += 1
+            continue
+        all_written = True
+        for entity in reply.entities:
+            _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
+            try:
+                row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
+            except RuntimeError as exc:
+                log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
+                all_written = False
+                continue
+            counts[outcome] += 1
+            with run_file.open("a", encoding="utf-8") as handle:
+                for record in records:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            live = idb.read_idb_row(env, row_id)
+            rows = [row for row in rows if row.page_id != row_id] + [live]
+            if entity.kind == "brand" and normalise_name(entity.name):
+                new_names[normalise_name(entity.name)] = row_id
+        if all_written:
+            notion.write_distributed(env, item["page_id"], version)
+            counts["distributed"] += 1
+        else:
+            counts["failed"] += 1
+    (d / "queue.json").write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
+    return counts
