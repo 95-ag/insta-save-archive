@@ -122,7 +122,7 @@ the URL. Schema properties are created automatically on first write.
 | `OLLAMA_BASE_URL` | only for `local` (default `http://localhost:11434`) |
 | `DATA_DIR` | optional; durable app data — crawl snapshots, slide images, backups (default `data`). `TMP_DIR` is staging only and safe to wipe |
 | `ENRICH_VERSION` | optional; overrides the default enrich prompt version (`v2.1-enrich`) |
-| `NOTION_KNOWLEDGE_DATABASE_ID` | the Knowledge-DB id — only for `distribute` |
+| `NOTION_TOPICS_DATABASE_ID` | the topic pages database id — only for `distribute` |
 | `DISTRIBUTE_VERSION` | optional; overrides the default distribute prompt version (`v3.0-distribute`) |
 | `NOTION_RECIPE_DATABASE_ID` | the recipe DB id — only for `recipe` |
 | `NOTION_GROCERY_DATABASE_ID` | the grocery DB id — only for `recipe`, to link ingredients |
@@ -374,7 +374,7 @@ into a row of the 🧠 Intelligence Database (IDB): one row per **brand the save
 one row per **lesson** for how-to content. It fills only what the save itself shows and leaves the shop
 research to a later Cowork session. Attended only, like `distribute` and `recipe`.
 
-Prerequisites: share the IDB with the `Insta Saves Archive` integration and set `NOTION_INTEL_DATABASE_ID`
+Prerequisites: share the IDB with the `Insta Saves Archive` integration and set `NOTION_RESEARCH_DATABASE_ID`
 in `.env`. Then run the one-off schema setup (it snapshots the IDB schema first, then renames the title
 `Brand Name` → `Name`, adds a `Research Status` select and a two-way relation to the archive DB):
 
@@ -490,7 +490,7 @@ page that changed meanwhile is refused. Trashed blocks are restorable from Notio
 refused non-interactively), is mutually exclusive with `--apply` and `--tables`, is idempotent,
 and clears the page's staging directory. After it, run the stage and `--apply` to refile.
 
-Requires `NOTION_KNOWLEDGE_DATABASE_ID` set in `.env` (see [Setup](#setup)).
+Requires `NOTION_TOPICS_DATABASE_ID` set in `.env` (see [Setup](#setup)).
 
 ## Failures, guardrails, backup
 

@@ -5,7 +5,7 @@ from insta_save.config import env as envcfg
 def _set(monkeypatch, **kw):
     for k in ["NOTION_TOKEN", "NOTION_DATABASE_ID", "TMP_DIR", "EXTRACT_VERSION",
               "ENRICH_VERSION", "NOTION_WRITE_DELAY", "EXTRACT_DELAY_MIN", "EXTRACT_DELAY_MAX",
-              "DISPLAY_MODE", "COOKIES_FILE", "NOTION_KNOWLEDGE_DATABASE_ID", "DISTRIBUTE_VERSION",
+              "DISPLAY_MODE", "COOKIES_FILE", "NOTION_TOPICS_DATABASE_ID", "DISTRIBUTE_VERSION",
               "NOTION_RECIPE_DATABASE_ID", "NOTION_GROCERY_DATABASE_ID", "RECIPE_VERSION",
               "DATA_DIR"]:
         monkeypatch.delenv(k, raising=False)
@@ -71,7 +71,7 @@ def test_enrich_version_override(monkeypatch):
 
 
 def test_load_env_reads_knowledge_database_id(monkeypatch):
-    _set(monkeypatch, NOTION_KNOWLEDGE_DATABASE_ID="kdb-123")
+    _set(monkeypatch, NOTION_TOPICS_DATABASE_ID="kdb-123")
     assert envcfg.load_env().notion_knowledge_database_id == "kdb-123"
 
 
@@ -120,7 +120,7 @@ def test_kb_user_blocks_defaults_and_reads_env(monkeypatch):
 
 
 def test_env_carries_the_intel_database_id(monkeypatch):
-    _set(monkeypatch, NOTION_INTEL_DATABASE_ID="abc")
+    _set(monkeypatch, NOTION_RESEARCH_DATABASE_ID="abc")
     assert envcfg.load_env().notion_intel_database_id == "abc"
 
 

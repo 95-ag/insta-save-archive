@@ -630,7 +630,7 @@ def get_knowledge_page(env: EnvConfig, name: str) -> str:
     must stop the run rather than silently write somewhere else."""
     validate_notion(env)
     if not env.notion_knowledge_database_id:
-        raise RuntimeError("Missing NOTION_KNOWLEDGE_DATABASE_ID — set it to the Knowledge DB")
+        raise RuntimeError("Missing NOTION_TOPICS_DATABASE_ID — set it to the topic pages database")
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_knowledge_database_id)
     matches, cursor = [], None
@@ -681,7 +681,7 @@ def query_knowledge_boundaries(env: EnvConfig) -> list[PageBoundary]:
     and archived notes have none."""
     validate_notion(env)
     if not env.notion_knowledge_database_id:
-        raise RuntimeError("Missing NOTION_KNOWLEDGE_DATABASE_ID — set it to the Knowledge DB")
+        raise RuntimeError("Missing NOTION_TOPICS_DATABASE_ID — set it to the topic pages database")
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_knowledge_database_id)
 
