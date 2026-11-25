@@ -15,7 +15,7 @@ Turn your Instagram saves into a searchable, organized Notion database — each 
 **Reference**
 - [How it works](#how-it-works) — the pipeline and status flow
 - [Setup](#setup) · [Configuration](#configuration) · [Running](#running) · [Backends](#backends)
-- [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends) · [Distribute](#distribute-optional) · [Recipe](#recipe-optional)
+- [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends) · [Distribute](#distribute-optional) · [Recipe](#recipe-optional) · [Intelligence Database](#intelligence-database-optional)
 - [Failures, guardrails, backup](#failures-guardrails-backup) · [Reprocessing](#reprocessing) · [Troubleshooting](#troubleshooting)
 - [Requirements](#requirements) · [Repo layout](#repo-layout)
 
@@ -366,6 +366,50 @@ the model's stated reason and `--apply` marks it `Misrouted`, rather than creati
 failed row write leaves the item `Routed` for the next run. Ingredient lines are matched to
 existing grocery rows by name and **never create one**; anything unmatched is listed in
 `tmp/recipe/unmatched_ingredients.json` for you to add by hand.
+
+## Intelligence Database (optional)
+
+`recipe`'s sibling, for the clothing-business saves routed to `Intelligence Database`. It files each save
+into a row of the 🧠 Intelligence Database (IDB): one row per **brand the save is about** (not the poster),
+one row per **lesson** for how-to content. It fills only what the save itself shows and leaves the shop
+research to a later Cowork session. Attended only, like `distribute` and `recipe`.
+
+Prerequisites: share the IDB with the `Insta Saves Archive` integration and set `NOTION_INTEL_DATABASE_ID`
+in `.env`. Then run the one-off schema setup (it snapshots the IDB schema first, then renames the title
+`Brand Name` → `Name`, adds a `Research Status` select and a two-way relation to the archive DB):
+
+```bash
+isa run --stage intel --setup
+```
+
+```bash
+isa run --stage intel                         # prepare + fill; writes nothing to the IDB
+isa run --stage intel --apply                 # confirm, then write
+isa run --stage intel --source-id a,b,c       # limit to given source ids
+isa run --stage intel --apply --yes           # skip the confirm prompt
+isa run --stage intel --apply --accept-possible a,b
+```
+
+The first command stages everything under `tmp/intel/` and prints new brand rows, matched rows, *possible
+matches*, lesson rows, `kind = none` saves, missing options, and cells ISA wanted to change but may not.
+A brand is matched to an existing row by Instagram handle, then shop domain. A name-only match to one of
+your own rows is only *proposed* — pass its source id to `--accept-possible` to merge; otherwise it becomes
+a new row.
+
+**What ISA writes:** `Name`, `Brand Type`, `Saved Coz`, `Instagram URL`, `Shop/Website`, `Country`, `City`,
+`Technique`, `Product Categories`, `Research Status` (`Imported` only) and the `Insta Saves` relation, plus
+a `From saves` section in the row body. Only **empty** cells are written; the one exception is adding
+`Learning` to a filled `Brand Type`. A select value with no live option is dropped and reported — ISA never
+adds an option. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
+
+`--apply` writes the body, the cells, the status and the relation, re-reads the row, and only then marks the
+save `Distributed`. A save the model calls neither brand nor lesson (`kind = none`) stays `Routed` with
+`intel: none — <reason>` in its notes, and later runs skip it until that note is cleared. If more than 5% of
+the saves come back `kind = none`, the dry run warns: stop and decide before applying.
+
+After each apply ISA rebuilds `data/idb/cowork-handoff.md` from the run records in `data/idb/runs/` and a
+live read of the IDB: a queue for the shop pass, then each value ISA wrote with its source and trust level
+(`stated`, `inferred`, `default`). A cell you edited since is marked `changed since ISA`.
 
 ## Distribute (optional)
 
