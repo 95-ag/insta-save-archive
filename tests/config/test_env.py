@@ -7,7 +7,7 @@ def _set(monkeypatch, **kw):
               "ENRICH_VERSION", "NOTION_WRITE_DELAY", "EXTRACT_DELAY_MIN", "EXTRACT_DELAY_MAX",
               "DISPLAY_MODE", "COOKIES_FILE", "NOTION_TOPICS_DATABASE_ID", "DISTRIBUTE_VERSION",
               "NOTION_RECIPE_DATABASE_ID", "NOTION_GROCERY_DATABASE_ID", "RECIPE_VERSION",
-              "DATA_DIR"]:
+              "DATA_DIR", "NOTION_RESEARCH_DATABASE_ID", "RESEARCH_VERSION"]:
         monkeypatch.delenv(k, raising=False)
     for k, v in kw.items():
         monkeypatch.setenv(k, v)
