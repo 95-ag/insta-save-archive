@@ -390,6 +390,8 @@ isa run --stage intel --apply --yes           # skip the confirm prompt
 isa run --stage intel --apply --accept-possible a,b
 ```
 
+`--setup` and `--apply` ask for confirmation; a non-interactive run refuses unless you pass `--yes`.
+
 The first command stages everything under `tmp/intel/` and prints new brand rows, matched rows, *possible
 matches*, lesson rows, `kind = none` saves, missing options, and cells ISA wanted to change but may not.
 A brand is matched to an existing row by Instagram handle, then shop domain. A name-only match to one of

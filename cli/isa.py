@@ -32,7 +32,7 @@ from insta_save.orchestrator.status_report import (
 from insta_save.orchestrator.config_gate import ensure_run_json, run_config_gate
 
 STAGES = ["discover", "ingest", "select", "extract", "calibrate", "enrich", "deterministic",
-          "route", "distribute", "recipe"]
+          "route", "distribute", "recipe", "intel"]
 
 
 def _guard(load, *args, **kwargs):
@@ -260,7 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--evaluate", action="store_true",
                      help="route: score boundary routing against tag routing on the answer key")
     run.add_argument("--source-id", default=None,
-                     help="route: route this one item (e.g. a collection-less item)")
+                     help="route: route this one item (e.g. a collection-less item); "
+                          "intel: limit to these source ids, comma-separated")
     run.add_argument("--limit", type=int, default=None)
     run.add_argument("--reextract", action="store_true")
     run.add_argument("--retry-failed", action="store_true")
@@ -285,6 +286,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="distribute: run only the table pass on --target (no new items)")
     run.add_argument("--reroute", action="store_true",
                      help="route: re-evaluate already-Routed items against the current routes.json")
+    run.add_argument("--setup", action="store_true",
+                     help="intel: one-off Intelligence Database schema setup")
+    run.add_argument("--accept-possible", default=None,
+                     help="intel --apply: comma-separated source ids whose name-only match to "
+                          "one of your rows is accepted")
     run.add_argument("--yes", action="store_true",
                      help="skip the distribute apply/rebuild confirmation")
 
@@ -898,7 +904,113 @@ def dispatch_run(args) -> None:
             return
         except (RuntimeError, ValueError) as exc:
             raise SystemExit(str(exc))
+    if args.stage == "intel":
+        _dispatch_intel(args)
+        return
     raise SystemExit(f"isa run --stage {args.stage}: not implemented yet (v2 — see ARCHITECTURE.md)")
+
+
+def _confirmed(args, refusal: str, question: str, yes_label: str, yes_hint: str) -> bool:
+    """The attended write gate: --yes, else a prompt; a non-interactive run without --yes refuses."""
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        raise SystemExit(f"{refusal}: refusing to write without confirmation in a non-interactive "
+                         f"run — re-run in a terminal or pass --yes")
+    choice = tui.confirm_action(
+        question,
+        [(yes_label, "apply", yes_hint), ("Cancel — write nothing", "cancel", "write nothing")],
+    )
+    return choice == "apply"
+
+
+def _split_ids(raw: str | None) -> set[str] | None:
+    return {part.strip() for part in raw.split(",") if part.strip()} if raw else None
+
+
+def _dispatch_intel(args) -> None:
+    from insta_save.adapters import notion_intel
+    from insta_save.helpers.observability import flush_logs
+    from insta_save.intel_handoff import build_handoff
+    from insta_save.stages import intel
+
+    env = _guard(_load_env)
+    if not env.notion_intel_database_id:
+        raise SystemExit(
+            "isa run --stage intel: NOTION_RESEARCH_DATABASE_ID is not set — point it at the "
+            "Intelligence Database (and share that database with the integration)"
+        )
+    ensure_schema(env)
+    run_cfg = _guard(_load_run)
+    log_path = setup_logging("intel")
+    print(f"Logging to {_rel(log_path)}")
+    try:
+        if args.setup:
+            plan = notion_intel.plan_intel_schema(env)
+            print(f"Schema setup plan: {plan}")
+            if not any(plan.values()):
+                print("Nothing to set up — the schema is already in place.")
+                return
+            if not _confirmed(args, "isa run --stage intel --setup",
+                              "Change the Intelligence Database schema as planned?",
+                              "Apply the setup", "rename the title, add the status and relation"):
+                print("Cancelled — nothing written.")
+                return
+            result = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb")
+            print(f"Schema setup done: {result}")
+            return
+
+        if args.apply:
+            if not _confirmed(args, "isa run --stage intel --apply",
+                              "Write the staged saves into the Intelligence Database?",
+                              "Apply these saves", "write rows and cells, relate, then verify"):
+                print(f"Cancelled — nothing written; staged files kept in "
+                      f"{_rel(intel.staging_dir(env))}.")
+                return
+            version = f"{run_cfg.intel.model}/{env.intel_version}"
+            counts = intel.apply(
+                env, version=version, accept_possible=_split_ids(args.accept_possible) or set()
+            )
+            print(
+                f"Intel: {counts['created']} row(s) created, {counts['updated']} updated, "
+                f"{counts['distributed']} save(s) Distributed, {counts['none']} neither brand "
+                f"nor lesson."
+            )
+            if counts["failed"]:
+                print(f"  ⚠ {counts['failed']} save(s) failed to verify and stay Routed — "
+                      f"see the log.")
+            print(f"Handoff for Cowork: {_rel(build_handoff(env))}")
+            return
+
+        counts = intel.prepare(env, only=_split_ids(args.source_id))
+        if counts["staged"] == 0:
+            print(f"Nothing left to file ({counts['done']} already done, "
+                  f"{counts['skipped_none']} marked none).")
+            return
+        result = intel.fill(
+            env,
+            model=run_cfg.intel.model,
+            template=Path("prompts/intel_v1.0.txt").read_text(encoding="utf-8"),
+        )
+        d = intel.staging_dir(env)
+        print(
+            f"Staged {counts['staged']} save(s): {result['brand']} brand, {result['lesson']} "
+            f"lesson, {result['none']} neither -> {_rel(d)}"
+        )
+        if result["unanswered"]:
+            print(f"  ⚠ {result['unanswered']} save(s) got no reply and stay Routed.")
+        if result["none_share"] > 0.05:
+            print(f"  ⚠ kind=none is {result['none_share']:.0%} — above 5%, stop and decide "
+                  f"before --apply")
+        print(f"  Review {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
+        print("Nothing has been written to the Intelligence Database yet.")
+    except TerminalBackendError as exc:
+        flush_logs()
+        print(f"\n⏹  stopped · {exc}")
+        print("   This won't resolve by retrying now (usage limit / auth). "
+              "Resume later with: isa run --stage intel")
+    except (RuntimeError, ValueError) as exc:
+        raise SystemExit(str(exc))
 
 
 def _has_collections() -> bool:

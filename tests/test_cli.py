@@ -2045,3 +2045,142 @@ def test_route_prints_boundary_moves_and_the_boundary_count(monkeypatch, capsys)
     assert "by boundary: 1" in out
     assert "A post: Page A → Page B — B owns it" in out
     assert "s2: Page A → stays Tagged — no page owns it" in out
+
+
+def _stub_intel(monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0.0, plan=None):
+    import cli.isa as isa
+    from insta_save.adapters import notion_intel
+    from insta_save.stages import intel
+
+    seen = {"prepare_only": "unset", "fill": 0, "apply": 0, "setup": 0, "handoff": 0}
+    env = types.SimpleNamespace(
+        tmp_dir=str(tmp_path / "tmp"),
+        data_dir=str(tmp_path / "data"),
+        notion_intel_database_id=intel_db,
+        intel_version="v1.0-intel",
+    )
+    monkeypatch.setattr(isa, "_load_env", lambda: env)
+    run_cfg = types.SimpleNamespace(intel=types.SimpleNamespace(backend="claude-p", model="m"))
+    monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
+    monkeypatch.setattr(isa, "ensure_schema", lambda e: None)
+    monkeypatch.setattr(isa, "setup_logging", lambda name: "x.log")
+
+    def _prepare(e, *, only=None):
+        seen["prepare_only"] = only
+        return {"staged": staged, "done": 0, "relinked": 0, "skipped_none": 0}
+
+    def _fill(e, **kw):
+        seen["fill"] += 1
+        return {"brand": staged, "lesson": 0, "none": 0, "unanswered": 0, "none_share": none_share}
+
+    def _apply(e, **kw):
+        seen["apply"] += 1
+        seen["accept"] = kw.get("accept_possible")
+        return {"created": 1, "updated": 0, "distributed": 1, "none": 0, "failed": 0}
+
+    monkeypatch.setattr(intel, "prepare", _prepare)
+    monkeypatch.setattr(intel, "fill", _fill)
+    monkeypatch.setattr(intel, "apply", _apply)
+    monkeypatch.setattr(notion_intel, "plan_intel_schema", lambda e: plan or {"rename_title": True})
+
+    def _apply_schema(e, p, snapshot_dir):
+        seen["setup"] += 1
+        return {"title": "Name"}
+
+    monkeypatch.setattr(notion_intel, "apply_intel_schema", _apply_schema)
+
+    def _handoff(e):
+        seen["handoff"] += 1
+        return tmp_path / "data" / "idb" / "cowork-handoff.md"
+
+    monkeypatch.setattr("insta_save.intel_handoff.build_handoff", _handoff)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "intel_v1.0.txt").write_text("{options}{items}", encoding="utf-8")
+    return seen
+
+
+def test_intel_stage_without_apply_writes_nothing(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    assert seen["fill"] == 1 and seen["apply"] == 0 and seen["setup"] == 0
+    assert "Nothing has been written" in capsys.readouterr().out
+
+
+def test_intel_stage_refuses_without_intel_db_id(monkeypatch, tmp_path):
+    import cli.isa as isa
+
+    _stub_intel(monkeypatch, tmp_path, intel_db="")
+    with pytest.raises(SystemExit, match="NOTION_RESEARCH_DATABASE_ID"):
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+
+
+def test_intel_apply_refuses_non_interactive_without_yes(monkeypatch, tmp_path):
+    import sys as _sys
+
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(SystemExit, match="--yes"):
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply"]))
+    assert seen["apply"] == 0
+
+
+def test_intel_setup_refuses_non_interactive_without_yes(monkeypatch, tmp_path):
+    import sys as _sys
+
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(SystemExit, match="--yes"):
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup"]))
+    assert seen["setup"] == 0
+
+
+def test_intel_setup_with_yes_applies_the_plan(monkeypatch, tmp_path):
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
+    assert seen["setup"] == 1
+
+
+def test_intel_prints_the_none_share_warning_above_five_percent(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    _stub_intel(monkeypatch, tmp_path, none_share=0.15)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    assert "above 5%" in capsys.readouterr().out
+
+
+def test_intel_no_warning_at_or_below_five_percent(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    _stub_intel(monkeypatch, tmp_path, none_share=0.05)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    assert "above 5%" not in capsys.readouterr().out
+
+
+def test_intel_source_id_splits_on_commas(monkeypatch, tmp_path):
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    args = ["run", "--stage", "intel", "--source-id", "a, b,c"]
+    isa.dispatch_run(isa.build_parser().parse_args(args))
+    assert seen["prepare_only"] == {"a", "b", "c"}
+
+
+def test_intel_apply_with_yes_passes_accepted_ids_and_writes_the_handoff(
+    monkeypatch, tmp_path, capsys
+):
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    args = ["run", "--stage", "intel", "--apply", "--yes", "--accept-possible", "x,y"]
+    isa.dispatch_run(isa.build_parser().parse_args(args))
+    assert seen["apply"] == 1 and seen["accept"] == {"x", "y"} and seen["handoff"] == 1
+    assert "cowork-handoff.md" in capsys.readouterr().out
