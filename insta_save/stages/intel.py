@@ -63,11 +63,12 @@ def _row_from_json(data: dict) -> IdbRow:
 def prepare(env, *, only: set[str] | None = None) -> dict:
     """Resolve each routed save to done, or stage it for the model.
 
-    A save already related to a row that holds its link is done. A save holding no relation but
-    whose link sits on some row — left by an interrupted apply — is related, not duplicated."""
+    Only a save already related to a row that holds its link is done: apply relates a row after
+    reading it back, so the relation is the proof. A link on an unrelated row is an interrupted
+    apply, and it is staged so apply can re-verify that row instead of trusting it."""
     rows, options = idb.read_idb(env)
     rows_by_id = {row.page_id: row for row in rows}
-    counts = {"staged": 0, "done": 0, "relinked": 0, "skipped_none": 0}
+    counts = {"staged": 0, "done": 0, "skipped_none": 0}
     staged = []
     for item in idb.query_routed_intel(env):
         if only is not None and item["source_id"] not in only:
@@ -80,14 +81,6 @@ def prepare(env, *, only: set[str] | None = None) -> dict:
         if any(link in rows_by_id[rid].body_links for rid in related):
             notion.write_distributed(env, item["page_id"], env.intel_version)
             counts["done"] += 1
-            continue
-        holders = [row.page_id for row in rows if link in row.body_links]
-        if not item["intel"] and holders:
-            for row_id in holders:
-                idb.set_intel_relation(env, item["page_id"], row_id)
-            notion.write_distributed(env, item["page_id"], env.intel_version)
-            counts["done"] += 1
-            counts["relinked"] += 1
             continue
         staged.append({**item, "content": notion.get_page_content(env, item["page_id"])})
     counts["staged"] = len(staged)
@@ -304,9 +297,20 @@ def _verified(live: IdbRow, link: str, writes: dict) -> bool:
     return True
 
 
+def _holder(entity: Entity, holders: list[IdbRow]) -> str | None:
+    """A row that already holds this save's link and carries the entity's name: left by an earlier
+    apply that stopped before the relation, so it is finished, not duplicated."""
+    wanted = normalise_name(entity.name)
+    for row in holders:
+        if wanted and normalise_name(row.name) == wanted:
+            return row.page_id
+    return None
+
+
 def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[str, str, list]:
-    """Write one row's body, cells, status and relation, then read it back. Returns
-    (row_id, "created" | "updated", records); raises RuntimeError when the read-back disagrees."""
+    """Write one row's body, cells and status, read it back, and only then relate the save to it.
+    Returns (row_id, "created" | "updated", records); raises RuntimeError when the read-back
+    disagrees, leaving the save unrelated so nothing downstream reads it as done."""
     kept, missing = validate_options(entity.fields, options)
     queue["missing_options"].extend(
         {"source_id": item["source_id"], "column": c, "value": v} for c, v in missing
@@ -328,10 +332,11 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
         row_id = idb.create_idb_row(env, properties=props, children=children)
         outcome = "created"
     else:
-        _append_brand_body(
-            env, row_id, save_bullet(title, item.get("summary"), link, list(entity.steps))
-        )
         live = idb.read_idb_row(env, row_id)
+        if link not in live.body_links:
+            _append_brand_body(
+                env, row_id, save_bullet(title, item.get("summary"), link, list(entity.steps))
+            )
         plan = plan_cells(live, kept)
         props = _cell_properties(plan, research_status_write(live))
         if props:
@@ -348,7 +353,6 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
         if live.research_status in _REVIEWED:
             queue["on_reviewed"].append({"source_id": item["source_id"], "row": live.name})
         outcome = "updated"
-    idb.set_intel_relation(env, item["page_id"], row_id)
     live = idb.read_idb_row(env, row_id)
     stamp = datetime.now(timezone.utc).isoformat()
     records = [
@@ -366,6 +370,7 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
     ]
     if not _verified(live, link, plan.writes):
         raise RuntimeError(f"row {row_id} did not read back with {link} and its written cells")
+    idb.set_intel_relation(env, item["page_id"], row_id)
     return row_id, outcome, records
 
 
@@ -380,9 +385,11 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
     new_names: dict[str, str] = {}
     counts = {"created": 0, "updated": 0, "distributed": 0, "none": 0, "failed": 0}
     queue = {"missing_options": [], "disagreements": [], "on_reviewed": [], "none": []}
-    runs_dir = Path(env.data_dir) / "idb" / "runs"
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    run_file = runs_dir / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.jsonl"
+    idb_dir = Path(env.data_dir) / "idb"
+    (idb_dir / "runs").mkdir(parents=True, exist_ok=True)
+    (idb_dir / "queue").mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    run_file = idb_dir / "runs" / f"{stamp}.jsonl"
 
     for reply in replies:
         item = items.get(reply.source_id)
@@ -396,8 +403,11 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
             counts["none"] += 1
             continue
         all_written = True
+        holders = [row for row in rows if item["ig_link"] in row.body_links]
         for entity in reply.entities:
-            _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
+            key = _holder(entity, holders)
+            if key is None:
+                _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
             try:
                 row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
             except RuntimeError as exc:
@@ -410,12 +420,14 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
                     handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             live = idb.read_idb_row(env, row_id)
             rows = [row for row in rows if row.page_id != row_id] + [live]
-            if entity.kind == "brand" and normalise_name(entity.name):
+            if outcome == "created" and entity.kind == "brand" and normalise_name(entity.name):
                 new_names[normalise_name(entity.name)] = row_id
         if all_written:
             notion.write_distributed(env, item["page_id"], version)
             counts["distributed"] += 1
         else:
             counts["failed"] += 1
-    (d / "queue.json").write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
+    (idb_dir / "queue" / f"{stamp}.json").write_text(
+        json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return counts

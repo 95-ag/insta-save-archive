@@ -1,3 +1,4 @@
+import json
 import types
 from pathlib import Path
 
@@ -2067,7 +2068,7 @@ def _stub_intel(monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0
 
     def _prepare(e, *, only=None):
         seen["prepare_only"] = only
-        return {"staged": staged, "done": 0, "relinked": 0, "skipped_none": 0}
+        return {"staged": staged, "done": 0, "skipped_none": 0}
 
     def _fill(e, **kw):
         seen["fill"] += 1
@@ -2184,3 +2185,41 @@ def test_intel_apply_with_yes_passes_accepted_ids_and_writes_the_handoff(
     isa.dispatch_run(isa.build_parser().parse_args(args))
     assert seen["apply"] == 1 and seen["accept"] == {"x", "y"} and seen["handoff"] == 1
     assert "cowork-handoff.md" in capsys.readouterr().out
+
+
+_PREVIEW = {
+    "new_brand": [{"source_id": "N1", "name": "Fresh Label", "merged": False}],
+    "matched": [{"source_id": "M1", "name": "Mimekori", "row": "Mimekori"}],
+    "possible": [{"source_id": "P1", "name": "Popflex", "row": "POPFLEX®"}],
+    "lessons": [{"source_id": "L1", "title": "Block basics"}],
+    "none": [{"source_id": "X1", "reason": "a meme"}],
+    "missing_options": [["Technique", "Embroidery"]],
+    "disagreements": [{"source_id": "M1", "row": "Mimekori", "column": "Country", "value": "UK"}],
+}
+
+
+def _write_preview(tmp_path):
+    d = tmp_path / "tmp" / "intel"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "preview.json").write_text(json.dumps(_PREVIEW), encoding="utf-8")
+
+
+def test_intel_dry_run_prints_the_preview_and_the_possible_matches(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    _stub_intel(monkeypatch, tmp_path)
+    _write_preview(tmp_path)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    out = capsys.readouterr().out
+    assert "new brand rows 1" in out and "Popflex" in out and "POPFLEX®" in out
+    assert "--accept-possible" in out and "Embroidery" in out and "Country" in out
+
+
+def test_intel_apply_shows_the_preview_before_it_writes(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    _stub_intel(monkeypatch, tmp_path)
+    _write_preview(tmp_path)
+    args = ["run", "--stage", "intel", "--apply", "--yes"]
+    isa.dispatch_run(isa.build_parser().parse_args(args))
+    assert "Popflex" in capsys.readouterr().out

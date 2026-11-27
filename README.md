@@ -392,8 +392,9 @@ isa run --stage intel --apply --accept-possible a,b
 
 `--setup` and `--apply` ask for confirmation; a non-interactive run refuses unless you pass `--yes`.
 
-The first command stages everything under `tmp/intel/` and prints new brand rows, matched rows, *possible
-matches*, lesson rows, `kind = none` saves, missing options, and cells ISA wanted to change but may not.
+The first command stages everything under `tmp/intel/` and prints the counts of new brand rows, matched rows, *possible
+matches* (listed), lesson rows and `kind = none` saves, plus missing options and cells ISA wanted to change but may not
+(`preview.json` has the full list; `--apply` shows the same summary before it asks).
 A brand is matched to an existing row by Instagram handle, then shop domain. A name-only match to one of
 your own rows is only *proposed* — pass its source id to `--accept-possible` to merge; otherwise it becomes
 a new row.
@@ -404,12 +405,12 @@ a `From saves` section in the row body. Only **empty** cells are written; the on
 `Learning` to a filled `Brand Type`. A select value with no live option is dropped and reported — ISA never
 adds an option. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
 
-`--apply` writes the body, the cells, the status and the relation, re-reads the row, and only then marks the
-save `Distributed`. A save the model calls neither brand nor lesson (`kind = none`) stays `Routed` with
+`--apply` writes the body, the cells and the status, re-reads the row, and only then sets the relation and marks the
+save `Distributed`; a re-run finishes a row an interrupted apply left behind instead of creating a second. A save the model calls neither brand nor lesson (`kind = none`) stays `Routed` with
 `intel: none — <reason>` in its notes, and later runs skip it until that note is cleared. If more than 5% of
 the saves come back `kind = none`, the dry run warns: stop and decide before applying.
 
-After each apply ISA rebuilds `data/idb/cowork-handoff.md` from the run records in `data/idb/runs/` and a
+After each apply ISA rebuilds `data/idb/cowork-handoff.md` from the run records in `data/idb/runs/`, every apply's queue in `data/idb/queue/` and a
 live read of the IDB: a queue for the shop pass, then each value ISA wrote with its source and trust level
 (`stated`, `inferred`, `default`). A cell you edited since is marked `changed since ISA`.
 

@@ -29,6 +29,17 @@ def load_run_records(runs_dir: Path) -> list[dict]:
     return list(latest.values())
 
 
+def load_queue(queue_dir: Path) -> dict:
+    """Every apply's queue merged, so a pilot's entries survive the run after it."""
+    merged = {"missing_options": [], "disagreements": [], "on_reviewed": [], "none": []}
+    paths = sorted(Path(queue_dir).glob("*.json")) if Path(queue_dir).is_dir() else []
+    for path in paths:
+        queue = json.loads(path.read_text(encoding="utf-8"))
+        for key, entries in merged.items():
+            entries.extend(e for e in queue.get(key, []) if e not in entries)
+    return merged
+
+
 def _live_value(column: str, prop: dict):
     column_type = WRITABLE[column]
     if column_type == "title":
@@ -174,7 +185,7 @@ def write_handoff(env, text: str) -> Path:
 
 
 def build_handoff(env) -> Path:
-    """Rebuild the handoff from every run record, the last apply's queue and a live IDB read."""
+    """Rebuild the handoff from every run record, every apply's queue and a live IDB read."""
     records = load_run_records(Path(env.data_dir) / "idb" / "runs")
-    queue = json.loads((Path(env.tmp_dir) / "intel" / "queue.json").read_text(encoding="utf-8"))
+    queue = load_queue(Path(env.data_dir) / "idb" / "queue")
     return write_handoff(env, render_handoff(records, read_live_values(env), queue))

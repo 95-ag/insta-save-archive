@@ -41,6 +41,7 @@ class FakeIdb:
         self.notes = {}
         self.updates = []
         self.verify_blind = False
+        self.appends = []
 
     def add_row(self, name, *, cells=None, links=(), isa_made=False, status=None, page_id=None):
         page_id = page_id or f"row{len(self.rows)}"
@@ -112,6 +113,7 @@ class FakeIdb:
                 row["cells"][column] = payload["value"]
 
     def append_idb_body(self, env, page_id, children, *, after):
+        self.appends.append(page_id)
         for block in _walk(children):
             for span in block[block["type"]].get("rich_text", []):
                 if "link" in span["text"]:
@@ -201,16 +203,17 @@ def test_prepare_skips_an_item_already_on_its_row(env, idb):
     idb.relations["pg-A"] = [row]
     idb.items = [_item("A", LINK_A, intel=[row])]
     counts = intel.prepare(env)
-    assert counts == {"staged": 0, "done": 1, "relinked": 0, "skipped_none": 0}
+    assert counts == {"staged": 0, "done": 1, "skipped_none": 0}
     assert idb.notion.distributed == ["pg-A"]
 
 
-def test_prepare_relates_a_row_that_already_holds_the_link(env, idb):
-    row = idb.add_row("Mimekori", links={LINK_A}, isa_made=True)
+def test_prepare_stages_a_save_whose_link_sits_on_an_unrelated_row(env, idb):
+    """Not done: the row may never have read back, so apply must re-verify it, not prepare."""
+    idb.add_row("Mimekori", links={LINK_A}, isa_made=False)
     idb.items = [_item("A", LINK_A)]
     counts = intel.prepare(env)
-    assert counts == {"staged": 0, "done": 1, "relinked": 1, "skipped_none": 0}
-    assert idb.relations["pg-A"] == [row] and idb.notion.distributed == ["pg-A"]
+    assert counts == {"staged": 1, "done": 0, "skipped_none": 0}
+    assert idb.relations == {} and idb.notion.distributed == []
 
 
 def test_prepare_skips_intel_none_notes(env, idb):
@@ -433,3 +436,54 @@ def test_prompt_file_carries_competitor_rule_and_slots():
     lines = text.splitlines()
     for phrase in ("{options}", "{items}", "India", "surely big", "stated", "inferred", "default"):
         assert any(phrase in line for line in lines), phrase
+
+
+def test_apply_name_only_save_after_a_handle_match_does_not_merge_into_a_user_row(env, idb):
+    user = idb.add_row(
+        "Mimekori", cells={"Instagram URL": "https://www.instagram.com/mimekori/"}, status=None
+    )
+    replies = [_brand_reply("A", "Mimekori", handle="@mimekori"), _brand_reply("B", "Mimekori")]
+    _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
+    counts = _apply(env)
+    assert counts["updated"] == 1 and counts["created"] == 1
+    assert idb.rows[user]["links"] == {LINK_A}
+
+
+def test_apply_rerun_reuses_a_row_that_already_holds_the_link(env, idb):
+    orphan = idb.add_row("New Label", links={LINK_A}, isa_made=False)
+    _stage(env, idb, [_brand_reply("A", "New Label")], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 0 and len(idb.rows) == 1
+    assert idb.appends == [] and idb.relations["pg-A"] == [orphan]
+    assert idb.notion.distributed == ["pg-A"]
+
+
+def test_apply_rerun_reuses_an_orphan_lesson_row(env, idb):
+    orphan = idb.add_row("Block printing basics", links={LINK_A}, isa_made=False)
+    reply = {
+        "source_id": "A",
+        "kind": "lesson",
+        "lessons": [{"title": "Block printing basics", "process_steps": ["carve"], "fields": []}],
+    }
+    _stage(env, idb, [reply], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 0 and len(idb.rows) == 1
+    assert idb.relations["pg-A"] == [orphan]
+
+
+def test_apply_relates_only_after_verify(env, idb):
+    idb.verify_blind = True
+    _stage(env, idb, [_brand_reply("A", "New Label")], [_item("A", LINK_A)])
+    assert _apply(env)["failed"] == 1
+    assert idb.relations == {}
+    idb.verify_blind = False
+    counts = intel.prepare(env)
+    assert counts["done"] == 0 and idb.notion.distributed == []
+
+
+def test_apply_keeps_each_runs_queue_under_data(env, idb):
+    _stage(env, idb, [_brand_reply("A", "One")], [_item("A", LINK_A)])
+    _apply(env)
+    _stage(env, idb, [_brand_reply("B", "Two")], [_item("B", LINK_B)])
+    _apply(env)
+    assert len(list((Path(env.data_dir) / "idb" / "queue").glob("*.json"))) == 2

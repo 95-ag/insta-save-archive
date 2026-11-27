@@ -928,6 +928,28 @@ def _split_ids(raw: str | None) -> set[str] | None:
     return {part.strip() for part in raw.split(",") if part.strip()} if raw else None
 
 
+def _print_intel_preview(staging: Path) -> None:
+    """What `--apply` will do, from the dry run's preview.json — the review the apply gate needs."""
+    path = staging / "preview.json"
+    if not path.exists():
+        return
+    pv = json.loads(path.read_text(encoding="utf-8"))
+    print(
+        f"  new brand rows {len(pv['new_brand'])} · matched {len(pv['matched'])} · "
+        f"possible {len(pv['possible'])} · lessons {len(pv['lessons'])} · "
+        f"neither {len(pv['none'])}"
+    )
+    for p in pv["possible"]:
+        print(f"    possible: {p['source_id']} {p['name']!r} ~ your row {p['row']!r}")
+    if pv["possible"]:
+        print("  ⚠ a possible match becomes a NEW row unless its source id is passed to "
+              "--accept-possible")
+    for column, value in pv["missing_options"]:
+        print(f"    no option {value!r} in {column} — dropped")
+    for d in pv["disagreements"]:
+        print(f"    kept your {d['column']} on {d['row']!r}; the save said {d['value']!r}")
+
+
 def _dispatch_intel(args) -> None:
     from insta_save.adapters import notion_intel
     from insta_save.helpers.observability import flush_logs
@@ -961,6 +983,7 @@ def _dispatch_intel(args) -> None:
             return
 
         if args.apply:
+            _print_intel_preview(intel.staging_dir(env))
             if not _confirmed(args, "isa run --stage intel --apply",
                               "Write the staged saves into the Intelligence Database?",
                               "Apply these saves", "write rows and cells, relate, then verify"):
@@ -1002,7 +1025,8 @@ def _dispatch_intel(args) -> None:
         if result["none_share"] > 0.05:
             print(f"  ⚠ kind=none is {result['none_share']:.0%} — above 5%, stop and decide "
                   f"before --apply")
-        print(f"  Review {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
+        _print_intel_preview(d)
+        print(f"  Full preview {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
         print("Nothing has been written to the Intelligence Database yet.")
     except TerminalBackendError as exc:
         flush_logs()

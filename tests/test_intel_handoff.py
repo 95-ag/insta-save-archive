@@ -124,11 +124,33 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
     (runs / "r.jsonl").write_text(
         json.dumps(_record("p1", "Mime", "City", "Delhi")) + "\n", encoding="utf-8"
     )
-    staging = tmp_path / "tmp" / "intel"
-    staging.mkdir(parents=True)
-    (staging / "queue.json").write_text(json.dumps(EMPTY_QUEUE), encoding="utf-8")
+    queues = tmp_path / "data" / "idb" / "queue"
+    queues.mkdir(parents=True)
+    (queues / "r.json").write_text(json.dumps(EMPTY_QUEUE), encoding="utf-8")
     monkeypatch.setattr(
         "insta_save.intel_handoff.read_live_values", lambda e: {"p1": {"City": "Delhi"}}
     )
     path = build_handoff(env)
     assert "City · Delhi · caption · stated" in path.read_text(encoding="utf-8")
+
+
+def test_load_queue_merges_every_run_without_repeats(tmp_path):
+    from insta_save.intel_handoff import load_queue
+
+    first = {**EMPTY_QUEUE, "none": [{"source_id": "S1", "reason": "a meme"}]}
+    second = {
+        **EMPTY_QUEUE,
+        "none": [{"source_id": "S1", "reason": "a meme"}],
+        "missing_options": [{"source_id": "S2", "column": "Technique", "value": "Embroidery"}],
+    }
+    (tmp_path / "a.json").write_text(json.dumps(first), encoding="utf-8")
+    (tmp_path / "b.json").write_text(json.dumps(second), encoding="utf-8")
+    merged = load_queue(tmp_path)
+    assert merged["none"] == [{"source_id": "S1", "reason": "a meme"}]
+    assert len(merged["missing_options"]) == 1
+
+
+def test_load_queue_with_no_runs_is_empty(tmp_path):
+    from insta_save.intel_handoff import load_queue
+
+    assert load_queue(tmp_path / "nope") == EMPTY_QUEUE
