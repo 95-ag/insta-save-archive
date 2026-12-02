@@ -294,6 +294,23 @@ def test_fill_preview_lists_possible_matches_and_missing_options(env, idb):
     assert ["Technique", "Embroidery"] in preview["missing_options"]
 
 
+def test_fill_preview_puts_two_spellings_of_one_handle_on_one_new_row(env, idb):
+    idb.items = [_item("A", LINK_A), _item("B", LINK_B)]
+    intel.prepare(env)
+    replies = "\n".join(
+        json.dumps(reply)
+        for reply in (
+            _brand_reply("A", "Mason Jones", handle="masonjonesartwork"),
+            _brand_reply("B", "MJA", handle="@MasonJonesArtwork"),
+        )
+    )
+    intel.fill(
+        env, model="m", template=_template(), call=lambda p, m: replies, sleep=lambda s: None
+    )
+    preview = json.loads((intel.staging_dir(env) / "preview.json").read_text())
+    assert [entry["merged"] for entry in preview["new_brand"]] == [False, True]
+
+
 # --- apply -------------------------------------------------------------------
 def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
     row = idb.add_row(
@@ -432,9 +449,30 @@ def test_apply_adds_learning_to_a_filled_brand_type(env, idb):
 
 
 def test_prompt_file_carries_competitor_rule_and_slots():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.0.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.1.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in ("{options}", "{items}", "India", "surely big", "stated", "inferred", "default"):
+        assert any(phrase in line for line in lines), phrase
+
+
+def test_prompt_file_carries_the_owner_scope_rules():
+    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.1.txt").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    for phrase in (
+        "spare fabric",
+        "lino",
+        "business help",
+        "design inspiration",
+        "named for the poster",
+        "never invent a step",
+        "the owner's own filing",
+        "an idea the owner can make",
+        "ONLY when nothing in the post is sold as clothing",
+        "Outside India",
+        "Inspo is",
+        "clothing raw materials",
+        "NAMES AND HANDLES",
+    ):
         assert any(phrase in line for line in lines), phrase
 
 

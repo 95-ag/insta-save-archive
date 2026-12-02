@@ -2097,7 +2097,7 @@ def _stub_intel(monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0
     monkeypatch.setattr("insta_save.intel_handoff.build_handoff", _handoff)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "prompts").mkdir()
-    (tmp_path / "prompts" / "intel_v1.0.txt").write_text("{options}{items}", encoding="utf-8")
+    (tmp_path / "prompts" / "intel_v1.1.txt").write_text("{options}{items}", encoding="utf-8")
     return seen
 
 
