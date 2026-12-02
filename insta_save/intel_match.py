@@ -1,7 +1,9 @@
 """Matching a save's brand to a row of the Intelligence Database.
 
-Pure logic, no Notion client. Order: Instagram handle, shop domain, then exact normalised name.
-A name-only match to a row the user made is only proposed — a looser merge links the wrong brand.
+Pure logic, no Notion client. Order: Instagram handle, shop domain, then brand keys.
+A brand's keys are its name, handle and shop-domain stem with case, accents, spaces and punctuation
+removed, so whichever of them a model writes as the name, the save reaches the same row. A key-only
+match to a row the user made is only proposed — a looser merge links the wrong brand.
 """
 
 import re
@@ -11,6 +13,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 _INSTAGRAM_PREFIX = re.compile(r"^(?:https?://)?(?:www\.)?instagram\.com/", re.IGNORECASE)
+_GENERIC_SUBDOMAINS = {"shop", "store", "m"}
 
 
 @dataclass(frozen=True)
@@ -57,8 +60,26 @@ def normalise_name(name: str | None) -> str | None:
     if not name:
         return None
     folded = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
-    kept = "".join(c for c in folded.lower() if c.isalnum() or c.isspace())
-    return " ".join(kept.split()) or None
+    return "".join(c for c in folded.lower() if c.isalnum()) or None
+
+
+def _domain_stem(url: str | None) -> str | None:
+    host = normalise_domain(url)
+    if not host:
+        return None
+    labels = host.split(".")
+    if len(labels) > 2 and labels[0] in _GENERIC_SUBDOMAINS:
+        labels = labels[1:]
+    return normalise_name(labels[0])
+
+
+def brand_keys(name: str | None, handle: str | None, shop_url: str | None) -> set[str]:
+    keys = {normalise_name(name), normalise_name(normalise_handle(handle)), _domain_stem(shop_url)}
+    return {key for key in keys if key}
+
+
+def _row_keys(row: IdbRow) -> set[str]:
+    return brand_keys(row.name, row.handle, row.domain)
 
 
 def _is_candidate(row: IdbRow) -> bool:
@@ -72,7 +93,7 @@ def match_brand(
     rows: list[IdbRow],
     new_names: dict[str, str],
 ) -> Match:
-    """`new_names` maps a normalised name to the temp key of a row this run will create; a
+    """`new_names` maps each brand key to the temp key of a row this run will create; a
     second save of that brand gets `Match("new", key)` so both land on one row."""
     candidates = [row for row in rows if _is_candidate(row)]
 
@@ -88,14 +109,15 @@ def match_brand(
             if normalise_domain(row.domain) == wanted_domain:
                 return Match("row", row.page_id)
 
-    wanted_name = normalise_name(name)
-    if wanted_name:
+    wanted_keys = brand_keys(name, handle, shop_url)
+    if wanted_keys:
         for row in candidates:
-            if row.isa_made and normalise_name(row.name) == wanted_name:
+            if row.isa_made and wanted_keys & _row_keys(row):
                 return Match("row", row.page_id)
-        if wanted_name in new_names:
-            return Match("new", new_names[wanted_name])
+        for key in sorted(wanted_keys):
+            if key in new_names:
+                return Match("new", new_names[key])
         for row in candidates:
-            if not row.isa_made and normalise_name(row.name) == wanted_name:
+            if not row.isa_made and wanted_keys & _row_keys(row):
                 return Match("possible", row.page_id)
     return Match("new", None)

@@ -26,7 +26,7 @@ from insta_save.intel_cells import (
     research_status_write,
     validate_options,
 )
-from insta_save.intel_match import IdbRow, match_brand, normalise_name
+from insta_save.intel_match import IdbRow, brand_keys, match_brand, normalise_name
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +145,14 @@ def _resolve(source_id, entity: Entity, rows, new_names, accept_possible) -> tup
     return "new", match.page_id if match.kind == "new" else None
 
 
+def _register(new_names: dict[str, str], entity: Entity, key: str, *, replace=True) -> None:
+    """Every key of a brand this run creates points at its row, so a later save that writes the
+    brand's name, handle or domain differently still lands on it."""
+    for brand_key in brand_keys(entity.name, entity.handle, entity.shop_url):
+        if replace or brand_key not in new_names:
+            new_names[brand_key] = key
+
+
 def _preview(rows, options, replies: list[SaveReply]) -> dict:
     rows_by_id = {row.page_id: row for row in rows}
     out = {
@@ -175,11 +183,11 @@ def _preview(rows, options, replies: list[SaveReply]) -> dict:
                     out["matched"].append({**entry, "row": row.name})
                 elif match.kind == "possible":
                     out["possible"].append({**entry, "row": rows_by_id[match.page_id].name})
-                    new_names.setdefault(normalise_name(entity.name), f"new:{len(new_names)}")
+                    _register(new_names, entity, f"new:{len(new_names)}", replace=False)
                 else:
                     out["new_brand"].append({**entry, "merged": match.page_id is not None})
-                    if match.page_id is None and normalise_name(entity.name):
-                        new_names[normalise_name(entity.name)] = f"new:{len(new_names)}"
+                    if match.page_id is None:
+                        _register(new_names, entity, f"new:{len(new_names)}")
             if row is not None:
                 for field in plan_cells(row, kept).disagreements:
                     out["disagreements"].append(
@@ -420,8 +428,8 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
                     handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             live = idb.read_idb_row(env, row_id)
             rows = [row for row in rows if row.page_id != row_id] + [live]
-            if outcome == "created" and entity.kind == "brand" and normalise_name(entity.name):
-                new_names[normalise_name(entity.name)] = row_id
+            if outcome == "created" and entity.kind == "brand":
+                _register(new_names, entity, row_id)
         if all_written:
             notion.write_distributed(env, item["page_id"], version)
             counts["distributed"] += 1

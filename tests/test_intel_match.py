@@ -1,6 +1,7 @@
 from insta_save.intel_match import (
     IdbRow,
     Match,
+    brand_keys,
     match_brand,
     normalise_domain,
     normalise_handle,
@@ -67,3 +68,30 @@ def test_normalise_name_folds_accents():
     assert normalise_name("Tulipán Originals") == normalise_name("tulipan originals")
     assert normalise_name("  POPFLEX® ") == "popflex"
     assert normalise_name(None) is None
+
+
+def test_normalise_name_ignores_spaces_and_punctuation():
+    key = normalise_name("TARAMA JEANS")
+    assert key == normalise_name("taramajeans") == normalise_name("Tarama-Jeans") == "taramajeans"
+
+
+def test_a_name_written_as_the_handle_proposes_the_users_row():
+    rows = [_row("tj", name="TARAMA JEANS", domain="taramajeans.com")]
+    assert match_brand("taramajeans", "taramajeans", None, rows, {}) == Match("possible", "tj")
+
+
+def test_a_handle_equal_to_a_rows_domain_stem_proposes_the_row():
+    rows = [_row("tj", name="Tarama Denim Co", domain="https://www.taramajeans.com/")]
+    assert match_brand("Tarama", "@taramajeans", None, rows, {}) == Match("possible", "tj")
+
+
+def test_a_save_named_differently_reaches_the_same_new_row_by_its_handle():
+    keys = brand_keys("Mason Jones Artwork", None, None)
+    new_names = {key: "new-1" for key in keys}
+    assert match_brand("masonjonesartwork", None, None, [], new_names) == Match("new", "new-1")
+    assert match_brand("MJA", "@masonjonesartwork", None, [], new_names) == Match("new", "new-1")
+
+
+def test_brand_keys_skip_a_generic_shop_subdomain():
+    assert brand_keys(None, None, "shop.nabee.ca") == {"nabee"}
+    assert brand_keys("Nabee", "nabee.ca", None) == {"nabee", "nabeeca"}
