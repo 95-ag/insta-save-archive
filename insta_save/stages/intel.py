@@ -49,6 +49,16 @@ def staging_dir(env) -> Path:
     return d
 
 
+# A previous cycle's replies would otherwise be applied against this cycle's batch.
+_STAGED_FILES = ("replies.json", "preview.json", "failed-reply.txt")
+
+
+def _clear_staging(env) -> None:
+    d = staging_dir(env)
+    for name in _STAGED_FILES:
+        (d / name).unlink(missing_ok=True)
+
+
 def _row_to_json(row: IdbRow) -> dict:
     data = asdict(row)
     data["filled"] = sorted(row.filled)
@@ -73,6 +83,7 @@ def prepare(env, *, only: set[str] | None = None) -> dict:
     Only a save already related to a row that holds its link is done: apply relates a row after
     reading it back, so the relation is the proof. A link on an unrelated row is an interrupted
     apply, and it is staged so apply can re-verify that row instead of trusting it."""
+    _clear_staging(env)
     rows, options = idb.read_idb(env)
     rows_by_id = {row.page_id: row for row in rows}
     counts = {"staged": 0, "done": 0, "skipped_none": 0}
@@ -423,8 +434,10 @@ def _relate_and_finish(env, item, row_ids: list[str], version: str) -> None:
 
 def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) -> dict:
     """Per save: body -> cells -> status -> read back each row -> relate all -> Distributed."""
-    d = staging_dir(env)
-    raw = json.loads((d / "replies.json").read_text(encoding="utf-8"))
+    replies_file = staging_dir(env) / "replies.json"
+    if not replies_file.exists():
+        raise RuntimeError("nothing staged — run isa run --stage intel first")
+    raw = json.loads(replies_file.read_text(encoding="utf-8"))
     known = {obj.get("source_id") for obj in raw}
     items = {item["source_id"]: item for item in idb.query_routed_intel(env)}
     tags = {source_id: item.get("tags") or [] for source_id, item in items.items()}

@@ -721,3 +721,20 @@ def test_fill_preview_reports_a_missing_discovery_option_for_a_new_row(env, idb,
     )
     preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
     assert ["Discovery Source", "IG Reels"] in preview["missing_options"]
+
+
+@pytest.mark.parametrize("items", [[_item("A", LINK_A)], []], ids=["staged", "nothing staged"])
+def test_prepare_clears_the_previous_runs_staging(env, idb, items):
+    d = intel.staging_dir(env)
+    for name in ("replies.json", "preview.json", "failed-reply.txt"):
+        (d / name).write_text("stale", encoding="utf-8")
+    idb.items = items
+    intel.prepare(env)
+    assert not any(
+        (d / name).exists() for name in ("replies.json", "preview.json", "failed-reply.txt")
+    )
+
+
+def test_apply_with_nothing_staged_says_so(env, idb):
+    with pytest.raises(RuntimeError, match="nothing staged"):
+        _apply(env)
