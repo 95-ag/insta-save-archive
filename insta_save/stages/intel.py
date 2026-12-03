@@ -478,15 +478,15 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
                     _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
                 try:
                     row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
+                    counts[outcome] += 1
+                    with run_file.open("a", encoding="utf-8") as handle:
+                        for record in records:
+                            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                    reread(row_id)
                 except RuntimeError as exc:
                     log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
                     continue
                 written.append(row_id)
-                counts[outcome] += 1
-                with run_file.open("a", encoding="utf-8") as handle:
-                    for record in records:
-                        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-                reread(row_id)
                 if outcome == "created" and entity.kind == "brand":
                     _register(new_names, entity, row_id)
             if len(written) < len(reply.entities):
@@ -498,9 +498,12 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
                 log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
                 counts["failed"] += 1
                 continue
-            for row_id in dict.fromkeys(written):
-                reread(row_id)
             counts["distributed"] += 1
+            for row_id in dict.fromkeys(written):
+                try:
+                    reread(row_id)
+                except RuntimeError as exc:  # the save is done; only the local copy is stale
+                    log.warning("intel.apply: could not re-read row %s — %s", row_id, exc)
     finally:
         (idb_dir / "queue" / f"{stamp}.json").write_text(
             json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8"

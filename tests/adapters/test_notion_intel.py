@@ -318,3 +318,18 @@ def test_create_idb_row_with_no_children_creates_a_bare_page(monkeypatch):
     _patch(monkeypatch, client)
     assert notion_intel.create_idb_row(_Env(), properties={"Name": {}}, children=[]) == "new-row"
     assert [c for c in client.calls if c[0] == "create"] == [("create", {"Name": {}}, 0)]
+
+
+def test_read_idb_row_turns_a_notion_error_into_a_runtime_error(monkeypatch):
+    import httpx
+
+    client = _Fake()
+    _read_ready(client)
+
+    def broken(page_id):
+        raise httpx.ConnectError("down")
+
+    client.pages.retrieve = broken
+    _patch(monkeypatch, client)
+    with pytest.raises(RuntimeError, match="r1"):
+        notion_intel.read_idb_row(_Env(), "r1")

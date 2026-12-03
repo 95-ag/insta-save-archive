@@ -2081,7 +2081,9 @@ def test_route_prints_boundary_moves_and_the_boundary_count(monkeypatch, capsys)
     assert "s2: Page A → stays Tagged — no page owns it" in out
 
 
-def _stub_intel(monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0.0, plan=None):
+def _stub_intel(
+    monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0.0, plan=None, replies=True
+):
     import cli.isa as isa
     from insta_save.adapters import notion_intel
     from insta_save.stages import intel
@@ -2094,6 +2096,9 @@ def _stub_intel(monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0
         intel_version="v1.0-intel",
     )
     monkeypatch.setattr(isa, "_load_env", lambda: env)
+    if replies:
+        (tmp_path / "tmp" / "intel").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "tmp" / "intel" / "replies.json").write_text("[]", encoding="utf-8")
     run_cfg = types.SimpleNamespace(intel=types.SimpleNamespace(backend="claude-p", model="m"))
     monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
     monkeypatch.setattr(isa, "ensure_schema", lambda e: None)
@@ -2161,6 +2166,18 @@ def test_intel_apply_refuses_non_interactive_without_yes(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="--yes"):
         isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply"]))
     assert seen["apply"] == 0
+
+
+def test_intel_apply_with_nothing_staged_says_so_before_any_prompt(monkeypatch, tmp_path, capsys):
+    import sys as _sys
+
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path, replies=False)
+    monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply"]))
+    assert "nothing staged — run isa run --stage intel first" in capsys.readouterr().out
+    assert seen["apply"] == 0 and seen["handoff"] == 0
 
 
 def test_intel_setup_refuses_non_interactive_without_yes(monkeypatch, tmp_path):

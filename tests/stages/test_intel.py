@@ -738,3 +738,54 @@ def test_prepare_clears_the_previous_runs_staging(env, idb, items):
 def test_apply_with_nothing_staged_says_so(env, idb):
     with pytest.raises(RuntimeError, match="nothing staged"):
         _apply(env)
+
+
+def test_apply_a_failed_reread_after_the_relation_still_counts_the_save(env, idb, monkeypatch):
+    real_relate, real_read = idb.set_intel_relation, idb.read_idb_row
+    armed = []
+
+    def relate(env_, item_page_id, row_ids):
+        if item_page_id == "pg-A":
+            armed.append(True)
+        return real_relate(env_, item_page_id, row_ids)
+
+    def read(env_, page_id):
+        if armed:
+            armed.clear()
+            raise RuntimeError("notion: failed to read")
+        return real_read(env_, page_id)
+
+    monkeypatch.setattr(idb, "set_intel_relation", relate)
+    monkeypatch.setattr(idb, "read_idb_row", read)
+    _stage(
+        env,
+        idb,
+        [_brand_reply("A", "One"), _brand_reply("B", "Two")],
+        [_item("A", LINK_A), _item("B", LINK_B)],
+    )
+    counts = _apply(env)
+    assert counts["distributed"] == 2 and counts["failed"] == 0
+    assert idb.notion.distributed == ["pg-A", "pg-B"]
+    assert len(list((Path(env.data_dir) / "idb" / "queue").glob("*.json"))) == 1
+
+
+def test_apply_a_failed_reread_after_a_row_write_fails_only_that_save(env, idb, monkeypatch):
+    real_read = idb.read_idb_row
+    calls = []
+
+    def read(env_, page_id):
+        calls.append(page_id)
+        if len(calls) == 2:  # the first is _write_entity's verify, the second apply's re-read
+            raise RuntimeError("notion: failed to read")
+        return real_read(env_, page_id)
+
+    monkeypatch.setattr(idb, "read_idb_row", read)
+    _stage(
+        env,
+        idb,
+        [_brand_reply("A", "One"), _brand_reply("B", "Two")],
+        [_item("A", LINK_A), _item("B", LINK_B)],
+    )
+    counts = _apply(env)
+    assert counts["failed"] == 1 and counts["distributed"] == 1
+    assert idb.notion.distributed == ["pg-B"]

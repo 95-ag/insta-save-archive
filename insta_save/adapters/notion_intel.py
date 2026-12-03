@@ -236,13 +236,19 @@ def read_idb(env) -> tuple[list[IdbRow], dict[str, set[str]]]:
 
 
 def read_idb_row(env, page_id: str) -> IdbRow:
-    """One row read live, for verifying a write."""
+    """One row read live, for verifying a write. A Notion failure is a RuntimeError, so the
+    apply loop can fail one save and go on."""
     _require_idb(env)
     client = Client(auth=env.notion_token)
-    _, props, relation_name = _idb_schema(client, env)
-    title_name, _ = _title_property(props)
-    page = client.pages.retrieve(page_id=page_id)
-    return _build_row(env, page, title_name, relation_name, client.users.me()["id"])
+    try:
+        _, props, relation_name = _idb_schema(client, env)
+        title_name, _ = _title_property(props)
+        page = client.pages.retrieve(page_id=page_id)
+        return _build_row(env, page, title_name, relation_name, client.users.me()["id"])
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(
+            f"notion: failed to read Intelligence Database row {page_id}: {e}"
+        ) from e
 
 
 def create_idb_row(env, *, properties: dict, children: list) -> str:

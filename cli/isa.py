@@ -1005,6 +1005,9 @@ def _dispatch_intel(args) -> None:
             return
 
         if args.apply:
+            if not (intel.staging_dir(env) / "replies.json").exists():
+                print("nothing staged — run isa run --stage intel first")
+                return
             _print_intel_preview(intel.staging_dir(env))
             if not _confirmed(
                 args,
