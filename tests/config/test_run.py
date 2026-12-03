@@ -138,3 +138,15 @@ def test_run_intel_falls_back_to_distribute(tmp_path):
 def test_run_intel_reads_its_block(tmp_path):
     cfg = runcfg.load_run_config(_write(tmp_path, {"intel": {"model": "claude-haiku"}}))
     assert cfg.intel.model == "claude-haiku"
+
+
+def test_a_partial_intel_block_inherits_distributes_backend(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {
+        "distribute": {"backend": "api"}, "intel": {"model": "x"}}))
+    assert cfg.intel == runcfg.DistributeConfig("api", "x")
+
+
+def test_a_partial_recipe_block_inherits_distributes_backend(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {
+        "distribute": {"backend": "api"}, "recipe": {"model": "x"}}))
+    assert cfg.recipe == runcfg.DistributeConfig("api", "x")

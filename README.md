@@ -160,7 +160,7 @@ All config files live in `config/`. Private ones are gitignored.
 - **`guardrails`** — hard caps; a run stops before exceeding them. Set `max_spend_usd` for the `api` backend.
 - **`route`** — `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's). The check itself is the `--boundary-check` flag (see [Boundary check](#routesjson--optional-routing-committed-example)); an old `boundary_check` key here is ignored with a warning.
 - **`distribute`** — `backend` (default `claude-p`), `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
-- **`recipe`**, **`intel`** — `backend` / `model` for those stages; an absent block uses distribute's.
+- **`recipe`**, **`intel`** — `backend` / `model` for those stages; an absent key uses distribute's.
 
 ### `collections.json` — groups + grouping + extract *(private, gitignored)*
 
