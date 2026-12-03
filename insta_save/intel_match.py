@@ -3,7 +3,8 @@
 Pure logic, no Notion client. Order: Instagram handle, shop domain, then brand keys.
 A brand's keys are its name, handle and shop-domain stem with case, accents, spaces and punctuation
 removed, so whichever of them a model writes as the name, the save reaches the same row. A key-only
-match to a row the user made is only proposed — a looser merge links the wrong brand.
+match to a row the user made is only proposed — a looser merge links the wrong brand. A host many
+brands share (link-in-bio, chat, marketplace, short link) says nothing about which brand a link is.
 """
 
 import re
@@ -14,6 +15,22 @@ from urllib.parse import urlparse
 
 _INSTAGRAM_PREFIX = re.compile(r"^(?:https?://)?(?:www\.)?instagram\.com/", re.IGNORECASE)
 _GENERIC_SUBDOMAINS = {"shop", "store", "m"}
+# Matched by suffix, so `api.whatsapp.com` is shared too. Builders that give each shop its own
+# subdomain (`*.myshopify.com`, `*.wixsite.com`, `*.carrd.co`, `*.blogspot.com`) stay out: there
+# the subdomain is the brand.
+SHARED_HOSTS = frozenset(
+    {
+        "linktr.ee", "linkin.bio", "beacons.ai", "bio.link", "lnk.bio", "taplink.cc",
+        "campsite.bio", "milkshake.app", "superprofile.bio", "topmate.io", "cosmofeed.com",
+        "wa.me", "whatsapp.com", "t.me", "telegram.me",
+        "bit.ly", "tinyurl.com", "rb.gy", "cutt.ly", "amzn.to", "amzn.in",
+        "instamojo.com", "razorpay.me", "razorpay.com", "rzp.io", "mydukaan.io", "dukaan.app",
+        "shop.app", "checkout.shopify.com",
+        "etsy.com", "amazon.in", "amazon.com", "flipkart.com", "meesho.com", "myntra.com",
+        "ajio.com", "nykaa.com", "nykaafashion.com",
+        "facebook.com", "fb.com", "youtube.com", "youtu.be", "docs.google.com", "forms.gle",
+    }
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -63,8 +80,17 @@ def normalise_name(name: str | None) -> str | None:
     return "".join(c for c in folded.lower() if c.isalnum()) or None
 
 
-def _domain_stem(url: str | None) -> str | None:
+def _is_shared_host(host: str) -> bool:
+    return any(host == shared or host.endswith("." + shared) for shared in SHARED_HOSTS)
+
+
+def _own_domain(url: str | None) -> str | None:
     host = normalise_domain(url)
+    return None if host is None or _is_shared_host(host) else host
+
+
+def _domain_stem(url: str | None) -> str | None:
+    host = _own_domain(url)
     if not host:
         return None
     labels = host.split(".")
@@ -103,7 +129,7 @@ def match_brand(
             if normalise_handle(row.handle) == wanted_handle:
                 return Match("row", row.page_id)
 
-    wanted_domain = normalise_domain(shop_url)
+    wanted_domain = _own_domain(shop_url)
     if wanted_domain:
         for row in candidates:
             if normalise_domain(row.domain) == wanted_domain:

@@ -95,3 +95,44 @@ def test_a_save_named_differently_reaches_the_same_new_row_by_its_handle():
 def test_brand_keys_skip_a_generic_shop_subdomain():
     assert brand_keys(None, None, "shop.nabee.ca") == {"nabee"}
     assert brand_keys("Nabee", "nabee.ca", None) == {"nabee", "nabeeca"}
+
+
+def test_a_shared_link_in_bio_host_does_not_merge_two_brands():
+    rows = [_row("a", name="Alpha Label", domain="https://linktr.ee/alphalabel", isa_made=True)]
+    assert match_brand("Beta Studio", None, "https://linktr.ee/betastudio", rows, {}) == Match(
+        "new", None
+    )
+
+
+def test_a_shared_host_matches_its_subdomains_too():
+    rows = [_row("a", name="Alpha Label", domain="https://api.whatsapp.com/send?phone=1")]
+    assert match_brand("Beta Studio", None, "https://api.whatsapp.com/send?phone=2", rows, {}) == (
+        Match("new", None)
+    )
+
+
+def test_a_shared_host_yields_no_brand_key():
+    assert brand_keys(None, None, "https://wa.me/919999999999") == set()
+    assert brand_keys("Alpha", None, "https://linktr.ee/alpha") == {"alpha"}
+    assert brand_keys(None, None, "https://www.etsy.com/shop/Alpha") == set()
+
+
+def test_two_linktree_brands_in_one_run_get_two_rows():
+    first_keys = brand_keys("Alpha Label", None, "https://linktr.ee/alphalabel")
+    new_names = {key: "new-1" for key in first_keys}
+    assert match_brand("Beta Studio", None, "https://linktr.ee/betastudio", [], new_names) == (
+        Match("new", None)
+    )
+
+
+def test_a_per_shop_subdomain_host_still_keys_its_shop():
+    assert brand_keys(None, None, "https://brandx.myshopify.com/") == {"brandx"}
+    rows = [_row("x", name="Brand X", domain="https://brandx.myshopify.com/")]
+    assert match_brand("Other", None, "brandx.myshopify.com", rows, {}) == Match("row", "x")
+
+
+def test_an_own_shop_domain_still_matches():
+    rows = [_row("o", name="Own Label", domain="https://ownlabel.in/")]
+    assert match_brand("Anything", None, "https://www.ownlabel.in/products/a", rows, {}) == Match(
+        "row", "o"
+    )
