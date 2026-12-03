@@ -574,8 +574,8 @@ def test_tally_counts_deterministic_pending(monkeypatch):
         "is_extract_path": lambda self, cols: False,   # deterministic branch
         "enrich_group": lambda self, cols: None,
     })()
-    pages = [{"status": "Imported", "collections": ["BLR"]},
-             {"status": "Imported", "collections": ["BLR"]}]
+    pages = [{"status": "Imported", "collections": ["NYC"]},
+             {"status": "Imported", "collections": ["NYC"]}]
     monkeypatch.setattr(sequence, "_parse_page",
                         lambda p: (p["status"], p["collections"]))
     queued, enrichable, tagged, deterministic = sequence._tally(pages, cfg)

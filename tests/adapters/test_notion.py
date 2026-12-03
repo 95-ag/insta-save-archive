@@ -80,11 +80,11 @@ def test_row_includes_author():
     page = {"id": "p1", "properties": {
         "source_id": {"rich_text": [{"text": {"content": "abc"}}]},
         "author": {"rich_text": [{"text": {"content": "playconveyor"}}]},
-        "collection": {"multi_select": [{"name": "Makeup"}]},
+        "collection": {"multi_select": [{"name": "Ceramics"}]},
     }}
     row = notion._row(page)
     assert row["author"] == "playconveyor"
-    assert row["collections"] == ["Makeup"]
+    assert row["collections"] == ["Ceramics"]
 
 
 def test_row_author_none_when_absent():
@@ -151,13 +151,13 @@ def test_write_deterministic_builds_minimal_props(monkeypatch):
     monkeypatch.setattr(notion, "validate_notion", lambda env: None)
 
     env = type("E", (), {"notion_token": "t"})()
-    notion.write_deterministic(env, "pg", "Makeup — dinarakasko", ["makeup"], "deterministic-v2.0")
+    notion.write_deterministic(env, "pg", "Ceramics — some.creator", ["ceramics"], "deterministic-v2.0")
 
     props = captured["props"]
     assert captured["page_id"] == "pg"
     assert props["status"]["select"]["name"] == "Tagged"
-    assert props["title"]["title"][0]["text"]["content"] == "Makeup — dinarakasko"
-    assert props["tags"]["multi_select"] == [{"name": "makeup"}]
+    assert props["title"]["title"][0]["text"]["content"] == "Ceramics — some.creator"
+    assert props["tags"]["multi_select"] == [{"name": "ceramics"}]
     assert props["enrich_version"]["rich_text"][0]["text"]["content"] == "deterministic-v2.0"
     # no summary/externals written
     assert "summary" not in props and "externals" not in props

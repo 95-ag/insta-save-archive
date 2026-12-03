@@ -160,9 +160,9 @@ All config files live in `config/`. Private ones are gitignored.
 {
   "groups": ["Hustling", "Biz", "Creative", "Content", "Lifestyle", "uncategorized"],
   "collections": {
-    "Coding - AI":      { "group": "Hustling",  "extract": true },
-    "Website Handling": { "group": "Hustling",  "extract": true },
-    "Makeup":           { "group": "Lifestyle", "extract": false }
+    "Web Projects":     { "group": "Hustling",  "extract": true },
+    "Site Notes":       { "group": "Hustling",  "extract": true },
+    "Ceramics":         { "group": "Lifestyle", "extract": false }
   }
 }
 ```

@@ -7,7 +7,7 @@ FIXTURE = {
     "collections": {
         "Coding": {"group": "Hustling", "extract": True},
         "CollectionTwo": {"group": "Biz", "extract": True},
-        "Makeup": {"group": "Lifestyle", "extract": False},
+        "Ceramics": {"group": "Lifestyle", "extract": False},
     },
 }
 
@@ -32,7 +32,7 @@ def test_collections_in_group(tmp_path):
 def test_extract_collections_in_group(tmp_path):
     c = _load(tmp_path)
     assert c.extract_collections_in_group("Hustling") == {"Coding"}   # extract=yes
-    assert c.extract_collections_in_group("Lifestyle") == set()       # Makeup is extract=no
+    assert c.extract_collections_in_group("Lifestyle") == set()       # Ceramics is extract=no
 
 
 def test_group_order_index(tmp_path):
@@ -44,8 +44,8 @@ def test_group_order_index(tmp_path):
 def test_is_extract_path(tmp_path):
     c = _load(tmp_path)
     assert c.is_extract_path(["Coding"]) is True
-    assert c.is_extract_path(["Makeup"]) is False
-    assert c.is_extract_path(["Makeup", "Coding"]) is True  # any extract=yes
+    assert c.is_extract_path(["Ceramics"]) is False
+    assert c.is_extract_path(["Ceramics", "Coding"]) is True  # any extract=yes
 
 
 def test_enrich_group_is_last_extract_group(tmp_path):
@@ -55,7 +55,7 @@ def test_enrich_group_is_last_extract_group(tmp_path):
     # single-group item
     assert c.enrich_group(["Coding"]) == "Hustling"
     # all extract=no -> None (deterministic branch)
-    assert c.enrich_group(["Makeup"]) is None
+    assert c.enrich_group(["Ceramics"]) is None
 
 
 def test_extract_groups_of(tmp_path):
@@ -65,7 +65,7 @@ def test_extract_groups_of(tmp_path):
     # single-group item
     assert c.extract_groups_of(["Coding"]) == ["Hustling"]
     # non-extract-only item (Lifestyle extract=False) -> []
-    assert c.extract_groups_of(["Makeup"]) == []
+    assert c.extract_groups_of(["Ceramics"]) == []
     # enrich_group is still the last element (backward-compat)
     assert c.enrich_group(["Coding", "CollectionTwo"]) == "Biz"
 
@@ -75,7 +75,7 @@ def test_legacy_flat_shape_raises(tmp_path):
     # must fail loudly, not silently yield an empty collections map.
     p = tmp_path / "collections.json"
     p.write_text(json.dumps({
-        "Job Hunt": {"slug": "job-hunt", "group": "Hustling", "extract": True},
+        "Map Making": {"slug": "map-making", "group": "Hustling", "extract": True},
     }), encoding="utf-8")
     with pytest.raises(RuntimeError, match="flat"):
         colcfg.load_collections(p)

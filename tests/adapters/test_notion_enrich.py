@@ -16,7 +16,7 @@ def test_get_page_content_applies_ocr_cleaner(monkeypatch):
         "raw_extraction": _rt("{}"),
         "extract_version": _rt("v2.0-base-tuned"),
         "type": {"select": {"name": "Reel"}},
-        "collection": {"multi_select": [{"name": "Coding - AI"}]},
+        "collection": {"multi_select": [{"name": "Pottery - Tips"}]},
         "title": {"title": [{"text": {"content": "T"}}]},
     }}
     fake_pages = types.SimpleNamespace(retrieve=lambda page_id: page)
