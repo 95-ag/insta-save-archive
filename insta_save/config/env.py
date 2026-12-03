@@ -32,8 +32,11 @@ class EnvConfig:
     notion_recipe_database_id: str = ""
     notion_grocery_database_id: str = ""
     recipe_version: str = "v1.0-recipe"
-    distribute_version: str = "v2.3-distribute"
+    notion_intel_database_id: str = ""
+    intel_version: str = "v1.3-intel"
+    distribute_version: str = "v3.0-distribute"
     data_dir: str = "data"
+    kb_user_blocks: str = "data/kb-user-blocks.json"
 
 
 def _env_float(key: str, default: float) -> float:
@@ -70,12 +73,15 @@ def load_env() -> EnvConfig:
         cookies_file=os.getenv("COOKIES_FILE", "session_cookies.json").strip(),
         ig_username=os.getenv("IG_USERNAME", "").strip(),
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
-        notion_knowledge_database_id=os.getenv("NOTION_KNOWLEDGE_DATABASE_ID", "").strip(),
+        notion_knowledge_database_id=os.getenv("NOTION_TOPICS_DATABASE_ID", "").strip(),
         notion_recipe_database_id=os.getenv("NOTION_RECIPE_DATABASE_ID", "").strip(),
         notion_grocery_database_id=os.getenv("NOTION_GROCERY_DATABASE_ID", "").strip(),
         recipe_version=os.getenv("RECIPE_VERSION", "v1.0-recipe").strip(),
-        distribute_version=os.getenv("DISTRIBUTE_VERSION", "v2.3-distribute").strip(),
+        notion_intel_database_id=os.getenv("NOTION_RESEARCH_DATABASE_ID", "").strip(),
+        intel_version=os.getenv("RESEARCH_VERSION", "v1.3-intel").strip(),
+        distribute_version=os.getenv("DISTRIBUTE_VERSION", "v3.0-distribute").strip(),
         data_dir=os.getenv("DATA_DIR", "data").strip(),
+        kb_user_blocks=os.getenv("KB_USER_BLOCKS", "data/kb-user-blocks.json").strip(),
     )
 
 

@@ -67,8 +67,9 @@ def _parse_page(page: dict) -> tuple[str | None, list[str]]:
 def _tally(pages: list[dict], collections_cfg) -> tuple[dict, dict, dict, dict]:
     """Single-pass tally: queued[g], enrichable[g], tagged[g], deterministic[g] for all groups.
 
-    queued and tagged use group membership (any collection in the group).
+    queued uses group membership (any collection in the group).
     enrichable uses enrich_group (the LAST extract group — cross-group assignment).
+    tagged uses enrich_group too, falling back to group membership for a deterministic item.
     deterministic counts Imported items NOT on the extract path, bucketed by group membership.
     """
     queued: dict[str, int] = {}
@@ -95,12 +96,14 @@ def _tally(pages: list[dict], collections_cfg) -> tuple[dict, dict, dict, dict]:
                 enrichable[eg] = enrichable.get(eg, 0) + 1
 
         elif status == "Tagged":
-            seen_groups_t: set[str] = set()
-            for c in collections:
-                g = collections_cfg.group_of(c)
-                if g not in seen_groups_t:
-                    seen_groups_t.add(g)
-                    tagged[g] = tagged.get(g, 0) + 1
+            # Counted under the group `route --group` selects it by (route.select_route_items):
+            # its enrich group, else each of its collections' groups.
+            eg = collections_cfg.enrich_group(collections)
+            route_groups = (
+                {eg} if eg is not None else {collections_cfg.group_of(c) for c in collections}
+            )
+            for g in route_groups:
+                tagged[g] = tagged.get(g, 0) + 1
 
         elif status == "Imported":
             if not collections_cfg.is_extract_path(collections):
@@ -366,7 +369,8 @@ def _execute_step(env, run_cfg, collections_cfg, vocab, backend, routes,
         write_delay = getattr(env, "notion_write_delay", 0.0)
         with pf(f"Route · {step.group}") as progress:
             return run_route_stage(env, routes, collections_cfg, progress,
-                                   group=step.group, write_delay=write_delay)
+                                   group=step.group, write_delay=write_delay,
+                                   run_cfg=run_cfg)
     return None
 
 

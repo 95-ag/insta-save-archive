@@ -251,13 +251,12 @@ def test_run_claude_p_falls_back_to_stderr_when_no_envelope(monkeypatch):
 
 
 def test_consolidate_returns_the_reply_unstripped(monkeypatch):
-    # a real distribute reply is markdown + a fenced JSON trailer -- fence-stripping (the
-    # JSON-mode behavior) would corrupt it, so consolidate must go through text mode.
-    from insta_save.stages.distribute import parse_proposal
+    # consolidate hands the reply to the stage's own parser untouched, so it must go through
+    # text mode rather than JSON mode's fence-stripping.
     sent = {}
     class _Proc:
         returncode = 0
-        stdout = json.dumps({"result": '# W\n- a\n\n```json\n{"folded": ["a"]}\n```',
+        stdout = json.dumps({"result": 'Here:\n```json\n{"ops": [], "skipped": []}\n```',
                              "is_error": False})
         stderr = ""
     def _fake_run(cmd, input=None, capture_output=None, text=None, timeout=None, cwd=None):
@@ -268,8 +267,6 @@ def test_consolidate_returns_the_reply_unstripped(monkeypatch):
     assert out.endswith("```")
     assert "Do NOT write any files" in sent["input"]
     assert "no markdown code fences" not in sent["input"]
-    _, folded, _, _ = parse_proposal(out)
-    assert folded == ["a"]
 
 
 def test_run_claude_p_json_mode_still_strips_fences_and_appends_inline_override(monkeypatch):

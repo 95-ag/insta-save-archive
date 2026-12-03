@@ -97,3 +97,56 @@ def test_distribute_block_rejects_unknown_backend(tmp_path):
     p = _write(tmp_path, {"mode": "incremental", "distribute": {"backend": "nope"}})
     with pytest.raises(ValueError):
         runcfg.load_run_config(p)
+
+
+def test_distribute_refuse_pages_and_widen_tables_default_to_empty(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"mode": "incremental"}))
+    assert cfg.distribute.refuse_pages == () and cfg.distribute.widen_tables == ()
+
+
+def test_distribute_reads_refuse_pages_and_widen_tables(tmp_path):
+    body = {"distribute": {"refuse_pages": ["Own Notes"], "widen_tables": ["blk1"]}}
+    cfg = runcfg.load_run_config(_write(tmp_path, {"mode": "incremental", **body}))
+    assert cfg.distribute.refuse_pages == ("Own Notes",)
+    assert cfg.distribute.widen_tables == ("blk1",)
+
+
+def test_route_section_defaults(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
+    assert cfg.route == runcfg.RouteConfig(model="claude-opus", batch_size=25)
+
+
+def test_route_section_reads_its_own_values(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"route": {"model": "m2", "batch_size": 10}}))
+    assert cfg.route == runcfg.RouteConfig(model="m2", batch_size=10)
+
+
+def test_an_old_route_boundary_check_key_is_ignored_with_a_warning(tmp_path, capsys):
+    cfg = runcfg.load_run_config(_write(tmp_path, {
+        "route": {"boundary_check": True, "model": "m2"}}))
+    assert cfg.route == runcfg.RouteConfig(model="m2", batch_size=25)
+    assert not hasattr(cfg.route, "boundary_check")
+    err = capsys.readouterr().err
+    assert "route.boundary_check" in err and "--boundary-check" in err
+
+
+def test_run_intel_falls_back_to_distribute(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
+    assert cfg.intel.model == cfg.distribute.model == "claude-opus"
+
+
+def test_run_intel_reads_its_block(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"intel": {"model": "claude-haiku"}}))
+    assert cfg.intel.model == "claude-haiku"
+
+
+def test_a_partial_intel_block_inherits_distributes_backend(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {
+        "distribute": {"backend": "api"}, "intel": {"model": "x"}}))
+    assert cfg.intel == runcfg.DistributeConfig("api", "x")
+
+
+def test_a_partial_recipe_block_inherits_distributes_backend(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {
+        "distribute": {"backend": "api"}, "recipe": {"model": "x"}}))
+    assert cfg.recipe == runcfg.DistributeConfig("api", "x")

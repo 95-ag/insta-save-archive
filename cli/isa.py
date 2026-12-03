@@ -1,6 +1,7 @@
 """isa — Insta-Save v2 CLI entrypoint. Arg surface only; stages are stubbed until built."""
 
 import argparse
+from dataclasses import asdict
 import json
 import os
 import sys
@@ -31,7 +32,7 @@ from insta_save.orchestrator.status_report import (
 from insta_save.orchestrator.config_gate import ensure_run_json, run_config_gate
 
 STAGES = ["discover", "ingest", "select", "extract", "calibrate", "enrich", "deterministic",
-          "route", "distribute", "recipe"]
+          "route", "distribute", "recipe", "intel"]
 
 
 def _guard(load, *args, **kwargs):
@@ -55,91 +56,69 @@ def _distribute_label(source_id, title) -> str:
 
 
 def _format_distribute_preview(preview) -> str:
-    """Render an ApplyPreview compactly: one line per section change, then the item lists
-    a reviewer needs to check by hand (dropped, skipped, unaccounted, unverified).
-    Folded-and-linked items are only counted — the diff already shows what changed."""
-    lines = []
-    if preview.sections:
-        for section in preview.sections:
-            marker = "+ new" if section.action == "append" else "~ replace"
-            lines.append(f"  {marker} {section.heading!r} (+{section.added} -{section.removed})")
+    """Render an ApplyPreview compactly: counts for what is placed, then the item lists a
+    reviewer must check by hand (skipped, left out) and any guard violation apply would refuse
+    on. Placed items are only counted — the diff already shows what changed."""
+    if not (preview.placed or preview.skipped or preview.unplaced or preview.tables):
+        lines = ["  No page content changes"]
     else:
-        lines.append("  No page content changes")
-    if preview.lost_lines:
-        lines.append(
-            f"  ⚠ lines dropped from existing sections — apply will refuse "
-            f"({len(preview.lost_lines)}):"
-        )
-        for heading, line in preview.lost_lines:
-            lines.append(f"    {heading!r}: {line}")
-
-    lines.append(f"  folded: {len(preview.folded)}")
-    if preview.dropped:
-        lines.append(f"  dropped ({len(preview.dropped)}):")
-        for source_id, title, reason in preview.dropped:
-            suffix = f" — {reason}" if reason else ""
-            lines.append(f"    - {_distribute_label(source_id, title)}{suffix}")
+        lines = [f"  placed: {len(preview.placed)}", f"  tables: {preview.tables}"]
     if preview.skipped:
         lines.append(
-            f"  skipped as already covered, will be marked Distributed "
-            f"({len(preview.skipped)}):"
+            f"  skipped as already covered, will be marked Distributed ({len(preview.skipped)}):"
         )
         for source_id, title, reason in preview.skipped:
             suffix = f" — {reason}" if reason else ""
             lines.append(f"    - {_distribute_label(source_id, title)}{suffix}")
-    if preview.unmentioned:
+    if preview.unplaced:
         lines.append(
-            f"  ⚠ accounted for in NO list — content is not on the page, will stay Routed "
-            f"({len(preview.unmentioned)}):"
+            f"  ⚠ in no op — content is not on the page, will stay Routed "
+            f"({len(preview.unplaced)}):"
         )
-        for source_id, title in preview.unmentioned:
+        for source_id, title in preview.unplaced:
             lines.append(f"    - {_distribute_label(source_id, title)}")
-    if preview.unverified:
-        lines.append(
-            f"  folded but the link is missing from the page, will stay Routed "
-            f"({len(preview.unverified)}):"
-        )
-        for source_id, title in preview.unverified:
-            lines.append(f"    - {_distribute_label(source_id, title)}")
+    if preview.violations:
+        lines.append(f"  ⚠ guard violations — apply will refuse ({len(preview.violations)}):")
+        for problem in preview.violations:
+            lines.append(f"    - {problem}")
     return "\n".join(lines)
 
 
-def _format_rebuild_preview(preview) -> str:
-    """Render a RebuildPreview compactly: per-section block counts, items grouped by what
-    rebuild will do to them (reset to Tagged, or unlink only), and any refused sections a
-    reviewer must fix in Notion before rebuild will touch the page."""
-    lines = []
-    if preview.sections:
-        for heading, count in preview.sections:
-            lines.append(f"  section {heading!r}: {count} block(s) to delete")
-    else:
-        lines.append("  No sections")
-    lines.append(f"  blocks kept (dividers/empty paragraphs): {preview.blocks_kept}")
-    if preview.heading_needs_clearing:
-        lines.append("  content anchor heading still has text — will be cleared")
+_REBUILD_RESETS = ("Distributed", "Misrouted")
 
-    relations_only_ids = {source_id for source_id, _, _ in preview.relations_only}
-    reset_items = [row for row in preview.items if row[0] not in relations_only_ids]
-    if reset_items:
+
+def _format_rebuild_preview(preview) -> str:
+    """Render a RebuildPreview: what goes, what stays, and the items grouped by what rebuild
+    will do to them (reset to Routed, or lose only their relation)."""
+    lines = [
+        f"  ISA blocks to remove: {preview.isa_blocks}",
+        f"  merged blocks cut back to your text: {preview.merged_tails}",
+        f"  your blocks kept: {preview.user_blocks_kept}",
+    ]
+    if preview.headings_emptied:
+        lines.append(f"  headings left empty by this, removed ({len(preview.headings_emptied)}):")
+        lines.extend(f"    - {heading!r}" for heading in preview.headings_emptied)
+    if preview.unrecorded_merged:
+        lines.append(
+            f"  ⚠ your blocks carrying an item link with no recorded prefix, left as they are "
+            f"with their items ({len(preview.unrecorded_merged)}): "
+            + ", ".join(preview.unrecorded_merged)
+        )
+    resets = [row for row in preview.items if row[2] in _REBUILD_RESETS]
+    relation_only = [row for row in preview.items if row[2] not in _REBUILD_RESETS]
+    if resets:
         by_status: dict = {}
-        for source_id, title, status in reset_items:
+        for source_id, title, status in resets:
             by_status.setdefault(status, []).append((source_id, title))
-        lines.append(f"  items to reset to Tagged ({len(reset_items)}):")
+        lines.append(f"  items to reset to Routed ({len(resets)}):")
         for status in sorted(by_status):
             lines.append(f"    {status}:")
             for source_id, title in by_status[status]:
                 lines.append(f"      - {_distribute_label(source_id, title)}")
-
-    if preview.relations_only:
-        lines.append(f"  items to unlink only, status untouched ({len(preview.relations_only)}):")
-        for source_id, title, status in preview.relations_only:
+    if relation_only:
+        lines.append(f"  items whose relation is removed only ({len(relation_only)}):")
+        for source_id, title, status in relation_only:
             lines.append(f"    - {_distribute_label(source_id, title)} ({status})")
-
-    if preview.refused:
-        lines.append(f"  refused sections ({len(preview.refused)}) — fix these in Notion first:")
-        for heading, kinds in preview.refused:
-            lines.append(f"    - {heading!r}: {', '.join(kinds)}")
-
     return "\n".join(lines)
 
 
@@ -147,8 +126,75 @@ def _decided_by_line(decided: dict) -> str:
     """Render the "how was the route decided" breakdown shared by the route and reroute
     summaries: how many items' destinations were actually changed by the item's primary
     topic versus decided by plain by_tag/collection/group order (review fix round 1)."""
-    return (f"  decided by primary topic: {decided.get('primary', 0)}, "
-            f"by rule order: {decided.get('order', 0)}")
+    line = (
+        f"  decided by primary topic: {decided.get('primary', 0)}, "
+        f"by rule order: {decided.get('order', 0)}"
+    )
+    if "boundary" in decided:
+        line += f", by boundary: {decided['boundary']}"
+    return line
+
+
+def _boundary_change_lines(changes: list[dict]) -> list[str]:
+    """One line per item the boundary check sent somewhere other than the tags did."""
+    return [
+        f"  {c['title'] or c['source_id']}: {c['from_target'] or '(none)'} → "
+        f"{c['to_target'] or 'stays Tagged'} — {c['reason']}"
+        for c in changes
+    ]
+
+
+def _build_route_key(env, collections_cfg) -> list[str]:
+    """Build and freeze the route answer key from live Notion; returns the lines to print."""
+    from insta_save.adapters.notion import query_by_status, query_knowledge_boundaries
+    from insta_save.stages import route_eval
+
+    path = Path(env.data_dir) / "route-answer-key.json"
+    if path.exists():
+        raise SystemExit(f"{path} exists — the answer key is frozen; delete it to rebuild")
+    items = query_by_status(env, "Routed") + query_by_status(env, "Distributed")
+    pages = query_knowledge_boundaries(env)
+    key = route_eval.build_answer_key(items, pages, load_routes(), collections_cfg)
+    route_eval.write_answer_key(path, key)
+    return [
+        f"wrote {_rel(str(path))} ({len(key)} items from {len(items)} read)",
+        *route_eval.key_report(key),
+    ]
+
+
+def _evaluate_route_key(env, run_cfg) -> list[str]:
+    """Run the boundary check over the frozen answer key and score it; returns the lines to
+    print. Writes only the report file under DATA_DIR/route-eval/."""
+    from insta_save.adapters.notion import query_knowledge_boundaries
+    from insta_save.stages import route, route_boundary, route_eval
+
+    key_path = Path(env.data_dir) / "route-answer-key.json"
+    if not key_path.exists():
+        raise SystemExit(
+            f"{key_path} not found — build it first: isa run --stage route --build-key"
+        )
+    key = route_eval.load_answer_key(key_path)
+    items = [
+        {"page_id": k.page_id, "title": k.title, "summary": k.summary, "tags": k.tags} for k in key
+    ]
+    proposals = {k.page_id: k.tag_route for k in key}
+    decisions = route_boundary.check_boundaries(
+        items,
+        proposals,
+        query_knowledge_boundaries(env),
+        refuse=set(run_cfg.distribute.refuse_pages),
+        model=run_cfg.route.model,
+        batch_size=run_cfg.route.batch_size,
+        keep=route._failed_reply_path(env),
+    )
+    report = route_eval.score(key, decisions)
+    out = Path(env.data_dir) / "route-eval" / f"{datetime.now():%Y%m%d-%H%M}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(asdict(report), indent=2, ensure_ascii=False, default=str) + "\n",
+        encoding="utf-8",
+    )
+    return [*route_eval.format_report(report), f"wrote {_rel(str(out))}"]
 
 
 def _format_reroute_summary(r: dict, dry_run: bool) -> str:
@@ -211,6 +257,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--mode", choices=["first-time", "incremental"], default="incremental")
     run.add_argument("--stage", choices=STAGES, default=None)
     run.add_argument("--group", default=None)
+    run.add_argument("--build-key", action="store_true",
+                     help="route: build the frozen answer key from live Notion (read-only)")
+    run.add_argument("--evaluate", action="store_true",
+                     help="route: score boundary routing against tag routing on the answer key")
+    run.add_argument("--source-id", default=None,
+                     help="route: route this one item (e.g. a collection-less item); "
+                          "intel: limit to these source ids, comma-separated")
     run.add_argument("--limit", type=int, default=None)
     run.add_argument("--reextract", action="store_true")
     run.add_argument("--retry-failed", action="store_true")
@@ -222,17 +275,30 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--headed", action="store_true")
     run.add_argument("--confirm-removed", action="append", default=None)
-    run.add_argument("--lane", choices=["text", "vision"], default="text")
+    run.add_argument("--lane", choices=["text", "vision"], default=None,
+                     help="enrich: limit to one lane (default: drain text, then vision)")
     run.add_argument("--status", action="store_true")
     run.add_argument("--select-mode", choices=["inline", "editor"], default="inline")
     run.add_argument("--target", default=None,
                      help="distribute: the route_target page name to ingest into")
     run.add_argument("--rebuild", action="store_true",
-                     help="distribute: reset --target to its template and its items to Tagged")
+                     help="distribute: remove ISA's entries from --target, keep your text, "
+                          "reset its items to Routed")
+    run.add_argument("--tables", action="store_true",
+                     help="distribute: run only the table pass on --target (no new items)")
+    run.add_argument("--boundary-check", action="store_true",
+                     help="route: let each page's Boundary check the tags' page (a --dry-run asks "
+                          "the model and saves its moves; the live run replays them)")
     run.add_argument("--reroute", action="store_true",
                      help="route: re-evaluate already-Routed items against the current routes.json")
+    run.add_argument("--setup", action="store_true",
+                     help="intel: one-off Intelligence Database schema setup")
+    run.add_argument("--accept-possible", default=None,
+                     help="intel --apply: comma-separated source ids whose possible match (a "
+                          "name, handle or shop-domain key match to one of your rows) is accepted")
     run.add_argument("--yes", action="store_true",
-                     help="skip the distribute apply/rebuild confirmation")
+                     help="skip the confirmation for distribute, recipe and intel --apply, "
+                          "distribute --rebuild and intel --setup")
 
     st = sub.add_parser("status", help="Per-group counts: imported/extracted/tagged/failed/left.")
     st.add_argument("--retry-failed", action="store_true",
@@ -335,7 +401,8 @@ def dispatch_run(args) -> None:
             return
 
         statuses = ["Extracted"]
-        if args.lane == "vision":
+        lane = args.lane or "text"  # the agent-filled prepare path runs one lane per call
+        if lane == "vision":
             kinds = {"Carousel", "Post"}
             template = Path("prompts/enrich_vision_v2.1.txt").read_text(encoding="utf-8")
             image_budget = budgets.image_token_budget
@@ -357,7 +424,7 @@ def dispatch_run(args) -> None:
             print(f"Logging to {_rel(log_path)}")
             totals = enrich.drain_enrich_group(
                 env, run_cfg, collections_cfg, vocab, backend, args.group,
-                lanes=[args.lane],
+                lanes=[args.lane] if args.lane else None,
             )
             for lane_name, lane_info in totals["lanes"].items():
                 if lane_info["stop_reason"] == "drained":
@@ -398,12 +465,12 @@ def dispatch_run(args) -> None:
                                kinds=kinds, image_token_budget=image_budget,
                                output_language=run_cfg.output_language, progress=progress)
         if n == 0:
-            print(f"No items left to enrich in group {args.group} (lane={args.lane}).")
+            print(f"No items left to enrich in group {args.group} (lane={lane}).")
             # Stable machine token so an unattended prepare->fill->apply loop can detect
             # a drained group without matching the prose above.
-            print(f"ENRICH_DRAINED group={args.group} lane={args.lane}")
+            print(f"ENRICH_DRAINED group={args.group} lane={lane}")
         else:
-            print(f"Prepared {n} items (lane={args.lane}) -> tmp/enrich/prompt.txt. In a Claude session: "
+            print(f"Prepared {n} items (lane={lane}) -> tmp/enrich/prompt.txt. In a Claude session: "
                   f'"Read tmp/enrich/prompt.txt and write tmp/enrich/results.json", '
                   f"then: isa run --stage enrich --apply")
         return
@@ -537,28 +604,53 @@ def dispatch_run(args) -> None:
     if args.stage == "route":
         env = _guard(_load_env)
         collections_cfg = _guard(_load_collections)
+        if args.build_key:  # before ensure_schema: this path writes nothing to Notion
+            for line in _build_route_key(env, collections_cfg):
+                print(line)
+            return
+        if args.evaluate:  # model calls, but no Notion write
+            run_cfg = _guard(_load_run)
+            for line in _evaluate_route_key(env, run_cfg):
+                print(line)
+            return
         ensure_schema(env)
         from insta_save.stages.route import run_route_stage, run_reroute_stage
         routes = load_routes()
         log_path = setup_logging("route")
         print(f"Logging to {_rel(log_path)}")
         if args.reroute:
-            with StageProgress("Reroute") as progress:
-                r = run_reroute_stage(env, routes, collections_cfg, progress,
-                                      limit=args.limit, group=args.group, dry_run=args.dry_run,
-                                      write_delay=0 if args.dry_run else env.notion_write_delay)
+            try:
+                with StageProgress("Reroute") as progress:
+                    r = run_reroute_stage(
+                        env, routes, collections_cfg, progress,
+                        limit=args.limit, group=args.group,
+                        source_id=args.source_id, dry_run=args.dry_run,
+                        run_cfg=_guard(_load_run), boundary_check=args.boundary_check,
+                        write_delay=0 if args.dry_run else env.notion_write_delay)
+            except RuntimeError as exc:
+                raise SystemExit(str(exc))
             print(_format_reroute_summary(r, args.dry_run))
+            for line in _boundary_change_lines(r.get("boundary_changes", [])):
+                print(line)
             return
-        with StageProgress("Route") as progress:
-            r = run_route_stage(env, routes, collections_cfg, progress,
-                                limit=args.limit, group=args.group, dry_run=args.dry_run,
-                                write_delay=0 if args.dry_run else env.notion_write_delay)
+        try:
+            with StageProgress("Route") as progress:
+                r = run_route_stage(env, routes, collections_cfg, progress,
+                                    limit=args.limit, group=args.group,
+                                    source_id=args.source_id, dry_run=args.dry_run,
+                                    run_cfg=_guard(_load_run),
+                                    boundary_check=args.boundary_check,
+                                    write_delay=0 if args.dry_run else env.notion_write_delay)
+        except RuntimeError as exc:
+            raise SystemExit(str(exc))
         print(f"Route: {r.get('routed', 0)} → Routed, {r.get('unrouted', 0)} left Tagged "
               f"(no mapping){' (dry-run)' if args.dry_run else ''}.")
         # Suppressed when nothing routed: the breakdown would be all zeros. Pinned by
         # test_route_summary_omits_the_decided_by_breakdown_when_nothing_routed.
         if r.get("routed", 0):
             print(_decided_by_line(r.get("decided_by", {})))
+        for line in _boundary_change_lines(r.get("boundary_changes", [])):
+            print(line)
         return
 
     if args.stage == "distribute":
@@ -570,6 +662,10 @@ def dispatch_run(args) -> None:
         if args.rebuild and args.apply:
             raise SystemExit(
                 "isa run --stage distribute: --rebuild and --apply cannot be combined"
+            )
+        if args.tables and args.rebuild:
+            raise SystemExit(
+                "isa run --stage distribute: --tables and --rebuild cannot be combined"
             )
         if not args.target:
             raise SystemExit("isa run --stage distribute: --target '<page name>' is required")
@@ -584,23 +680,11 @@ def dispatch_run(args) -> None:
             if args.rebuild:
                 review = distribute.rebuild_preview(env, target=args.target)
                 print(_format_rebuild_preview(review))
-
-                if review.refused:
-                    problems = "; ".join(distribute.refusal_messages(review.refused))
-                    raise SystemExit(
-                        "isa run --stage distribute --rebuild: refusing — fix these sections "
-                        f"in Notion first: {problems}"
-                    )
-
-                if (not review.items and review.blocks_to_delete == 0
-                        and not review.heading_needs_clearing):
+                if not (review.isa_blocks or review.merged_tails or review.items):
                     print(f"Nothing to rebuild for {args.target!r}.")
                     return
 
-                if not review.items and review.blocks_to_delete:
-                    print("⚠ No archive items are linked to this page — its content may be "
-                          "hand-built. Rebuilding deletes it.")
-
+                resets = sum(1 for row in review.items if row[2] in _REBUILD_RESETS)
                 if args.yes:
                     proceed = True
                 elif not sys.stdin.isatty():
@@ -611,11 +695,11 @@ def dispatch_run(args) -> None:
                     )
                 else:
                     choice = tui.confirm_action(
-                        f"Rebuild {args.target!r}? This removes its distributed content and "
-                        "resets its items.",
+                        f"Rebuild {args.target!r}? This removes ISA's entries, keeps your "
+                        f"text, resets {resets} item(s) to Routed.",
                         [
                             ("Rebuild this page", "rebuild",
-                             "delete the page's content and reset its items to Tagged"),
+                             "remove ISA's entries and reset its items to Routed"),
                             ("Cancel — change nothing", "cancel", "write nothing"),
                         ],
                     )
@@ -627,26 +711,26 @@ def dispatch_run(args) -> None:
 
                 counts = distribute.rebuild(env, target=args.target)
                 print(f"Rebuilt {args.target!r}: {counts['items_reset']} item(s) reset to "
-                      f"Tagged, {counts['relations_removed']} relation(s) removed, "
-                      f"{counts['relations_only']} item(s) unlinked only, "
-                      f"{counts['blocks_deleted']} block(s) deleted, heading "
-                      f"{'cleared' if counts['heading_cleared'] else 'left as is'}.")
-                if counts.get("page_skipped"):
-                    print(f"  {args.target!r} has no content heading — only its items "
-                          "were reset.")
-                print("  Re-running after a partial failure is safe: already-reset items "
-                      "show as unlink-only next time.")
+                      f"Routed, {counts['relations_removed']} relation(s) removed, "
+                      f"{counts['isa_blocks_trashed']} ISA block(s) trashed, "
+                      f"{counts['tails_stripped']} merged block(s) cut back, "
+                      f"{counts['headings_trashed']} emptied heading(s) trashed.")
+                if counts["kept_distributed"]:
+                    print(f"  {counts['kept_distributed']} item(s) stay Distributed — their "
+                          "link sits in a block of yours.")
+                print("  Trashed blocks are restorable from Notion's trash. Re-running after a "
+                      "partial failure is safe.")
                 return
 
             if args.apply:
                 review = distribute.preview(env, target=args.target)
                 print(_format_distribute_preview(review))
-                if review.lost_lines:
-                    proposed = distribute.staging_dir(env, args.target) / "proposed.md"
+                if review.violations:
+                    proposal = distribute.staging_dir(env, args.target) / "proposal.json"
                     raise SystemExit(
                         f"isa run --stage distribute --apply: refusing — "
-                        f"{len(review.lost_lines)} line(s) would be dropped from existing "
-                        f"sections; restore them in {_rel(proposed)} or re-run fill"
+                        f"{len(review.violations)} violation(s) in the proposal; fix "
+                        f"{_rel(proposal)} or re-run fill"
                     )
 
                 if args.yes:
@@ -659,23 +743,36 @@ def dispatch_run(args) -> None:
                     )
                 else:
                     proceed = False
-                    while True:
-                        choice = tui.confirm_action(
-                            f"Apply these changes to {args.target!r}?",
-                            [
-                                ("Apply these changes", "apply",
-                                 "write the section and item changes to the page"),
-                                ("Show the full diff", "diff",
-                                 "print the unified diff, then ask again"),
-                                ("Cancel — write nothing", "cancel",
-                                 "keep the staged files, write nothing"),
-                            ],
-                        )
-                        if choice == "diff":
-                            print(review.diff_text)
-                            continue
-                        proceed = choice == "apply"
-                        break
+                    first = tui.confirm_action(
+                        "Review or apply?",
+                        [
+                            ("Review the diff first", "review", "print the diff, then ask again"),
+                            ("Apply now", "apply", "write the entries and item changes to the page"),
+                            ("Cancel — write nothing", "cancel",
+                             "keep the staged files, write nothing"),
+                        ],
+                    )
+                    if first == "apply":
+                        proceed = True
+                    elif first == "review":
+                        print(review.diff_text)
+                        while True:
+                            choice = tui.confirm_action(
+                                f"Apply these changes to {args.target!r}?",
+                                [
+                                    ("Apply these changes", "apply",
+                                     "write the entries and item changes to the page"),
+                                    ("Show the full diff", "diff",
+                                     "print the unified diff, then ask again"),
+                                    ("Cancel — write nothing", "cancel",
+                                     "keep the staged files, write nothing"),
+                                ],
+                            )
+                            if choice == "diff":
+                                print(review.diff_text)
+                                continue
+                            proceed = choice == "apply"
+                            break
 
                 if not proceed:
                     d = distribute.staging_dir(env, args.target)
@@ -683,28 +780,33 @@ def dispatch_run(args) -> None:
                     return
 
                 counts = distribute.apply(env, target=args.target, version=version)
-                print(f"Distributed: {counts['folded']} folded in, {counts['skipped']} already "
-                      f"covered, {counts['misrouted']} misrouted.")
+                print(f"Distributed: {counts['placed']} placed, {counts['skipped']} already "
+                      f"covered.")
                 if counts.get("unaccounted", 0):
-                    print(f"  {counts['unaccounted']} item(s) appeared in no trailer list and "
-                          f"were left Routed for the next run — see the log.")
+                    print(f"  {counts['unaccounted']} item(s) appeared in no op and were left "
+                          f"Routed for the next run — see the log.")
                 if counts.get("unverified", 0):
-                    print(f"  {counts['unverified']} folded item(s) had no link in the applied "
-                          f"page and were left Routed — see the log.")
+                    print(f"  {counts['unverified']} placed item(s) had no link on the page and "
+                          f"were left Routed — see the log.")
                 return
 
             routes = load_routes()
             vocab = _guard(load_vocab)
             budgets = base.get_backend(run_cfg.distribute.backend).batch_budgets(run_cfg)
-            n = distribute.prepare(env, target=args.target, routes=routes, vocab=vocab,
-                                   budgets=budgets, version=version)
-            if n == 0:
+            n = distribute.prepare(
+                env, target=args.target, routes=routes, vocab=vocab, budgets=budgets,
+                version=version, refuse_pages=run_cfg.distribute.refuse_pages,
+                stage_empty=args.tables)
+            if n == 0 and not args.tables:
                 print(f"Nothing left to distribute for {args.target!r}.")
                 return
             result = distribute.fill(
                 env, target=args.target, routes=routes, vocab=vocab, budgets=budgets,
                 model=run_cfg.distribute.model,
-                template=Path("prompts/distribute_v2.3.txt").read_text(encoding="utf-8"))
+                template=Path("prompts/distribute_v3.0.txt").read_text(encoding="utf-8"),
+                tables_template=Path("prompts/distribute_tables_v1.0.txt").read_text(
+                    encoding="utf-8"),
+                widen_tables=run_cfg.distribute.widen_tables, tables_only=args.tables)
             d = distribute.staging_dir(env, args.target)
             print(_format_distribute_preview(distribute.preview(env, target=args.target)))
             if result.get("failed_chunks"):
@@ -714,7 +816,7 @@ def dispatch_run(args) -> None:
                     f"Re-run after applying to pick them up; see the log."
                 )
             print(f"Staged {n} items in {result['calls']} call(s) -> {_rel(d)}\n"
-                  f"  Review {_rel(d / 'diff.txt')}, edit {_rel(d / 'proposed.md')} if needed, then:\n"
+                  f"  Review {_rel(d / 'review.txt')} and {_rel(d / 'diff.txt')}, then:\n"
                   f"  isa run --stage distribute --target {args.target!r} --apply")
             print("Nothing has been written to the page yet.")
             return
@@ -816,7 +918,162 @@ def dispatch_run(args) -> None:
             return
         except (RuntimeError, ValueError) as exc:
             raise SystemExit(str(exc))
+    if args.stage == "intel":
+        _dispatch_intel(args)
+        return
     raise SystemExit(f"isa run --stage {args.stage}: not implemented yet (v2 — see ARCHITECTURE.md)")
+
+
+def _confirmed(args, refusal: str, question: str, yes_label: str, yes_hint: str) -> bool:
+    """The attended write gate: --yes, else a prompt; a non-interactive run without --yes refuses."""
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            f"{refusal}: refusing to write without confirmation in a non-interactive "
+            f"run — re-run in a terminal or pass --yes"
+        )
+    choice = tui.confirm_action(
+        question,
+        [(yes_label, "apply", yes_hint), ("Cancel — write nothing", "cancel", "write nothing")],
+    )
+    return choice == "apply"
+
+
+def _split_ids(raw: str | None) -> set[str] | None:
+    return {part.strip() for part in raw.split(",") if part.strip()} if raw else None
+
+
+def _print_intel_preview(staging: Path) -> None:
+    """What `--apply` will do, from the dry run's preview.json — the review the apply gate needs."""
+    path = staging / "preview.json"
+    if not path.exists():
+        return
+    pv = json.loads(path.read_text(encoding="utf-8"))
+    print(
+        f"  new brand rows {len(pv['new_brand'])} · matched {len(pv['matched'])} · "
+        f"possible {len(pv['possible'])} · lessons {len(pv['lessons'])} · "
+        f"neither {len(pv['none'])}"
+    )
+    for p in pv["possible"]:
+        print(f"    possible: {p['source_id']} {p['name']!r} ~ your row {p['row']!r}")
+    if pv["possible"]:
+        print(
+            "  ⚠ a possible match becomes a NEW row unless its source id is passed to "
+            "--accept-possible"
+        )
+    for column, value in pv["missing_options"]:
+        print(f"    no option {value!r} in {column} — dropped")
+    for d in pv["disagreements"]:
+        print(f"    kept your {d['column']} on {d['row']!r}; the save said {d['value']!r}")
+
+
+def _dispatch_intel(args) -> None:
+    from insta_save.adapters import notion_intel
+    from insta_save.helpers.observability import flush_logs
+    from insta_save.intel_handoff import build_handoff
+    from insta_save.stages import intel
+
+    env = _guard(_load_env)
+    if not env.notion_intel_database_id:
+        raise SystemExit(
+            "isa run --stage intel: NOTION_RESEARCH_DATABASE_ID is not set — point it at the "
+            "Intelligence Database (and share that database with the integration)"
+        )
+    ensure_schema(env)
+    run_cfg = _guard(_load_run)
+    log_path = setup_logging("intel")
+    print(f"Logging to {_rel(log_path)}")
+    try:
+        if args.setup:
+            plan = notion_intel.plan_intel_schema(env)
+            print(f"Schema setup plan: {plan}")
+            if not any(plan.values()):
+                print("Nothing to set up — the schema is already in place.")
+                return
+            if not _confirmed(
+                args,
+                "isa run --stage intel --setup",
+                "Change the Intelligence Database schema as planned?",
+                "Apply the setup",
+                "rename the title, add the status and relation",
+            ):
+                print("Cancelled — nothing written.")
+                return
+            result = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb")
+            print(f"Schema setup done: {result}")
+            return
+
+        if args.apply:
+            if not (intel.staging_dir(env) / "replies.json").exists():
+                print("nothing staged — run isa run --stage intel first")
+                return
+            _print_intel_preview(intel.staging_dir(env))
+            if not _confirmed(
+                args,
+                "isa run --stage intel --apply",
+                "Write the staged saves into the Intelligence Database?",
+                "Apply these saves",
+                "write rows and cells, relate, then verify",
+            ):
+                print(
+                    f"Cancelled — nothing written; staged files kept in "
+                    f"{_rel(intel.staging_dir(env))}."
+                )
+                return
+            version = f"{run_cfg.intel.model}/{env.intel_version}"
+            counts = intel.apply(
+                env, version=version, accept_possible=_split_ids(args.accept_possible) or set()
+            )
+            print(
+                f"Intel: {counts['created']} row(s) created, {counts['updated']} updated, "
+                f"{counts['distributed']} save(s) Distributed, {counts['none']} neither brand "
+                f"nor lesson."
+            )
+            if counts["failed"]:
+                print(
+                    f"  ⚠ {counts['failed']} save(s) failed and stay Routed — see the log, "
+                    f"then re-run: isa run --stage intel --apply"
+                )
+            print(f"Handoff for Cowork: {_rel(build_handoff(env))}")
+            return
+
+        counts = intel.prepare(env, only=_split_ids(args.source_id))
+        if counts["staged"] == 0:
+            print(
+                f"Nothing left to file ({counts['done']} already done, "
+                f"{counts['skipped_none']} marked none)."
+            )
+            return
+        result = intel.fill(
+            env,
+            model=run_cfg.intel.model,
+            template=Path("prompts/intel_v1.3.txt").read_text(encoding="utf-8"),
+        )
+        d = intel.staging_dir(env)
+        print(
+            f"Staged {counts['staged']} save(s): {result['brand']} brand, {result['lesson']} "
+            f"lesson, {result['none']} neither -> {_rel(d)}"
+        )
+        if result["unanswered"]:
+            print(f"  ⚠ {result['unanswered']} save(s) got no reply and stay Routed.")
+        if result["none_share"] > 0.05:
+            print(
+                f"  ⚠ kind=none is {result['none_share']:.0%} — above 5%, stop and decide "
+                f"before --apply"
+            )
+        _print_intel_preview(d)
+        print(f"  Full preview {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
+        print("Nothing has been written to the Intelligence Database yet.")
+    except TerminalBackendError as exc:
+        flush_logs()
+        print(f"\n⏹  stopped · {exc}")
+        print(
+            "   This won't resolve by retrying now (usage limit / auth). "
+            "Resume later with: isa run --stage intel"
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise SystemExit(str(exc))
 
 
 def _has_collections() -> bool:

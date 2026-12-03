@@ -180,6 +180,42 @@ def test_route_skipped_when_routing_disabled(monkeypatch):
     assert step.action == "done"
 
 
+def _step(plan, group):
+    return next(st for st in plan.steps if st.group == group)
+
+
+def test_tagged_cross_tagged_item_counts_only_under_the_group_it_is_enriched_under(monkeypatch):
+    """route --group G selects by enrich_group, so an item enriched under Last whose
+    collections also sit in First must not schedule a `route First` that selects nothing."""
+    cfg = _collections_cfg("First", "Last")
+    _patch(monkeypatch, [_page("Tagged", ["First", "Last"])])
+    routes = Routes(by_group={"First": "DB", "Last": "DB"})
+
+    plan = sequence.compute_plan(None, None, cfg, _fake_vocab("First", "Last"), _backend(),
+                                 routes)
+
+    assert _step(plan, "Last").action == "route"
+    assert _step(plan, "First").action == "done"
+
+
+def test_tagged_deterministic_item_counts_under_each_of_its_collections_groups(monkeypatch):
+    cfg = CollectionsConfig(
+        groups=("First", "Last"),
+        collections={
+            "ColF": {"group": "First", "extract": False, "slug": "colf", "numeric_id": "1"},
+            "ColL": {"group": "Last", "extract": False, "slug": "coll", "numeric_id": "2"},
+        },
+    )
+    _patch(monkeypatch, [_page("Tagged", ["ColF", "ColL"])])
+    routes = Routes(by_group={"First": "DB", "Last": "DB"})
+
+    plan = sequence.compute_plan(None, None, cfg, _fake_vocab("First", "Last"), _backend(),
+                                 routes)
+
+    assert _step(plan, "First").action == "route"
+    assert _step(plan, "Last").action == "route"
+
+
 # ---------------------------------------------------------------------------
 # cross-group: Extracted item whose enrich_group==G counted in enrichable[G]
 #              not in enrichable[F] (F < G in order)
@@ -574,8 +610,8 @@ def test_tally_counts_deterministic_pending(monkeypatch):
         "is_extract_path": lambda self, cols: False,   # deterministic branch
         "enrich_group": lambda self, cols: None,
     })()
-    pages = [{"status": "Imported", "collections": ["BLR"]},
-             {"status": "Imported", "collections": ["BLR"]}]
+    pages = [{"status": "Imported", "collections": ["NYC"]},
+             {"status": "Imported", "collections": ["NYC"]}]
     monkeypatch.setattr(sequence, "_parse_page",
                         lambda p: (p["status"], p["collections"]))
     queued, enrichable, tagged, deterministic = sequence._tally(pages, cfg)
@@ -755,3 +791,49 @@ def test_a_route_group_that_routes_something_is_neither_unmapped_nor_skipped(mon
     plan, calls = _loop_with_route_result(monkeypatch, {"routed": 3, "unrouted": 2, "failed": 0})
     assert plan.unmapped == []
     assert [s["group"] for s in plan.skipped] == ["GroupOne"]
+
+
+def test_sequencer_passes_run_cfg_to_route(monkeypatch):
+    cfg = _collections_cfg("G", "uncategorized")
+    _patch(monkeypatch, [_page("Tagged", ["G"])])
+    calls = _patch_stages(monkeypatch)
+    run_cfg = SimpleNamespace(extract=None, output_language="english")
+    step = SimpleNamespace(action="route", group="G", count=1)
+    sequence._execute_step(None, run_cfg, cfg, _fake_vocab(), _backend(automated=True),
+                           Routes(), step, None)
+    assert calls["route"][0]["run_cfg"] is run_cfg
+
+
+# ---------------------------------------------------------------------------
+# The boundary check is CLI-only: the sequencer's route step never runs it
+# ---------------------------------------------------------------------------
+
+def test_sequencer_route_step_never_runs_the_boundary_check(monkeypatch, tmp_path):
+    import json as _json
+
+    import insta_save.stages.route as route_mod
+    from insta_save.config.run import load_run_config
+
+    run_json = tmp_path / "run.json"
+    run_json.write_text(_json.dumps({"route": {"boundary_check": True}}))
+    run_cfg = load_run_config(run_json)
+    item = {"page_id": "p1", "source_id": "p1", "tags": ["t"], "collections": ["Hustling"]}
+
+    def runner(env, status, fn, progress, *, select_fn=None, **kw):
+        chosen = select_fn([item]) if select_fn else [item]
+        return {"routed": len([fn(env, it, None) for it in chosen]), "failed": 0}
+
+    monkeypatch.setattr(route_mod, "run_priority_stage", runner)
+    monkeypatch.setattr(route_mod, "write_route", lambda *a: None)
+    monkeypatch.setattr(route_mod, "check_boundaries",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("check ran")))
+    step = SimpleNamespace(action="route", group="Hustling")
+    counts = sequence._execute_step(
+        None, run_cfg, _collections_cfg("Hustling"), None, None,
+        Routes(by_tag=[("t", "Page")]), step, lambda title: _NullProgress())
+    assert counts["routed"] == 1
+
+
+class _NullProgress:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False

@@ -109,11 +109,11 @@ def propose_vocab(prompt: str, model: str) -> dict:
 
 
 def consolidate(prompt: str, model: str) -> str:
-    """Raw response text for a distribute consolidation prompt.
+    """Raw response text for a distribute prompt.
 
-    Deliberately unparsed: the reply is markdown with a JSON trailer, not a JSON object, so
-    parse_results_object would be wrong here. Uses text mode — the JSON-mode fence-stripping
-    would corrupt the trailing fenced JSON trailer. The stage's parse_proposal handles it."""
+    Deliberately unparsed: the reply is the stage's own JSON object (placement ops or table
+    ops), not the enrich results shape, so parse_results_object would be wrong here. Uses text
+    mode so nothing is stripped; the stage's kb_ops parsers recover a fenced reply."""
     return _run_claude_p(prompt, model, output="text")
 
 

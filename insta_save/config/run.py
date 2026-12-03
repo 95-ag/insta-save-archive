@@ -1,6 +1,7 @@
 """Run configuration — how a single invocation behaves."""
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +26,18 @@ class EnrichConfig:
 class DistributeConfig:
     backend: str
     model: str
+    # Pages that hold only the user's own material, and the ids of user tables the table pass
+    # may widen. Both are distribute-only; the recipe stage shares the dataclass and leaves them empty.
+    refuse_pages: tuple = ()
+    widen_tables: tuple = ()
+
+
+@dataclass(frozen=True)
+class RouteConfig:
+    # The boundary check itself is not here: it runs only with `isa run --stage route
+    # --boundary-check`, so the sequencer can never run it unattended.
+    model: str = "claude-sonnet"
+    batch_size: int = 25
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,10 @@ class RunConfig:
     recipe: DistributeConfig = field(
         default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
     )
+    intel: DistributeConfig = field(
+        default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
+    )
+    route: RouteConfig = field(default_factory=RouteConfig)
 
 
 def _require(value, valid, label):
@@ -94,11 +111,33 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
     distribute = DistributeConfig(
         backend=_require(dist_raw.get("backend", "claude-p"), VALID_BACKENDS, "distribute.backend"),
         model=dist_raw.get("model", "claude-sonnet"),
+        refuse_pages=tuple(dist_raw.get("refuse_pages", [])),
+        widen_tables=tuple(dist_raw.get("widen_tables", [])),
     )
     rec_raw = data.get("recipe", dist_raw)
     recipe = DistributeConfig(
-        backend=_require(rec_raw.get("backend", "claude-p"), VALID_BACKENDS, "recipe.backend"),
+        backend=_require(
+            rec_raw.get("backend", distribute.backend), VALID_BACKENDS, "recipe.backend"
+        ),
         model=rec_raw.get("model", distribute.model),
+    )
+    intel_raw = data.get("intel", dist_raw)
+    intel = DistributeConfig(
+        backend=_require(
+            intel_raw.get("backend", distribute.backend), VALID_BACKENDS, "intel.backend"
+        ),
+        model=intel_raw.get("model", distribute.model),
+    )
+    route_raw = data.get("route", {})
+    if "boundary_check" in route_raw:
+        print(
+            f"{p}: route.boundary_check is ignored — the check runs only with "
+            "`isa run --stage route --boundary-check`",
+            file=sys.stderr,
+        )
+    route = RouteConfig(
+        model=route_raw.get("model", distribute.model),
+        batch_size=int(route_raw.get("batch_size", 25)),
     )
     return RunConfig(
         mode=mode,
@@ -113,4 +152,6 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         output_language=output_language,
         distribute=distribute,
         recipe=recipe,
+        intel=intel,
+        route=route,
     )

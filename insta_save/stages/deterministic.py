@@ -26,7 +26,7 @@ PROMPT_VERSION = "deterministic_title_v2.0"
 
 def slugify_collection(name: str) -> str:
     """Kebab-case a collection name into one tag: lowercase, runs of non-alphanumerics
-    → '-', strip leading/trailing '-'. 'Plants & Pets' → 'plants-pets'."""
+    → '-', strip leading/trailing '-'. 'Pots & Pans' → 'pots-pans'."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 

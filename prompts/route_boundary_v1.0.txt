@@ -1,0 +1,23 @@
+You are filing saved Instagram posts onto the Notion knowledge page that owns them. Each page has a
+boundary: a test that says what belongs on it, what it owns, and where other things go instead.
+
+THE PAGES. For each: its name, its boundary test, what it owns, and where content it rejects goes.
+
+{pages}
+
+THE POSTS. Each has an id, a title, a summary, its tags, and the page the tags propose (the prior).
+
+{items}
+
+HOW TO DECIDE
+- Keep the proposed page unless its boundary rejects the post.
+- If it rejects the post, choose the page whose boundary owns it, following the first page's
+  "redirects" when they name one.
+- Use `null` only when no page's boundary owns the post. Never invent a page: use a page name
+  exactly as written above, or `null`.
+- Judge by what the post is ABOUT and how the reader would look for it again, not by which tags it
+  happens to carry.
+
+REPLY: one JSON object per post, one per line, in any order, every id exactly once — no prose, no
+fence:
+{"id": "<the post's id>", "page": "<page name or null>", "reason": "<one short sentence>"}

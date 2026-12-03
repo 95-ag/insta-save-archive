@@ -15,7 +15,7 @@ Turn your Instagram saves into a searchable, organized Notion database — each 
 **Reference**
 - [How it works](#how-it-works) — the pipeline and status flow
 - [Setup](#setup) · [Configuration](#configuration) · [Running](#running) · [Backends](#backends)
-- [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends) · [Distribute](#distribute-optional) · [Recipe](#recipe-optional)
+- [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends) · [Distribute](#distribute-optional) · [Recipe](#recipe-optional) · [Intelligence Database](#intelligence-database-optional)
 - [Failures, guardrails, backup](#failures-guardrails-backup) · [Reprocessing](#reprocessing) · [Troubleshooting](#troubleshooting)
 - [Requirements](#requirements) · [Repo layout](#repo-layout)
 
@@ -98,8 +98,8 @@ flowchart LR
 - **Extract-path** items (collections you mark `extract=yes`) get transcript/OCR, then LLM enrichment.
 - **Deterministic** items (`extract=no`) are tagged straight from their collection — no transcript, no LLM.
 - **Calibrate** is a one-time human gate per group that locks its tag vocabulary before enrich runs.
-- **Distribute** (attended-only, not part of `isa run`) folds a `Routed` item's content into its
-  Knowledge-DB page; off-topic drops land in `Misrouted` instead — see [Distribute](#distribute-optional).
+- **Distribute** (attended-only, not part of `isa run`) files a `Routed` item into its
+  Knowledge-DB page (an entry, or a one-line pointer for thin items) — see [Distribute](#distribute-optional).
 
 `isa run` handles discovery and import, then a **sequencer** drives each group through the
 remaining steps one action at a time. `--fresh` (incremental mode) forces a re-crawl to catch new
@@ -122,11 +122,14 @@ the URL. Schema properties are created automatically on first write.
 | `OLLAMA_BASE_URL` | only for `local` (default `http://localhost:11434`) |
 | `DATA_DIR` | optional; durable app data — crawl snapshots, slide images, backups (default `data`). `TMP_DIR` is staging only and safe to wipe |
 | `ENRICH_VERSION` | optional; overrides the default enrich prompt version (`v2.1-enrich`) |
-| `NOTION_KNOWLEDGE_DATABASE_ID` | the Knowledge-DB id — only for `distribute` |
-| `DISTRIBUTE_VERSION` | optional; overrides the default distribute prompt version (`v2.3-distribute`) |
+| `NOTION_TOPICS_DATABASE_ID` | the topic pages database id — only for `distribute` |
+| `DISTRIBUTE_VERSION` | optional; overrides the default distribute prompt version (`v3.0-distribute`) |
 | `NOTION_RECIPE_DATABASE_ID` | the recipe DB id — only for `recipe` |
 | `NOTION_GROCERY_DATABASE_ID` | the grocery DB id — only for `recipe`, to link ingredients |
 | `RECIPE_VERSION` | optional; overrides the default recipe prompt version (`v1.0-recipe`) |
+| `NOTION_RESEARCH_DATABASE_ID` | the Intelligence Database id — only for `intel` |
+| `RESEARCH_VERSION` | optional; overrides the default intel prompt version (`v1.3-intel`) |
+| `KB_USER_BLOCKS` | optional; the user-block guard file `distribute` requires (default `data/kb-user-blocks.json`) — see [Distribute](#distribute-optional) |
 
 ## Configuration
 
@@ -144,7 +147,9 @@ All config files live in `config/`. Private ones are gitignored.
     "ocr": { "mode": "rapidocr" }
   },
   "batch": { "max_items": 15, "max_char_budget": 80000, "max_image_tokens": 120000 },
-  "guardrails": { "max_items_per_run": null, "max_spend_usd": null }
+  "guardrails": { "max_items_per_run": null, "max_spend_usd": null },
+  "route": { "batch_size": 25 },
+  "distribute": { "refuse_pages": ["Personal Notes"], "widen_tables": [] }
 }
 ```
 
@@ -153,6 +158,9 @@ All config files live in `config/`. Private ones are gitignored.
 - **`extract.ocr.mode`** — `none | rapidocr`. RapidOCR runs on every carousel/post slide (images persisted to `data/slides/<shortcode>/` for the vision enrich lane) and on sampled reel frames (ephemeral).
 - **`batch.max_image_tokens`** — cap on total estimated image tokens per vision-lane batch (≈ 1600 tokens/slide); vision lane only. Text lane uses `max_char_budget`.
 - **`guardrails`** — hard caps; a run stops before exceeding them. Set `max_spend_usd` for the `api` backend.
+- **`route`** — `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's). The check itself is the `--boundary-check` flag (see [Boundary check](#routesjson--optional-routing-committed-example)); an old `boundary_check` key here is ignored with a warning.
+- **`distribute`** — `backend` (default `claude-p`), `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
+- **`recipe`**, **`intel`** — `backend` / `model` for those stages; an absent key uses distribute's.
 
 ### `collections.json` — groups + grouping + extract *(private, gitignored)*
 
@@ -160,9 +168,9 @@ All config files live in `config/`. Private ones are gitignored.
 {
   "groups": ["Hustling", "Biz", "Creative", "Content", "Lifestyle", "uncategorized"],
   "collections": {
-    "Coding - AI":      { "group": "Hustling",  "extract": true },
-    "Website Handling": { "group": "Hustling",  "extract": true },
-    "Makeup":           { "group": "Lifestyle", "extract": false }
+    "Web Projects":     { "group": "Hustling",  "extract": true },
+    "Site Notes":       { "group": "Hustling",  "extract": true },
+    "Ceramics":         { "group": "Lifestyle", "extract": false }
   }
 }
 ```
@@ -222,6 +230,24 @@ isa run --stage route --reroute             # re-evaluate Routed items, write ch
 isa run --stage route --reroute --dry-run   # preview before/after counts, write nothing
 ```
 
+**Boundary check (optional, a flag).** `isa run --stage route [--reroute] --boundary-check` asks a
+model, in batches of `batch_size` (default 25), whether the page the tags propose actually owns each
+item by its live `Boundary` text, moving it to the page that does (or leaving it `Tagged` when none
+does). Run it with `--dry-run` first: the dry run calls the model, prints each item it would move with
+the model's reason, writes nothing to Notion and saves its decisions to
+`data/route-eval/boundary-decisions.json`. The live run (the same command without `--dry-run`) never
+calls the model — it writes exactly those saved moves, and refuses when there is no saved dry run, when
+its `--reroute` / `--group` / `--source-id` / `--limit` differ from the dry run's, or when it selects an
+item the dry run never decided. A live run with no failure deletes the file, so each dry run is applied
+once. Only the CLI runs the check: a sequencer `isa run` never does. `isa run --stage route
+--build-key` freezes the hand-placement answer key and `--evaluate` scores the check against it; neither
+writes to Notion.
+
+`--group <name>` selects items by the group they are enriched under (not by every collection they
+sit in), falling back to the collections' group for items that went the deterministic branch.
+`--source-id <id>` routes exactly one item, whatever its collections — the way to reach an item that
+has none.
+
 `--reroute` only touches items still `Routed` — `Distributed`/`Misrouted` items (already folded in
 or flagged) are never re-evaluated. `route_target` is rewritten only when it actually changes; an
 item whose route resolves to none returns to `Tagged` with `route_target` cleared. `--reroute`
@@ -245,19 +271,26 @@ isa backup [--restore-check]  # snapshot Notion to JSON (+ optional restore test
 **Flag reference (allowed values):**
 ```
 isa run   --mode  {first-time | incremental}        # default: incremental
-          --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | distribute | recipe}
+          --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | distribute | recipe | intel}
           --group <name>        # restrict to one group (e.g. calibrate a single group)
           --limit <N>           # cap items processed this run
-          --lane  {text | vision}   # enrich only: text=Reels/IGTV (default), vision=Carousels/Posts
+          --lane  {text | vision}   # enrich only: limit to one lane (text=Reels/IGTV, vision=Carousels/Posts); omitted = drain text, then vision when the backend can see images
           --target <page name>  # distribute only: the Knowledge-DB page to fold/rebuild
           --reextract           # re-run extract on already-Extracted items
           --retry-failed        # reprocess items currently in Failed
           --fresh               # force a current re-crawl (incremental mode)
-          --apply               # apply a staged result: enrich (session backends) results.json, a reviewed distribute proposal, or staged recipe rows
-          --rebuild             # distribute only: reset a page to its template + its items to Tagged; mutually exclusive with --apply
+          --apply               # apply a staged result: enrich (session backends) results.json, a reviewed distribute proposal, staged recipe rows, or staged intel replies
+          --rebuild             # distribute only: remove ISA's entries from a page, keep your text, reset its items to Routed; mutually exclusive with --apply and --tables
+          --tables              # distribute only: run just the table pass on --target
+          --source-id <id>      # route: route this one item (e.g. a collection-less item); intel: limit to these ids, comma-separated
+          --build-key           # route only: freeze the boundary-check answer key from live Notion (read-only)
+          --evaluate            # route only: score the boundary check against the answer key (writes only a report)
+          --setup               # intel only: one-off Intelligence Database schema setup
+          --accept-possible <ids>  # intel --apply: merge these saves' possible matches into your rows
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
+          --boundary-check      # route only: check each item against the pages' Boundary (--dry-run saves the moves, the live run replays them)
           --retag               # enrich only, needs --group: requeue items tagged under an older enrich version
-          --yes                 # distribute/recipe --apply and distribute --rebuild: skip the confirmation prompt
+          --yes                 # distribute/recipe/intel --apply, distribute --rebuild, intel --setup: skip the confirmation prompt
           --dry-run             # compute the plan, no writes (route --reroute: prints before/after counts, split by primary-topic vs order)
 isa status --retry-failed       # requeue Failed items to their inferred prior status
 ```
@@ -313,6 +346,8 @@ modality lanes per group** — drain text first, then vision:
 
 In **Cowork**, one kickoff message per lane drives the loop; if the session dies, restart and
 Notion status resumes exactly where it left off. `claude-p`/`local`/`api` do steps 1–3 automatically.
+One call drains the group's text lane, then its vision lane when the backend can see images;
+`--lane` limits it to one. The session backends take one lane per call (`text` when `--lane` is omitted).
 
 ## Recipe (optional)
 
@@ -350,69 +385,147 @@ failed row write leaves the item `Routed` for the next run. Ingredient lines are
 existing grocery rows by name and **never create one**; anything unmatched is listed in
 `tmp/recipe/unmatched_ingredients.json` for you to add by hand.
 
+## Intelligence Database (optional)
+
+`recipe`'s sibling, for the clothing-business saves routed to `Intelligence Database`. It files each save
+into a row of the 🧠 Intelligence Database (IDB): one row per **brand the save is about** (not the poster),
+one row per **lesson** for how-to content. It fills only what the save itself shows and leaves the shop
+research to a later Cowork session. Attended only, like `distribute` and `recipe`.
+
+Prerequisites: share the IDB with the `Insta Saves Archive` integration and set `NOTION_RESEARCH_DATABASE_ID`
+in `.env`. Then run the one-off schema setup (it snapshots the IDB schema first, then renames the title
+`Brand Name` → `Name`, adds a `Research Status` select and a two-way relation to the archive DB):
+
+```bash
+isa run --stage intel --setup
+```
+
+```bash
+isa run --stage intel                         # prepare + fill; writes nothing to the IDB
+isa run --stage intel --apply                 # confirm, then write
+isa run --stage intel --source-id a,b,c       # limit to given source ids
+isa run --stage intel --apply --yes           # skip the confirm prompt
+isa run --stage intel --apply --accept-possible a,b
+```
+
+`--setup` and `--apply` ask for confirmation; a non-interactive run refuses unless you pass `--yes`.
+
+The first command stages everything under `tmp/intel/` and prints the counts of new brand rows, matched rows, *possible
+matches* (listed), lesson rows and `kind = none` saves, plus missing options and cells ISA wanted to change but may not
+(`preview.json` has the full list; `--apply` shows the same summary before it asks).
+A brand is matched to an existing row by Instagram handle, then shop domain, then its **keys** — name,
+handle and shop-domain stem with case, accents, spaces and punctuation removed. A key match to a row ISA
+made merges into it, and two saves of one new brand in a run share one new row. A key match to one of
+your own rows is only *proposed* (a *possible match*) — pass its source id to `--accept-possible` to merge;
+otherwise it becomes a new row. A shop link on a host many brands share — link-in-bio pages (`linktr.ee`),
+chat links (`wa.me`), marketplaces (`etsy.com`, `amazon.in`), short links — matches nothing and gives no key.
+
+**What ISA writes:** `Name`, `Brand Type`, `Saved Coz`, `Instagram URL`, `Shop/Website`, `Country`, `City`,
+`Technique`, `Product Categories`, `Research Status` (`Imported` only), `Discovery Source` (`IG Reels`, on
+every row ISA creates — never on yours) and the `Insta Saves` relation, plus a `From saves` section in the
+row body. A Competitor with no stated country gets `Country` = India (trust `inferred`), on a new row or one
+whose `Brand Type` holds Competitor. Only **empty** cells are written; the one exception is adding `Learning`
+to a filled `Brand Type`, and only on a row ISA made. A select value with no live option is dropped and
+reported — ISA never adds an option. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
+
+`--apply` writes each row's body, cells and status and re-reads it; only when **every** row of a save verified
+does it relate the save to all of them in one write and mark it `Distributed`. A save with a row that failed stays
+`Routed` and unrelated — re-run `isa run --stage intel --apply` (the same staged replies): a row that already
+holds the save's link is finished, not duplicated. `isa run --stage intel` clears the previous run's staged
+replies before it stages new ones. A save the model calls neither brand nor lesson (`kind = none`) stays `Routed` with
+`intel: none — <reason>` in its notes, and later runs skip it until that note is cleared. If more than 5% of
+the saves come back `kind = none`, the dry run warns: stop and decide before applying.
+
+After each apply ISA rebuilds `data/idb/cowork-handoff.md` from the run records in `data/idb/runs/`, every apply's queue in `data/idb/queue/` and a
+live read of the IDB: a queue for the shop pass (brand rows with no `Shop/Website` yet — lesson rows are left
+off), then each value ISA wrote with its source and trust level (`stated`, `inferred`, `default`). A cell you
+edited since is marked `changed since ISA`; a disagreement the live cell already settles (equal, contained,
+or the same URL) is dropped.
+
 ## Distribute (optional)
 
 `route` only **labels** an item's destination (`route_target`); `distribute` is the stage that
-actually folds a routed item's content into its target page in the Knowledge DB,
-section by section, then sets a two-way relation back to the archive item. It's **attended
-only** — it never runs as part of `isa run --mode first-time|incremental`, and every apply goes
-through a diff review. The prompt favors a handful of broad top-level sections — reusing an
-existing heading when it fits, rather than one heading per item.
+files a routed item into its target page in the Knowledge DB and sets a two-way relation back to
+the archive item. It's **attended only** — it never runs as part of `isa run --mode
+first-time|incremental`, and every apply goes through a review. A page holds your own writing as
+well as ISA's, so distribute only ever **adds after** your blocks and removes only what it wrote
+itself.
 
 ```bash
 isa run --stage distribute --target "<page name>"
 isa run --stage distribute --target "<page name>" --apply
+isa run --stage distribute --target "<page name>" --tables
 ```
 
-The first command writes **no page content**. It does touch Notion in two small ways: it ensures
-the archive schema has the distribute properties and statuses, and it marks items already linked
-to the page as `Distributed` without a model call. Then it prepares the batch, calls the backend,
-and stages `tmp/distribute/<slug>/` — including `diff.txt` (the per-section unified diff to review)
-and `proposed.md` (hand-editable before applying). Re-running the first command discards whatever
-is staged, **including a hand-edited `proposed.md`** — apply your edits before restaging.
+**What it writes.** The model returns placement operations, not a rewritten page, and Python
+applies them to the page's block tree. Each item becomes one **entry**: a bold lead, the item's
+own link (`🔗 <title>`, or `🎬 Watch: <title>` for a reel), and labelled points nested under it
+(`Why`, `How`, `Steps`, `Watch out`…; steps are numbered). One link per entry, never a line that
+gathers several. An item that repeats an existing entry **merges** into it (its link is added); one
+that covers your own text merges after your words, which stay untouched. An item too thin for an
+entry (a cover slide, a promo) becomes a one-line **pointer** — it is filed, never rejected, so
+distribute never sets `Misrouted`. New facts come only from the item's title and summary; a number
+or name the item doesn't carry is refused and the call retried.
 
-Both commands print a change summary first: each changed section (new/replaced, lines added/
-removed), then the items to check by hand — dropped (with reason), not mentioned (will be marked
-`Distributed` with a duplicate-skip note), and folded items whose link is missing (will stay
-`Routed`). Staging prints this summary and stops — nothing is written to the page yet.
+**Table pass.** `fill` then runs a second call that groups entries which share the same few facts
+(websites, tools, fonts, prompts) into a table, with the IG link as the last column. `--tables`
+runs only that pass, for a page with nothing new to file. A table of your own is never touched —
+except the ones listed in `run.json` → `distribute.widen_tables` (block ids), which may gain
+columns, and only if every cell you wrote comes through byte for byte.
 
-`--apply` prints the same summary, then asks: **Apply these changes** / **Show the full diff** /
-**Cancel — write nothing**. Cancelling (or Ctrl-C) writes nothing and keeps the staged files for
-next time. Pass `--yes` to skip the prompt for scripted use; without it, a non-interactive run
-(no terminal attached) refuses to apply rather than write unattended.
+**Your text is guarded.** `data/kb-user-blocks.json` (override with `KB_USER_BLOCKS`) lists blocks
+known to be yours, matched by a hash of their live text — including your text that an ISA entry was
+merged onto. Any block that isn't provably ISA's — it carries no item link belonging to this page — is
+treated as yours anyway; a block that carries one is ISA's unless the file lists it. So the file is
+**required**: `distribute` and `--rebuild` refuse when it is missing. A file holding `{}` is the
+deliberate opt-out, for a workspace with no merged text; a page with no entry in it is classified
+without one. A proposal that removes,
+rewords, reorders or re-parents a block of yours, drops a link from it, or loses or invents a fact
+is refused, with no override. `run.json` → `distribute.refuse_pages` lists pages that hold only
+your own material; nothing is filed into them.
 
-Once you confirm, apply re-reads the live page, aborts if it changed since staging, then writes
-the reviewed sections and marks items `Distributed` (folded in, or skipped as a pure duplicate) or
-`Misrouted` (dropped as off-topic — its tags need fixing). It refuses, before writing anything, to
-rewrite a section it can't safely replace (one holding blocks the diff can't show, or nested
-blocks). A folded item whose link isn't on the applied page is left `Routed` for the next run and
-reported as a count.
+The first command writes **no page content**. It touches Notion in two small ways: it ensures the
+archive schema has the distribute properties and statuses, and it marks items already linked to
+the page as `Distributed` without a model call. It stages `tmp/distribute/<slug>/` — `review.txt`
+(the page as it would read) and `diff.txt` (what changes) — and prints a summary: items placed,
+tables, items skipped as already covered, items in no op (they stay `Routed`), and any guard
+violation.
+
+`--apply` prints the same summary and **refuses on a violation**. Interactively it asks **Review
+or apply?** — *Review the diff first* prints the diff and then asks **Apply / Show the full diff /
+Cancel**; *Apply now* writes at once; *Cancel* writes nothing and keeps the staged files. `--yes`
+skips the prompt; a non-interactive run without it refuses.
+
+Apply re-reads the live page and refuses if it changed since staging. Then it **appends** the
+new blocks, re-reads the page and checks it equals the proposal, and only then trashes the blocks
+the proposal replaces — so a failure before the check removes nothing, and an interrupted apply
+re-run resumes instead of appending twice. Items are marked `Distributed` and linked to the page
+only when their link is verified on it; an item named in no op stays `Routed`. An apply that placed at least
+one item adds `inbox` to the page's `stage+action`.
 
 ### Rebuilding a page
 
-If a page's routing or tags were wrong and you want to redo it, `--rebuild` resets it back to its
-template and returns its items to `Tagged` — without touching anything still `Routed` or waiting on
-a future distribute run:
+If a page was written by an older prompt, `--rebuild` removes ISA's entries and returns the items
+to `Routed`, keeping your text:
 
 ```bash
 isa run --stage distribute --target "<page name>" --rebuild
 ```
 
-It resets every item related to the page, plus any `Distributed`/`Misrouted` item whose
-`route_target` is the page: the relation to the page is removed, status goes back to `Tagged`, and
-`route_target`, `distribute_notes`, `distribute_version` are cleared. Items are reset **before**
-the page content is touched, so a failure partway through never leaves a relation pointing at
-content that's already gone. The page's content region (everything from the first `heading_1`
-onward) is then deleted back to an empty template — dividers and empty paragraphs are kept, and the
-first `heading_1` is re-emptied to restore the build anchor. Like `--apply`'s section replace, it
-refuses, before writing anything, on a page holding content it can't safely show in a review (blocks
-outside headings/paragraphs/bullets/dividers, or anything with children).
+It trashes every block that is provably ISA's (with its children), cuts a block ISA merged onto
+back to your own words (using the recorded prefix length), and trashes a heading only when this
+removal left it empty. Every other block stays. Items related to the page, or `Distributed` onto
+it, go back to `Routed` with their `route_target` kept and the distribute notes cleared; an item
+in any other status loses only its relation. An item whose link sits in a block of yours with no
+recorded prefix stays related and `Distributed` — that block stays too. Items are reset **before**
+the page is touched, then the page is re-read and the removal re-checked against your blocks; a
+page that changed meanwhile is refused. Trashed blocks are restorable from Notion's trash.
 
-`--rebuild` shares the apply confirmation flow (**Rebuild** / **Cancel**, `--yes` to skip, refuses
-non-interactively), is mutually exclusive with `--apply`, is idempotent, and clears the page's
-staging directory.
+`--rebuild` shows a preview and the confirmation (**Rebuild** / **Cancel**, `--yes` to skip,
+refused non-interactively), is mutually exclusive with `--apply` and `--tables`, is idempotent,
+and clears the page's staging directory. After it, run the stage and `--apply` to refile.
 
-Requires `NOTION_KNOWLEDGE_DATABASE_ID` set in `.env` (see [Setup](#setup)).
+Requires `NOTION_TOPICS_DATABASE_ID` set in `.env` (see [Setup](#setup)).
 
 ## Failures, guardrails, backup
 
