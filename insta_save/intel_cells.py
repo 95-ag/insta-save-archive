@@ -27,6 +27,11 @@ _SOURCES = frozenset({"caption", "transcript", "ocr", "summary", "title"})
 _TRUSTS = frozenset({"stated", "inferred", "default"})
 _OPTION_TYPES = frozenset({"select", "multi_select"})
 _LEARNING = "Learning"
+# A brand row is Learning only when its save teaches: by format, or by stating a method at length.
+# The model's own Learning on a brand is ignored — "shows its process" put it on promos and on
+# brands that state no step, and it drifted from run to run.
+_TEACHING_TYPES = frozenset({"tutorial", "tips-hacks"})
+_MIN_TAUGHT_STEPS = 3
 
 
 @dataclass(frozen=True)
@@ -113,21 +118,40 @@ def _with_learning(fields: list[FieldValue], source: str, trust: str) -> list[Fi
     return [*fields, FieldValue("Brand Type", [_LEARNING], source, trust)]
 
 
+def brand_teaches(tags, steps) -> bool:
+    tags = set(tags or ())
+    if tags & _TEACHING_TYPES:
+        return True
+    return len(steps) >= _MIN_TAUGHT_STEPS and "promo" not in tags
+
+
+def _without_learning(fields: list[FieldValue]) -> list[FieldValue]:
+    out = []
+    for field in fields:
+        if field.column == "Brand Type":
+            kept = [value for value in field.value if value != _LEARNING]
+            if not kept:
+                continue
+            field = FieldValue("Brand Type", kept, field.source, field.trust)
+        out.append(field)
+    return out
+
+
 def _steps(raw) -> tuple[str, ...]:
     if not isinstance(raw, list):
         return ()
     return tuple(step for step in (_text(item) for item in raw) if step)
 
 
-def _parse_brand(raw, dropped: list[str]) -> Entity | None:
+def _parse_brand(raw, dropped: list[str], tags=()) -> Entity | None:
     name = _text(raw.get("name")) if isinstance(raw, dict) else None
     if name is None:
         dropped.append("brand without a name")
         return None
-    fields = _parse_fields(raw.get("fields"), dropped)
+    fields = _without_learning(_parse_fields(raw.get("fields"), dropped))
     steps = _steps(raw.get("process_steps"))
-    if steps:
-        fields = _with_learning(fields, "summary", "inferred")
+    if brand_teaches(tags, steps):
+        fields = _with_learning(fields, "title", "inferred")
     return Entity(
         "brand",
         name,
@@ -148,7 +172,8 @@ def _parse_lesson(raw, dropped: list[str]) -> Entity | None:
     return Entity("lesson", title, None, None, tuple(fields), _steps(raw.get("steps")))
 
 
-def parse_reply_line(obj: dict, known_ids: set[str]) -> SaveReply | None:
+def parse_reply_line(obj: dict, known_ids, tags_by_id: dict | None = None) -> SaveReply | None:
+    """`tags_by_id` carries each save's tags, which decide whether a brand row is Learning."""
     source_id = obj.get("source_id") if isinstance(obj, dict) else None
     kind = obj.get("kind") if isinstance(obj, dict) else None
     if source_id not in known_ids or kind not in ("brand", "lesson", "none"):
@@ -156,10 +181,14 @@ def parse_reply_line(obj: dict, known_ids: set[str]) -> SaveReply | None:
     dropped: list[str] = []
     entities: list[Entity] = []
     if kind in ("brand", "lesson"):
-        parse, key = (_parse_brand, "brands") if kind == "brand" else (_parse_lesson, "lessons")
+        key = "brands" if kind == "brand" else "lessons"
+        tags = (tags_by_id or {}).get(source_id, ())
         raw_entities = obj.get(key)
         for raw in raw_entities if isinstance(raw_entities, list) else []:
-            entity = parse(raw, dropped)
+            if kind == "brand":
+                entity = _parse_brand(raw, dropped, tags)
+            else:
+                entity = _parse_lesson(raw, dropped)
             if entity is not None:
                 entities.append(entity)
         if not entities:
@@ -188,12 +217,14 @@ def validate_options(
 
 
 def _plan_brand_type(row: IdbRow, field: FieldValue, plan: CellPlan) -> None:
+    """Only a row ISA made gains Learning in a filled Brand Type; on the owner's row it is listed."""
     proposed = field.value
-    if _LEARNING in proposed and _LEARNING not in row.brand_type:
+    if row.isa_made and _LEARNING in proposed and _LEARNING not in row.brand_type:
         plan.writes["Brand Type"] = FieldValue(
             "Brand Type", [*row.brand_type, _LEARNING], field.source, field.trust
         )
-    others = [value for value in proposed if value not in (*row.brand_type, _LEARNING)]
+    added = (_LEARNING,) if row.isa_made else ()
+    others = [value for value in proposed if value not in (*row.brand_type, *added)]
     if others:
         plan.disagreements.append(FieldValue("Brand Type", others, field.source, field.trust))
 

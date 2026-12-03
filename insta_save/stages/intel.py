@@ -26,7 +26,13 @@ from insta_save.intel_cells import (
     research_status_write,
     validate_options,
 )
-from insta_save.intel_match import IdbRow, brand_keys, match_brand, normalise_name
+from insta_save.intel_match import (
+    IdbRow,
+    brand_keys,
+    match_brand,
+    normalise_handle,
+    normalise_name,
+)
 
 log = logging.getLogger(__name__)
 
@@ -217,12 +223,13 @@ def fill(env, *, model, template, call=None, sleep=time.sleep, chunk_size=8) -> 
     failed_chunks, last_error = 0, None
     for number, chunk in enumerate(chunks, start=1):
         known = {item["source_id"] for item in chunk}
+        tags = {item["source_id"]: item.get("tags") or [] for item in chunk}
 
-        def check(reply, known=known):
+        def check(reply, known=known, tags=tags):
             objects, bad = parse_results_jsonl(reply)
             for raw in bad:
                 log.warning("intel.fill: unparseable reply line: %s", raw[:160])
-            usable = [(obj, parse_reply_line(obj, known)) for obj in objects]
+            usable = [(obj, parse_reply_line(obj, known, tags)) for obj in objects]
             usable = [(obj, reply_) for obj, reply_ in usable if _usable(reply_)]
             if not usable:
                 raise ValueError("the reply holds no usable save")
@@ -308,11 +315,23 @@ def _verified(live: IdbRow, link: str, writes: dict) -> bool:
 def _holder(entity: Entity, holders: list[IdbRow]) -> str | None:
     """A row that already holds this save's link and carries the entity's name: left by an earlier
     apply that stopped before the relation, so it is finished, not duplicated."""
-    wanted = normalise_name(entity.name)
+    wanted = (
+        brand_keys(entity.name, entity.handle, entity.shop_url)
+        if entity.kind == "brand"
+        else {normalise_name(entity.name)} - {None}
+    )
     for row in holders:
-        if wanted and normalise_name(row.name) == wanted:
+        if normalise_name(row.name) in wanted:
             return row.page_id
     return None
+
+
+def _row_title(entity: Entity) -> str:
+    """A new brand row is titled by its bare handle, so every model run names it alike; a brand
+    whose post shows no handle keeps its own name."""
+    if entity.kind == "brand":
+        return normalise_handle(entity.handle) or entity.name
+    return entity.name
 
 
 def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[str, str, list]:
@@ -327,7 +346,7 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
     if row_id is None:
         plan = plan_cells(None, kept)
         props = {
-            "Name": idb.property_payload("Name", entity.name),
+            "Name": idb.property_payload("Name", _row_title(entity)),
             **_cell_properties(plan, research_status_write(None)),
         }
         if entity.kind == "lesson":
@@ -387,8 +406,9 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
     d = staging_dir(env)
     raw = json.loads((d / "replies.json").read_text(encoding="utf-8"))
     known = {obj.get("source_id") for obj in raw}
-    replies = [r for r in (parse_reply_line(obj, known) for obj in raw) if _usable(r)]
     items = {item["source_id"]: item for item in idb.query_routed_intel(env)}
+    tags = {source_id: item.get("tags") or [] for source_id, item in items.items()}
+    replies = [r for r in (parse_reply_line(obj, known, tags) for obj in raw) if _usable(r)]
     rows, options = idb.read_idb(env)
     new_names: dict[str, str] = {}
     counts = {"created": 0, "updated": 0, "distributed": 0, "none": 0, "failed": 0}

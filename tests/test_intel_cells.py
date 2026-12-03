@@ -18,7 +18,7 @@ def _brand(name="Okhai", fields=(), **extra):
     return {"name": name, "fields": list(fields), **extra}
 
 
-def _row(filled=(), brand_type=(), research_status=None):
+def _row(filled=(), brand_type=(), research_status=None, isa_made=False):
     return IdbRow(
         "p1",
         "Okhai",
@@ -27,7 +27,7 @@ def _row(filled=(), brand_type=(), research_status=None):
         tuple(brand_type),
         research_status,
         frozenset(filled),
-        False,
+        isa_made,
         frozenset(),
     )
 
@@ -82,21 +82,31 @@ def test_parse_returns_none_without_a_usable_id_or_kind():
     assert parse_reply_line({"source_id": "zzz", "kind": "none"}, IDS) is None
 
 
-def test_process_steps_add_learning_to_brand_type():
+def _brand_type(brand_type, steps, tags):
     obj = {
         "source_id": "a1",
         "kind": "brand",
-        "brands": [
-            _brand(
-                fields=[_field("Brand Type", ["Competitor"])],
-                process_steps=["Carve the block", "Print"],
-            )
-        ],
+        "brands": [_brand(fields=[_field("Brand Type", brand_type)], process_steps=steps)],
     }
-    entity = parse_reply_line(obj, IDS).entities[0]
-    assert entity.steps == ("Carve the block", "Print")
-    brand_type = [f for f in entity.fields if f.column == "Brand Type"]
-    assert len(brand_type) == 1 and brand_type[0].value == ["Competitor", "Learning"]
+    entity = parse_reply_line(obj, IDS, {"a1": tags}).entities[0]
+    return [f.value for f in entity.fields if f.column == "Brand Type"]
+
+
+def test_a_brand_tutorial_is_learning_with_no_stated_step():
+    assert _brand_type(["Inspo"], [], ["tutorial", "upcycled-fashion"]) == [["Inspo", "Learning"]]
+    assert _brand_type(["Inspo"], [], ["tips-hacks"]) == [["Inspo", "Learning"]]
+
+
+def test_a_brand_stating_three_steps_is_learning_unless_a_promo():
+    steps = ["Carve the block", "Ink it", "Print"]
+    assert _brand_type(["Competitor"], steps, ["case-study"]) == [["Competitor", "Learning"]]
+    assert _brand_type(["Competitor"], steps, ["promo"]) == [["Competitor"]]
+    assert _brand_type(["Competitor"], steps[:2], ["case-study"]) == [["Competitor"]]
+
+
+def test_the_models_learning_on_a_brand_is_ignored():
+    assert _brand_type(["Inspo", "Learning"], ["Carve"], ["case-study"]) == [["Inspo"]]
+    assert _brand_type(["Learning"], [], ["promo"]) == []
 
 
 def test_parse_reads_several_lessons():
@@ -156,11 +166,18 @@ def test_plan_cells_writes_everything_on_a_new_row():
     assert list(plan_cells(None, fields).writes) == ["City"]
 
 
-def test_plan_cells_adds_learning_to_a_filled_brand_type():
+def test_plan_cells_adds_learning_to_a_filled_brand_type_on_an_isa_row():
     fields = (FieldValue("Brand Type", ["Inspo", "Learning"], "summary", "inferred"),)
-    plan = plan_cells(_row(filled={"Brand Type"}, brand_type=("Inspo",)), fields)
+    plan = plan_cells(_row(filled={"Brand Type"}, brand_type=("Inspo",), isa_made=True), fields)
     assert plan.writes["Brand Type"].value == ["Inspo", "Learning"]
     assert plan.disagreements == []
+
+
+def test_plan_cells_never_adds_learning_to_the_owners_row():
+    fields = (FieldValue("Brand Type", ["Inspo", "Learning"], "summary", "inferred"),)
+    plan = plan_cells(_row(filled={"Brand Type"}, brand_type=("Inspo",)), fields)
+    assert "Brand Type" not in plan.writes
+    assert [f.value for f in plan.disagreements] == [["Learning"]]
 
 
 def test_plan_cells_never_adds_competitor_to_a_filled_brand_type():

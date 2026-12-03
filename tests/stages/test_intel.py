@@ -437,26 +437,54 @@ def test_apply_appends_run_record_per_written_value(env, idb):
     )
 
 
-def test_apply_adds_learning_to_a_filled_brand_type(env, idb):
-    row = idb.add_row(
-        "Rongo Kutty",
-        cells={"Instagram URL": "https://www.instagram.com/rongo/", "Brand Type": ["Inspo"]},
-    )
-    reply = _brand_reply("A", "Rongo Kutty", handle="rongo", steps=["Carve.", "Print."])
-    _stage(env, idb, [reply], [_item("A", LINK_A)])
+def test_apply_adds_learning_to_a_filled_brand_type_only_on_an_isa_row(env, idb):
+    cells = {"Instagram URL": "https://www.instagram.com/rongo/", "Brand Type": ["Inspo"]}
+    made = idb.add_row("rongo", cells=dict(cells), isa_made=True)
+    reply = _brand_reply("A", "Rongo Kutty", handle="rongo")
+    _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
     _apply(env)
-    assert idb.rows[row]["cells"]["Brand Type"] == ["Inspo", "Learning"]
+    assert idb.rows[made]["cells"]["Brand Type"] == ["Inspo", "Learning"]
+
+
+def test_apply_never_adds_learning_to_the_owners_row(env, idb):
+    cells = {"Instagram URL": "https://www.instagram.com/rongo/", "Brand Type": ["Inspo"]}
+    user = idb.add_row("Rongo Kutty", cells=cells, isa_made=False)
+    reply = _brand_reply("A", "Rongo Kutty", handle="rongo", steps=["Carve.", "Print."])
+    _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
+    _apply(env)
+    assert idb.rows[user]["cells"]["Brand Type"] == ["Inspo"]
+
+
+def test_apply_titles_a_new_brand_row_by_its_handle(env, idb):
+    replies = [
+        _brand_reply("A", "Lyle & Scott", handle="@LyleAndScott"),
+        _brand_reply("B", "Tulipán Originals"),
+    ]
+    _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
+    _apply(env)
+    assert sorted(row["name"] for row in idb.rows.values()) == [
+        "Tulipán Originals",
+        "lyleandscott",
+    ]
+
+
+def test_apply_rerun_reuses_a_handle_titled_row_that_holds_the_link(env, idb):
+    orphan = idb.add_row("lyleandscott", links={LINK_A}, isa_made=False)
+    reply = _brand_reply("A", "Lyle & Scott", handle="lyleandscott")
+    _stage(env, idb, [reply], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 0 and idb.relations["pg-A"] == [orphan]
 
 
 def test_prompt_file_carries_competitor_rule_and_slots():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.1.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.2.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in ("{options}", "{items}", "India", "surely big", "stated", "inferred", "default"):
         assert any(phrase in line for line in lines), phrase
 
 
 def test_prompt_file_carries_the_owner_scope_rules():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.1.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.2.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in (
         "spare fabric",
@@ -472,6 +500,8 @@ def test_prompt_file_carries_the_owner_scope_rules():
         "Inspo is",
         "clothing raw materials",
         "NAMES AND HANDLES",
+        "Item — kind",
+        "never put it on a brand",
     ):
         assert any(phrase in line for line in lines), phrase
 
