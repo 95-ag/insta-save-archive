@@ -82,6 +82,62 @@ def test_handoff_lists_missing_options_disagreements_reviewed_and_none():
     assert "S4 · a meme" in text
 
 
+def _shop_section(text):
+    return text.split("### Rows needing the shop pass")[1].split("###")[0]
+
+
+def test_shop_pass_skips_lesson_rows_and_rows_with_a_shop():
+    records = [
+        _record("p1", "Rival", "Brand Type", ["Competitor"]),
+        _record("p2", "Paracord holder — tutorial", "Brand Type", ["Learning"]),
+        _record("p3", "Has Shop", "Brand Type", ["Inspo"]),
+        _record("p4", "Teaching Brand", "Brand Type", ["Inspo", "Learning"]),
+    ]
+    live = {
+        "p1": {"Brand Type": ["Competitor"]},
+        "p2": {"Brand Type": ["Learning"]},
+        "p3": {"Brand Type": ["Inspo"], "Shop/Website": "hasshop.com"},
+        "p4": {"Brand Type": ["Inspo", "Learning"]},
+    }
+    shop = _shop_section(render_handoff(records, live, EMPTY_QUEUE))
+    assert "Rival" in shop and "Teaching Brand" in shop
+    assert "Paracord" not in shop and "Has Shop" not in shop
+
+
+def test_disagreements_the_live_cell_already_holds_are_dropped():
+    records = [_record("p1", "Mime", "City", "Delhi")]
+    live = {
+        "p1": {
+            "Name": "Mime",
+            "Saved Coz": ["Design Inspo", "Marketing"],
+            "Instagram URL": "https://www.instagram.com/mime/?g=5",
+            "Shop/Website": "https://mime.com/?utm_source=ig",
+            "Country": "EU",
+            "Brand Type": ["Inspo"],
+        }
+    }
+    queue = {
+        **EMPTY_QUEUE,
+        "disagreements": [
+            {"source_id": "S1", "row": "Mime", "column": "Saved Coz", "value": ["Marketing"]},
+            {
+                "source_id": "S2",
+                "row": "Mime",
+                "column": "Instagram URL",
+                "value": "https://www.instagram.com/mime",
+            },
+            {"source_id": "S3", "row": "Mime", "column": "Shop/Website", "value": "www.mime.com"},
+            {"source_id": "S4", "row": "Mime", "column": "Country", "value": "India"},
+            {"source_id": "S5", "row": "Mime", "column": "Brand Type", "value": ["Competitor"]},
+        ],
+    }
+    text = render_handoff(records, live, queue)
+    section = text.split("### Values that disagree")[1].split("###")[0]
+    assert "S1" not in section and "S2" not in section and "S3" not in section
+    assert "Mime · Country · India · S4" in section
+    assert "Mime · Brand Type · Competitor · S5" in section
+
+
 def test_empty_sections_say_none():
     text = render_handoff([], {}, EMPTY_QUEUE)
     assert text.count("none") >= 5

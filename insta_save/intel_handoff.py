@@ -108,6 +108,40 @@ def _priority(brand_type: dict | None) -> int:
     return 0 if any(t in value for t in _PRIORITY_TYPES) else 1
 
 
+def _needs_shop_pass(pid: str, brand_types: dict[str, dict], live_values: dict[str, dict]) -> bool:
+    """A lesson row is no brand, so it has no shop; a row whose shop is known needs no pass."""
+    is_lesson = (brand_types.get(pid) or {}).get("value") == ["Learning"]
+    return not is_lesson and "Shop/Website" not in live_values.get(pid, {})
+
+
+def _url_key(url: str) -> str:
+    """Two spellings of one link — scheme, www., trailing slash, a tracking query — share a key."""
+    bare = url.strip().lower().split("?", 1)[0].split("#", 1)[0]
+    for prefix in ("https://", "http://", "www."):
+        bare = bare.removeprefix(prefix)
+    return bare.rstrip("/")
+
+
+def _already_held(proposed, live) -> bool:
+    if live is None:
+        return False
+    if isinstance(proposed, list) and isinstance(live, list):
+        return set(proposed) <= set(live)
+    if isinstance(proposed, str) and isinstance(live, str):
+        return proposed == live or _url_key(proposed) == _url_key(live)
+    return proposed == live
+
+
+def _real_disagreements(entries: list[dict], live_values: dict[str, dict]) -> list[dict]:
+    """Drop a disagreement the live cell already agrees with; queue entries name rows, not ids."""
+    by_name = {cells.get("Name"): cells for cells in live_values.values()}
+    return [
+        d
+        for d in entries
+        if not _already_held(d["value"], by_name.get(d["row"], {}).get(d["column"]))
+    ]
+
+
 def render_handoff(records: list[dict], live_values: dict[str, dict], queue: dict) -> str:
     names: dict[str, str] = {}
     for record in records:
@@ -122,6 +156,7 @@ def render_handoff(records: list[dict], live_values: dict[str, dict], queue: dic
             else f"- {names[pid]}"
         )
         for pid in order
+        if _needs_shop_pass(pid, brand_types, live_values)
     ]
     defaults = [
         f"- {names[pid]}"
@@ -135,7 +170,7 @@ def render_handoff(records: list[dict], live_values: dict[str, dict], queue: dic
     ]
     disagreements = [
         f"- {d['row']} · {d['column']} · {_shown(d['value'])} · {d['source_id']}"
-        for d in queue["disagreements"]
+        for d in _real_disagreements(queue["disagreements"], live_values)
     ]
     reviewed = [f"- {r['row']} · {r['source_id']}" for r in queue["on_reviewed"]]
     nones = [f"- {n['source_id']} · {n['reason']}" for n in queue["none"]]
