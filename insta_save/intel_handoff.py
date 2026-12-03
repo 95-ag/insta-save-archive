@@ -1,7 +1,8 @@
 """The Cowork handoff file: the latest state of every value ISA wrote to the Intelligence Database.
 
 One-way, rebuilt after every apply from all run records plus a live read of the IDB, so a cell the
-user edited since ISA wrote it is shown as `changed since ISA` with no trust level to lean on.
+user edited since ISA wrote it is shown as `changed since ISA` with no trust level to lean on. A
+queue entry the live IDB or archive has since settled is left out.
 """
 
 import json
@@ -11,6 +12,7 @@ from notion_client import Client
 
 from insta_save.adapters import notion_intel as idb
 from insta_save.intel_cells import WRITABLE
+from insta_save.stages.intel import NONE_NOTE
 
 _PRIORITY_TYPES = ("Competitor", "Supplier")
 
@@ -30,13 +32,17 @@ def load_run_records(runs_dir: Path) -> list[dict]:
 
 
 def load_queue(queue_dir: Path) -> dict:
-    """Every apply's queue merged, so a pilot's entries survive the run after it."""
+    """Every apply's queue merged, so a pilot's entries survive the run after it — except
+    `on_reviewed`, which only the latest apply's queue supplies: no live signal says the user
+    has read a reviewed row's new save, so an older entry would never leave."""
     merged = {"missing_options": [], "disagreements": [], "on_reviewed": [], "none": []}
     paths = sorted(Path(queue_dir).glob("*.json")) if Path(queue_dir).is_dir() else []
     for path in paths:
         queue = json.loads(path.read_text(encoding="utf-8"))
         for key, entries in merged.items():
-            entries.extend(e for e in queue.get(key, []) if e not in entries)
+            if key != "on_reviewed":
+                entries.extend(e for e in queue.get(key, []) if e not in entries)
+        merged["on_reviewed"] = list(queue.get("on_reviewed", []))
     return merged
 
 
@@ -68,8 +74,18 @@ def live_values_from_pages(pages: list[dict], title_name: str) -> dict[str, dict
     return out
 
 
-def read_live_values(env) -> dict[str, dict]:
-    """One query of the whole IDB, for comparing against what ISA recorded."""
+def live_options(props: dict) -> dict[str, set[str]]:
+    """column -> the option names the IDB holds now, for the select columns ISA writes."""
+    return {
+        column: {o["name"] for o in props[column][props[column]["type"]]["options"]}
+        for column, column_type in WRITABLE.items()
+        if column_type in ("select", "multi_select") and column in props
+    }
+
+
+def read_live_values(env) -> tuple[dict[str, dict], dict[str, set[str]]]:
+    """One query of the whole IDB, for comparing against what ISA recorded, and the live option
+    sets."""
     client = Client(auth=env.notion_token)
     idb_ds, props, _ = idb._idb_schema(client, env)
     title_name, _ = idb._title_property(props)
@@ -81,7 +97,7 @@ def read_live_values(env) -> dict[str, dict]:
         resp = client.data_sources.query(idb_ds, **kwargs)
         pages.extend(resp.get("results", []))
         if not resp.get("has_more"):
-            return live_values_from_pages(pages, title_name)
+            return live_values_from_pages(pages, title_name), live_options(props)
         cursor = resp.get("next_cursor")
 
 
@@ -142,7 +158,23 @@ def _real_disagreements(entries: list[dict], live_values: dict[str, dict]) -> li
     ]
 
 
-def render_handoff(records: list[dict], live_values: dict[str, dict], queue: dict) -> str:
+def none_save_ids(routed_items: list[dict]) -> set[str]:
+    """The saves still noted `intel: none`; a later fill or the user's own edit clears it."""
+    return {
+        it["source_id"]
+        for it in routed_items
+        if (it.get("distribute_notes") or "").startswith(NONE_NOTE)
+    }
+
+
+def render_handoff(
+    records: list[dict],
+    live_values: dict[str, dict],
+    queue: dict,
+    *,
+    live_options: dict[str, set[str]],
+    none_ids: set[str],
+) -> str:
     names: dict[str, str] = {}
     for record in records:
         names[record["page_id"]] = record["row_name"]
@@ -164,16 +196,21 @@ def render_handoff(records: list[dict], live_values: dict[str, dict], queue: dic
         if pid in brand_types
         and brand_types[pid]["trust"] == "default"
         and "Competitor" in brand_types[pid]["value"]
+        and "Competitor" in (live_values.get(pid, {}).get("Brand Type") or [])
     ]
     missing = [
-        f"- {m['column']} · {m['value']} · {m['source_id']}" for m in queue["missing_options"]
+        f"- {m['column']} · {m['value']} · {m['source_id']}"
+        for m in queue["missing_options"]
+        if m["value"] not in live_options.get(m["column"], set())
     ]
     disagreements = [
         f"- {d['row']} · {d['column']} · {_shown(d['value'])} · {d['source_id']}"
         for d in _real_disagreements(queue["disagreements"], live_values)
     ]
     reviewed = [f"- {r['row']} · {r['source_id']}" for r in queue["on_reviewed"]]
-    nones = [f"- {n['source_id']} · {n['reason']}" for n in queue["none"]]
+    nones = [
+        f"- {n['source_id']} · {n['reason']}" for n in queue["none"] if n["source_id"] in none_ids
+    ]
 
     lines = [
         "# Intelligence Database — Cowork handoff",
@@ -223,4 +260,12 @@ def build_handoff(env) -> Path:
     """Rebuild the handoff from every run record, every apply's queue and a live IDB read."""
     records = load_run_records(Path(env.data_dir) / "idb" / "runs")
     queue = load_queue(Path(env.data_dir) / "idb" / "queue")
-    return write_handoff(env, render_handoff(records, read_live_values(env), queue))
+    live_values, options = read_live_values(env)
+    text = render_handoff(
+        records,
+        live_values,
+        queue,
+        live_options=options,
+        none_ids=none_save_ids(idb.query_routed_intel(env)),
+    )
+    return write_handoff(env, text)
