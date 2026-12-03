@@ -176,7 +176,7 @@ def _instagram_links(blocks: list) -> set[str]:
     return links
 
 
-def _build_row(env, page: dict, title_name: str, relation_name: str | None) -> IdbRow:
+def _build_row(env, page: dict, title_name: str, relation_name: str | None, bot_id: str) -> IdbRow:
     props = page.get("properties", {})
     filled = {
         column
@@ -195,7 +195,9 @@ def _build_row(env, page: dict, title_name: str, relation_name: str | None) -> I
         brand_type=tuple(o["name"] for o in props.get("Brand Type", {}).get("multi_select", [])),
         research_status=(props.get("Research Status", {}).get("select") or {}).get("name"),
         filled=frozenset(filled),
-        isa_made=bool(related) and (page.get("created_by") or {}).get("type") == "bot",
+        # A queried page's `created_by` carries only an id, never a type: ISA's rows are the ones
+        # this integration created.
+        isa_made=bool(related) and (page.get("created_by") or {}).get("id") == bot_id,
         body_links=frozenset(_instagram_links(get_blocks_deep(env, page["id"]))),
     )
 
@@ -218,13 +220,16 @@ def read_idb(env) -> tuple[list[IdbRow], dict[str, set[str]]]:
         for column, column_type in WRITABLE.items()
         if column_type in _OPTION_TYPES and column in props
     }
+    bot_id = client.users.me()["id"]
     rows, cursor = [], None
     while True:
         kwargs = {"page_size": 100}
         if cursor:
             kwargs["start_cursor"] = cursor
         resp = client.data_sources.query(idb_ds, **kwargs)
-        rows.extend(_build_row(env, p, title_name, relation_name) for p in resp.get("results", []))
+        rows.extend(
+            _build_row(env, p, title_name, relation_name, bot_id) for p in resp.get("results", [])
+        )
         if not resp.get("has_more"):
             return rows, options
         cursor = resp.get("next_cursor")
@@ -236,7 +241,8 @@ def read_idb_row(env, page_id: str) -> IdbRow:
     client = Client(auth=env.notion_token)
     _, props, relation_name = _idb_schema(client, env)
     title_name, _ = _title_property(props)
-    return _build_row(env, client.pages.retrieve(page_id=page_id), title_name, relation_name)
+    page = client.pages.retrieve(page_id=page_id)
+    return _build_row(env, page, title_name, relation_name, client.users.me()["id"])
 
 
 def create_idb_row(env, *, properties: dict, children: list) -> str:

@@ -42,6 +42,9 @@ class _Fake:
             retrieve=self._page, update=self._page_update, create=self._create
         )
         self.blocks_api = types.SimpleNamespace(list=self._list)
+        self.users = types.SimpleNamespace(
+            me=lambda: {"object": "user", "id": "bot-1", "type": "bot"}
+        )
         self.blocks = types.SimpleNamespace(children=self.blocks_api)
         self.block_children = {}
 
@@ -221,14 +224,17 @@ def test_read_idb_collects_body_instagram_links(monkeypatch):
     assert row.body_links == {"https://www.instagram.com/reel/AAA/"}
 
 
-def test_read_idb_marks_a_row_isa_made_only_when_related_and_bot_created(monkeypatch):
+def test_read_idb_marks_a_row_isa_made_only_when_related_and_created_by_this_integration(
+    monkeypatch,
+):
+    """A queried page's `created_by` is {object, id} only — the shape the live API returns."""
     client = _Fake()
     _read_ready(client)
     related = {"Insta Saves": {"relation": [{"id": "item"}]}}
     client.query_results = [
-        _idb_page("bot", props=related, created_by={"type": "bot"}),
-        _idb_page("person", props=related, created_by={"type": "person"}),
-        _idb_page("unrelated", created_by={"type": "bot"}),
+        _idb_page("ours", props=related, created_by={"object": "user", "id": "bot-1"}),
+        _idb_page("person", props=related, created_by={"object": "user", "id": "person-9"}),
+        _idb_page("unrelated", created_by={"object": "user", "id": "bot-1"}),
     ]
     _patch(monkeypatch, client)
     rows, _ = notion_intel.read_idb(_Env())
