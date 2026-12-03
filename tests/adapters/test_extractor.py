@@ -119,7 +119,9 @@ def test_ytdlp_url_follows_option_terminator_extractor(monkeypatch):
         stdout = ""
         stderr = ""
 
-    monkeypatch.setattr(extractor.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _Result())
+    monkeypatch.setattr(
+        extractor.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _Result()
+    )
     url = "https://www.instagram.com/reel/AB12/"
     extractor.extract_metadata_ytdlp(url, "cookies.txt")
     assert calls[0][-2:] == ["--", url]

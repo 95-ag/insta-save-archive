@@ -185,5 +185,7 @@ def test_ytdlp_url_follows_option_terminator_ocr(monkeypatch, tmp_path):
     monkeypatch.setattr(ocr.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _Result())
     monkeypatch.setattr(ocr, "json_cookies_to_netscape", lambda *a, **k: None)
     link = "https://x/reel/AB/"
-    ocr.extract_ocr_frames(ig_link=link, shortcode="AB", tmp_dir=str(tmp_path), cookies_json="c.json")
+    ocr.extract_ocr_frames(
+        ig_link=link, shortcode="AB", tmp_dir=str(tmp_path), cookies_json="c.json"
+    )
     assert calls[0][-2:] == ["--", link]

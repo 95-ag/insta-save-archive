@@ -321,11 +321,16 @@ def test_fill_keeps_good_jsonl_lines_and_reports_the_unparsed_one(tmp_path, monk
 
 def _capture_cmd(monkeypatch):
     sent = {}
+
     class _Proc:
-        returncode = 0; stdout = '{"result": "OK", "is_error": false}'; stderr = ""
+        returncode = 0
+        stdout = '{"result": "OK", "is_error": false}'
+        stderr = ""
+
     def _fake_run(cmd, **kwargs):
         sent["cmd"] = cmd
         return _Proc()
+
     monkeypatch.setattr(claude_p.subprocess, "run", _fake_run)
     return sent
 
