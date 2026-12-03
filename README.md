@@ -127,6 +127,9 @@ the URL. Schema properties are created automatically on first write.
 | `NOTION_RECIPE_DATABASE_ID` | the recipe DB id — only for `recipe` |
 | `NOTION_GROCERY_DATABASE_ID` | the grocery DB id — only for `recipe`, to link ingredients |
 | `RECIPE_VERSION` | optional; overrides the default recipe prompt version (`v1.0-recipe`) |
+| `NOTION_RESEARCH_DATABASE_ID` | the Intelligence Database id — only for `intel` |
+| `RESEARCH_VERSION` | optional; overrides the default intel prompt version (`v1.3-intel`) |
+| `KB_USER_BLOCKS` | optional; the user-block guard file `distribute` requires (default `data/kb-user-blocks.json`) — see [Distribute](#distribute-optional) |
 
 ## Configuration
 
@@ -144,7 +147,9 @@ All config files live in `config/`. Private ones are gitignored.
     "ocr": { "mode": "rapidocr" }
   },
   "batch": { "max_items": 15, "max_char_budget": 80000, "max_image_tokens": 120000 },
-  "guardrails": { "max_items_per_run": null, "max_spend_usd": null }
+  "guardrails": { "max_items_per_run": null, "max_spend_usd": null },
+  "route": { "boundary_check": false, "batch_size": 25 },
+  "distribute": { "refuse_pages": ["Personal Notes"], "widen_tables": [] }
 }
 ```
 
@@ -153,6 +158,9 @@ All config files live in `config/`. Private ones are gitignored.
 - **`extract.ocr.mode`** — `none | rapidocr`. RapidOCR runs on every carousel/post slide (images persisted to `data/slides/<shortcode>/` for the vision enrich lane) and on sampled reel frames (ephemeral).
 - **`batch.max_image_tokens`** — cap on total estimated image tokens per vision-lane batch (≈ 1600 tokens/slide); vision lane only. Text lane uses `max_char_budget`.
 - **`guardrails`** — hard caps; a run stops before exceeding them. Set `max_spend_usd` for the `api` backend.
+- **`route`** — `boundary_check` (default `false`; see [Boundary check](#routesjson--optional-routing-committed-example)), `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's).
+- **`distribute`** — `backend` (default `claude-p`), `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
+- **`recipe`**, **`intel`** — `backend` / `model` for those stages; an absent block uses distribute's.
 
 ### `collections.json` — groups + grouping + extract *(private, gitignored)*
 
@@ -226,7 +234,10 @@ isa run --stage route --reroute --dry-run   # preview before/after counts, write
 `config/run.json` and `route` / `route --reroute` ask a model, in batches of `batch_size` (default 25),
 whether the page the tags propose actually owns each item by its live `Boundary` text, moving it to the
 page that does (or leaving it `Tagged` when none does). Always run it with `--dry-run` first: the dry
-run still calls the model and prints the per-item decisions without writing. `isa run --stage route
+run still calls the model and prints each item it would move, with the model's reason, without writing.
+**The live run asks the model again**, so its moves can differ from the dry run's — read the moves it
+prints. Turn the flag on only for an attended `isa run --stage route`, and back off afterwards: left on,
+a sequencer `isa run` routes with it and writes its moves unreviewed. `isa run --stage route
 --build-key` freezes the hand-placement answer key and `--evaluate` scores the check against it; neither
 writes to Notion.
 
@@ -258,7 +269,7 @@ isa backup [--restore-check]  # snapshot Notion to JSON (+ optional restore test
 **Flag reference (allowed values):**
 ```
 isa run   --mode  {first-time | incremental}        # default: incremental
-          --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | distribute | recipe}
+          --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | distribute | recipe | intel}
           --group <name>        # restrict to one group (e.g. calibrate a single group)
           --limit <N>           # cap items processed this run
           --lane  {text | vision}   # enrich only: limit to one lane (text=Reels/IGTV, vision=Carousels/Posts); omitted = drain text, then vision when the backend can see images
@@ -266,13 +277,17 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --reextract           # re-run extract on already-Extracted items
           --retry-failed        # reprocess items currently in Failed
           --fresh               # force a current re-crawl (incremental mode)
-          --apply               # apply a staged result: enrich (session backends) results.json, a reviewed distribute proposal, or staged recipe rows
+          --apply               # apply a staged result: enrich (session backends) results.json, a reviewed distribute proposal, staged recipe rows, or staged intel replies
           --rebuild             # distribute only: remove ISA's entries from a page, keep your text, reset its items to Routed; mutually exclusive with --apply and --tables
           --tables              # distribute only: run just the table pass on --target
-          --source-id <id>      # route only: route this one item (e.g. a collection-less item)
+          --source-id <id>      # route: route this one item (e.g. a collection-less item); intel: limit to these ids, comma-separated
+          --build-key           # route only: freeze the boundary-check answer key from live Notion (read-only)
+          --evaluate            # route only: score the boundary check against the answer key (writes only a report)
+          --setup               # intel only: one-off Intelligence Database schema setup
+          --accept-possible <ids>  # intel --apply: merge these saves' possible matches into your rows
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
           --retag               # enrich only, needs --group: requeue items tagged under an older enrich version
-          --yes                 # distribute/recipe --apply and distribute --rebuild: skip the confirmation prompt
+          --yes                 # distribute/recipe/intel --apply, distribute --rebuild, intel --setup: skip the confirmation prompt
           --dry-run             # compute the plan, no writes (route --reroute: prints before/after counts, split by primary-topic vs order)
 isa status --retry-failed       # requeue Failed items to their inferred prior status
 ```
@@ -395,24 +410,34 @@ isa run --stage intel --apply --accept-possible a,b
 The first command stages everything under `tmp/intel/` and prints the counts of new brand rows, matched rows, *possible
 matches* (listed), lesson rows and `kind = none` saves, plus missing options and cells ISA wanted to change but may not
 (`preview.json` has the full list; `--apply` shows the same summary before it asks).
-A brand is matched to an existing row by Instagram handle, then shop domain. A name-only match to one of
-your own rows is only *proposed* — pass its source id to `--accept-possible` to merge; otherwise it becomes
-a new row.
+A brand is matched to an existing row by Instagram handle, then shop domain, then its **keys** — name,
+handle and shop-domain stem with case, accents, spaces and punctuation removed. A key match to a row ISA
+made merges into it, and two saves of one new brand in a run share one new row. A key match to one of
+your own rows is only *proposed* (a *possible match*) — pass its source id to `--accept-possible` to merge;
+otherwise it becomes a new row. A shop link on a host many brands share — link-in-bio pages (`linktr.ee`),
+chat links (`wa.me`), marketplaces (`etsy.com`, `amazon.in`), short links — matches nothing and gives no key.
 
 **What ISA writes:** `Name`, `Brand Type`, `Saved Coz`, `Instagram URL`, `Shop/Website`, `Country`, `City`,
-`Technique`, `Product Categories`, `Research Status` (`Imported` only) and the `Insta Saves` relation, plus
-a `From saves` section in the row body. Only **empty** cells are written; the one exception is adding
-`Learning` to a filled `Brand Type`. A select value with no live option is dropped and reported — ISA never
-adds an option. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
+`Technique`, `Product Categories`, `Research Status` (`Imported` only), `Discovery Source` (`IG Reels`, on
+every row ISA creates — never on yours) and the `Insta Saves` relation, plus a `From saves` section in the
+row body. A Competitor with no stated country gets `Country` = India (trust `inferred`), on a new row or one
+whose `Brand Type` holds Competitor. Only **empty** cells are written; the one exception is adding `Learning`
+to a filled `Brand Type`, and only on a row ISA made. A select value with no live option is dropped and
+reported — ISA never adds an option. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
 
-`--apply` writes the body, the cells and the status, re-reads the row, and only then sets the relation and marks the
-save `Distributed`; a re-run finishes a row an interrupted apply left behind instead of creating a second. A save the model calls neither brand nor lesson (`kind = none`) stays `Routed` with
+`--apply` writes each row's body, cells and status and re-reads it; only when **every** row of a save verified
+does it relate the save to all of them in one write and mark it `Distributed`. A save with a row that failed stays
+`Routed` and unrelated — re-run `isa run --stage intel --apply` (the same staged replies): a row that already
+holds the save's link is finished, not duplicated. `isa run --stage intel` clears the previous run's staged
+replies before it stages new ones. A save the model calls neither brand nor lesson (`kind = none`) stays `Routed` with
 `intel: none — <reason>` in its notes, and later runs skip it until that note is cleared. If more than 5% of
 the saves come back `kind = none`, the dry run warns: stop and decide before applying.
 
 After each apply ISA rebuilds `data/idb/cowork-handoff.md` from the run records in `data/idb/runs/`, every apply's queue in `data/idb/queue/` and a
-live read of the IDB: a queue for the shop pass, then each value ISA wrote with its source and trust level
-(`stated`, `inferred`, `default`). A cell you edited since is marked `changed since ISA`.
+live read of the IDB: a queue for the shop pass (brand rows with no `Shop/Website` yet — lesson rows are left
+off), then each value ISA wrote with its source and trust level (`stated`, `inferred`, `default`). A cell you
+edited since is marked `changed since ISA`; a disagreement the live cell already settles (equal, contained,
+or the same URL) is dropped.
 
 ## Distribute (optional)
 
@@ -446,8 +471,12 @@ except the ones listed in `run.json` → `distribute.widen_tables` (block ids), 
 columns, and only if every cell you wrote comes through byte for byte.
 
 **Your text is guarded.** `data/kb-user-blocks.json` (override with `KB_USER_BLOCKS`) lists blocks
-known to be yours, matched by a hash of their live text. Any block that isn't provably ISA's — it
-carries no item link belonging to this page — is treated as yours anyway. A proposal that removes,
+known to be yours, matched by a hash of their live text — including your text that an ISA entry was
+merged onto. Any block that isn't provably ISA's — it carries no item link belonging to this page — is
+treated as yours anyway; a block that carries one is ISA's unless the file lists it. So the file is
+**required**: `distribute` and `--rebuild` refuse when it is missing. A file holding `{}` is the
+deliberate opt-out, for a workspace with no merged text; a page with no entry in it is classified
+without one. A proposal that removes,
 rewords, reorders or re-parents a block of yours, drops a link from it, or loses or invents a fact
 is refused, with no override. `run.json` → `distribute.refuse_pages` lists pages that hold only
 your own material; nothing is filed into them.

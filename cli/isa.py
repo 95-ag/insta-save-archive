@@ -294,7 +294,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="intel --apply: comma-separated source ids whose name-only match to "
                           "one of your rows is accepted")
     run.add_argument("--yes", action="store_true",
-                     help="skip the distribute apply/rebuild confirmation")
+                     help="skip the confirmation for distribute, recipe and intel --apply, "
+                          "distribute --rebuild and intel --setup")
 
     st = sub.add_parser("status", help="Per-group counts: imported/extracted/tagged/failed/left.")
     st.add_argument("--retry-failed", action="store_true",
