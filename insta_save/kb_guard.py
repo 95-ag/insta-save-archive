@@ -20,12 +20,18 @@ class GuardEntry:
 
 
 def load_user_blocks(path: str, page_title: str) -> dict:
-    """The guard-file entries for one page, keyed by block id. A missing file or page is `{}`:
-    the classifier then treats everything not provably ISA's as the user's anyway."""
+    """The guard-file entries for one page, keyed by block id.
+
+    Without the file the classifier reads any block carrying a page item's link as ISA's, so the
+    user's text merged with an ISA entry would be rewritten or trashed — a missing file is refused.
+    A file holding `{}` is the deliberate opt-out. A page with no entry has no user text recorded
+    and is classified without one."""
     file = Path(path)
     if not file.exists():
-        log.warning("kb_guard: no guard file at %s — classifying without it", path)
-        return {}
+        raise RuntimeError(
+            f"kb_guard: no user-block guard file at {path} — set KB_USER_BLOCKS to it, or write "
+            f"{{}} there to run without one"
+        )
     page = json.loads(file.read_text(encoding="utf-8")).get(page_title)
     if page is None:
         log.warning("kb_guard: no guard-file entry for page %r", page_title)

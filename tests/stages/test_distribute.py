@@ -132,7 +132,7 @@ class _Env:
     notion_token = "t"
     notion_database_id = "db"
     notion_knowledge_database_id = "kdb"
-    kb_user_blocks = "no-such-guard-file.json"
+    kb_user_blocks = None  # set per test: `_env` writes an empty guard file
 
 
 class _Vocab:
@@ -147,6 +147,10 @@ class _Budgets:
 def _env(tmp_path):
     env = _Env()
     env.tmp_dir = str(tmp_path)
+    guard = Path(tmp_path) / "no-user-blocks.json"
+    guard.parent.mkdir(parents=True, exist_ok=True)
+    guard.write_text("{}", encoding="utf-8")
+    env.kb_user_blocks = str(guard)
     return env
 
 

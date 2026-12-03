@@ -2,6 +2,8 @@ import copy
 import json
 import logging
 
+import pytest
+
 from insta_save import kb_guard
 from insta_save.kb_guard import GuardEntry, load_user_blocks
 from insta_save.kb_tree import Node, build_tree, classify, text_sha256
@@ -198,7 +200,11 @@ def test_load_user_blocks_missing_page_returns_empty(tmp_path, caplog):
     path = tmp_path / "g.json"
     path.write_text("{}")
     assert load_user_blocks(str(path), "Nope") == {}
-    assert load_user_blocks(str(tmp_path / "absent.json"), "Nope") == {}
+
+
+def test_load_user_blocks_refuses_without_the_guard_file(tmp_path):
+    with pytest.raises(RuntimeError, match="absent.json"):
+        load_user_blocks(str(tmp_path / "absent.json"), "Nope")
 
 
 def test_text_sha256_is_utf8_sha256():
