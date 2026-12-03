@@ -276,22 +276,25 @@ def append_idb_body(env, page_id: str, children: list, *, after: str | None) -> 
     append_children(env, page_id, children, after=after)
 
 
-def set_intel_relation(env, item_page_id: str, row_id: str) -> bool:
-    """Idempotently link an archive item to its row. True when it added the link."""
+def set_intel_relation(env, item_page_id: str, row_ids: list[str]) -> bool:
+    """Link an archive item to all its rows in one write, keeping the links it already has, so the
+    save is never left related to only some of them. True when it added a link."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
     try:
         props = client.pages.retrieve(page_id=item_page_id)["properties"]
         current = props.get(ARCHIVE_RELATION, {}).get("relation", [])
-        if any(r["id"] == row_id for r in current):
+        held = {r["id"] for r in current}
+        added = [{"id": row_id} for row_id in dict.fromkeys(row_ids) if row_id not in held]
+        if not added:
             return False
         client.pages.update(
             page_id=item_page_id,
-            properties={ARCHIVE_RELATION: {"relation": current + [{"id": row_id}]}},
+            properties={ARCHIVE_RELATION: {"relation": current + added}},
         )
         return True
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: failed to relate {item_page_id} -> {row_id}: {e}") from e
+        raise RuntimeError(f"notion: failed to relate {item_page_id} -> {row_ids}: {e}") from e
 
 
 def write_intel_none(env, item_page_id: str, reason: str) -> None:

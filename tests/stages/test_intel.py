@@ -42,6 +42,7 @@ class FakeIdb:
         self.updates = []
         self.verify_blind = False
         self.appends = []
+        self.relation_calls = []
 
     def add_row(self, name, *, cells=None, links=(), isa_made=False, status=None, page_id=None):
         page_id = page_id or f"row{len(self.rows)}"
@@ -119,12 +120,12 @@ class FakeIdb:
                 if "link" in span["text"]:
                     self.rows[page_id]["links"].add(span["text"]["link"]["url"])
 
-    def set_intel_relation(self, env, item_page_id, row_id):
-        self.relations.setdefault(item_page_id, [])
-        if row_id in self.relations[item_page_id]:
-            return False
-        self.relations[item_page_id].append(row_id)
-        return True
+    def set_intel_relation(self, env, item_page_id, row_ids):
+        self.relation_calls.append((item_page_id, list(row_ids)))
+        current = self.relations.setdefault(item_page_id, [])
+        added = [row_id for row_id in row_ids if row_id not in current]
+        current.extend(added)
+        return bool(added)
 
     def write_intel_none(self, env, item_page_id, reason):
         self.notes[item_page_id] = f"intel: none — {reason}"
@@ -568,3 +569,117 @@ def test_apply_keeps_each_runs_queue_under_data(env, idb):
     _stage(env, idb, [_brand_reply("B", "Two")], [_item("B", LINK_B)])
     _apply(env)
     assert len(list((Path(env.data_dir) / "idb" / "queue").glob("*.json"))) == 2
+
+
+def _two_brand_reply(source_id):
+    return {
+        "source_id": source_id,
+        "kind": "brand",
+        "brands": [
+            {"name": "First Label", "instagram_handle": "firstlabel", "fields": []},
+            {"name": "Second Label", "instagram_handle": "secondlabel", "fields": []},
+        ],
+    }
+
+
+def _fail_second_create(monkeypatch, idb):
+    real_create = idb.create_idb_row
+    state = {"n": 0}
+
+    def flaky(env_, *, properties, children):
+        state["n"] += 1
+        if state["n"] == 2:
+            raise RuntimeError("boom")
+        return real_create(env_, properties=properties, children=children)
+
+    monkeypatch.setattr(idb, "create_idb_row", flaky)
+    return real_create
+
+
+def test_apply_leaves_a_partly_written_save_unrelated_and_routed(env, idb, monkeypatch):
+    _fail_second_create(monkeypatch, idb)
+    _stage(env, idb, [_two_brand_reply("A")], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 1 and counts["failed"] == 1 and counts["distributed"] == 0
+    assert idb.relations.get("pg-A", []) == [] and idb.notion.distributed == []
+    assert intel.prepare(env)["staged"] == 1
+
+
+def test_apply_rerun_finishes_a_partly_written_save_without_a_second_first_row(
+    env, idb, monkeypatch
+):
+    real_create = _fail_second_create(monkeypatch, idb)
+    _stage(env, idb, [_two_brand_reply("A")], [_item("A", LINK_A)])
+    _apply(env)
+    [first] = list(idb.rows)
+    idb.rows[first]["isa_made"] = False  # unrelated, so the live read says not ISA's
+    monkeypatch.setattr(idb, "create_idb_row", real_create)
+    counts = _apply(env)
+    assert counts["created"] == 1 and counts["distributed"] == 1 and len(idb.rows) == 2
+    assert idb.appends == []
+    assert sorted(idb.relations["pg-A"]) == sorted(idb.rows)
+
+
+def test_apply_relates_every_row_of_a_save_in_one_write(env, idb):
+    _stage(env, idb, [_two_brand_reply("A")], [_item("A", LINK_A)])
+    _apply(env)
+    [(page, row_ids)] = idb.relation_calls
+    assert page == "pg-A" and sorted(row_ids) == sorted(idb.rows)
+
+
+def test_apply_reuses_a_holder_the_model_now_names_differently(env, idb):
+    holder = idb.add_row(
+        "firstlabel",
+        cells={"Instagram URL": "https://www.instagram.com/firstlabel/"},
+        links={LINK_A},
+    )
+    reply = _brand_reply("A", "First Label Studio", handle="@firstlabel")
+    _stage(env, idb, [reply], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 0 and idb.relations["pg-A"] == [holder]
+
+
+def test_apply_reuses_the_one_learning_holder_for_a_renamed_lesson(env, idb):
+    holder = idb.add_row(
+        "Block printing — basics", cells={"Brand Type": ["Learning"]}, links={LINK_A}
+    )
+    reply = {
+        "source_id": "A",
+        "kind": "lesson",
+        "lessons": [{"title": "Carving a lino block", "process_steps": ["carve"], "fields": []}],
+    }
+    _stage(env, idb, [reply], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 0 and idb.relations["pg-A"] == [holder]
+
+
+def test_apply_a_relation_failure_leaves_that_save_routed_and_goes_on(env, idb, monkeypatch):
+    real_relate = idb.set_intel_relation
+
+    def relate(env_, item_page_id, row_ids):
+        if item_page_id == "pg-A":
+            raise RuntimeError("notion: failed to relate")
+        return real_relate(env_, item_page_id, row_ids)
+
+    monkeypatch.setattr(idb, "set_intel_relation", relate)
+    _stage(
+        env,
+        idb,
+        [_brand_reply("A", "One"), _brand_reply("B", "Two")],
+        [_item("A", LINK_A), _item("B", LINK_B)],
+    )
+    counts = _apply(env)
+    assert counts["failed"] == 1 and counts["distributed"] == 1
+    assert idb.notion.distributed == ["pg-B"]
+    assert len(list((Path(env.data_dir) / "idb" / "queue").glob("*.json"))) == 1
+
+
+def test_apply_writes_the_queue_even_when_a_save_raises(env, idb, monkeypatch):
+    def broken(env_, *, properties, children):
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr(idb, "create_idb_row", broken)
+    _stage(env, idb, [_brand_reply("A", "One")], [_item("A", LINK_A)])
+    with pytest.raises(KeyError):
+        _apply(env)
+    assert len(list((Path(env.data_dir) / "idb" / "queue").glob("*.json"))) == 1

@@ -1,9 +1,9 @@
 """The `intel` stage: file each save routed to the Intelligence Database into a row.
 
 Sibling of `recipe`: prepare (reads, no model) -> fill (model, staged, nothing written to the IDB)
--> apply (write, relate, re-read, then Distributed). The IDB is the user's own database, so a row
-they filled is never changed — only empty cells are written — and a save is marked Distributed only
-after its row has been read back with the save's link on the page.
+-> apply (write, re-read, relate, then Distributed). The IDB is the user's own database, so a row
+they filled is never changed — only empty cells are written — and a save is related and marked
+Distributed only after every one of its rows has been read back with the save's link on the page.
 """
 
 import json
@@ -313,17 +313,20 @@ def _verified(live: IdbRow, link: str, writes: dict) -> bool:
     return True
 
 
-def _holder(entity: Entity, holders: list[IdbRow]) -> str | None:
-    """A row that already holds this save's link and carries the entity's name: left by an earlier
-    apply that stopped before the relation, so it is finished, not duplicated."""
-    wanted = (
-        brand_keys(entity.name, entity.handle, entity.shop_url)
-        if entity.kind == "brand"
-        else {normalise_name(entity.name)} - {None}
-    )
+def _holder(entity: Entity, holders: list[IdbRow], lessons_in_reply: int) -> str | None:
+    """A row that already holds this save's link: left by an earlier apply that stopped before the
+    relation, so it is finished, not duplicated. Such a row is unrelated, so it reads as not ISA's
+    and a brand match to it is only `possible` — the link it holds is what makes it this save's."""
+    if entity.kind == "brand":
+        match = match_brand(entity.name, entity.handle, entity.shop_url, holders, {})
+        return match.page_id if match.kind in ("row", "possible") else None
+    wanted = normalise_name(entity.name)
     for row in holders:
-        if normalise_name(row.name) in wanted:
+        if wanted and normalise_name(row.name) == wanted:
             return row.page_id
+    learning = [row for row in holders if row.brand_type == ("Learning",)]
+    if lessons_in_reply == 1 and len(learning) == 1:
+        return learning[0].page_id
     return None
 
 
@@ -336,9 +339,9 @@ def _row_title(entity: Entity) -> str:
 
 
 def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[str, str, list]:
-    """Write one row's body, cells and status, read it back, and only then relate the save to it.
-    Returns (row_id, "created" | "updated", records); raises RuntimeError when the read-back
-    disagrees, leaving the save unrelated so nothing downstream reads it as done."""
+    """Write one row's body, cells and status, and read it back. Returns (row_id, "created" |
+    "updated", records); raises RuntimeError when the read-back disagrees. The caller relates the
+    save only once every row of it verified."""
     kept, missing = validate_options(entity.fields, options)
     queue["missing_options"].extend(
         {"source_id": item["source_id"], "column": c, "value": v} for c, v in missing
@@ -396,12 +399,18 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
     ]
     if not _verified(live, link, plan.writes):
         raise RuntimeError(f"row {row_id} did not read back with {link} and its written cells")
-    idb.set_intel_relation(env, item["page_id"], row_id)
     return row_id, outcome, records
 
 
+def _relate_and_finish(env, item, row_ids: list[str], version: str) -> None:
+    """One relation write for all the save's rows, then Distributed. A failure leaves the save
+    Routed; a row it holds is found again by its link on the next apply."""
+    idb.set_intel_relation(env, item["page_id"], row_ids)
+    notion.write_distributed(env, item["page_id"], version)
+
+
 def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) -> dict:
-    """Per save: body -> cells -> status -> relation -> read back -> Distributed."""
+    """Per save: body -> cells -> status -> read back each row -> relate all -> Distributed."""
     d = staging_dir(env)
     raw = json.loads((d / "replies.json").read_text(encoding="utf-8"))
     known = {obj.get("source_id") for obj in raw}
@@ -418,43 +427,57 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     run_file = idb_dir / "runs" / f"{stamp}.jsonl"
 
-    for reply in replies:
-        item = items.get(reply.source_id)
-        if item is None:
-            log.warning("intel.apply: %s is no longer Routed — skipped", reply.source_id)
-            continue
-        if reply.kind == "none":
-            reason = reply.reason or "no reason given"
-            idb.write_intel_none(env, item["page_id"], reason)
-            queue["none"].append({"source_id": reply.source_id, "reason": reason})
-            counts["none"] += 1
-            continue
-        all_written = True
-        holders = [row for row in rows if item["ig_link"] in row.body_links]
-        for entity in reply.entities:
-            key = _holder(entity, holders)
-            if key is None:
-                _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
+    def reread(row_id: str) -> None:
+        nonlocal rows
+        live = idb.read_idb_row(env, row_id)
+        rows = [row for row in rows if row.page_id != row_id] + [live]
+
+    try:
+        for reply in replies:
+            item = items.get(reply.source_id)
+            if item is None:
+                log.warning("intel.apply: %s is no longer Routed — skipped", reply.source_id)
+                continue
+            if reply.kind == "none":
+                reason = reply.reason or "no reason given"
+                idb.write_intel_none(env, item["page_id"], reason)
+                queue["none"].append({"source_id": reply.source_id, "reason": reason})
+                counts["none"] += 1
+                continue
+            written: list[str] = []
+            holders = [row for row in rows if item["ig_link"] in row.body_links]
+            lessons = sum(entity.kind == "lesson" for entity in reply.entities)
+            for entity in reply.entities:
+                key = _holder(entity, holders, lessons)
+                if key is None:
+                    _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
+                try:
+                    row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
+                except RuntimeError as exc:
+                    log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
+                    continue
+                written.append(row_id)
+                counts[outcome] += 1
+                with run_file.open("a", encoding="utf-8") as handle:
+                    for record in records:
+                        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                reread(row_id)
+                if outcome == "created" and entity.kind == "brand":
+                    _register(new_names, entity, row_id)
+            if len(written) < len(reply.entities):
+                counts["failed"] += 1
+                continue
             try:
-                row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
+                _relate_and_finish(env, item, written, version)
             except RuntimeError as exc:
                 log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
-                all_written = False
+                counts["failed"] += 1
                 continue
-            counts[outcome] += 1
-            with run_file.open("a", encoding="utf-8") as handle:
-                for record in records:
-                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            live = idb.read_idb_row(env, row_id)
-            rows = [row for row in rows if row.page_id != row_id] + [live]
-            if outcome == "created" and entity.kind == "brand":
-                _register(new_names, entity, row_id)
-        if all_written:
-            notion.write_distributed(env, item["page_id"], version)
+            for row_id in dict.fromkeys(written):
+                reread(row_id)
             counts["distributed"] += 1
-        else:
-            counts["failed"] += 1
-    (idb_dir / "queue" / f"{stamp}.json").write_text(
-        json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    finally:
+        (idb_dir / "queue" / f"{stamp}.json").write_text(
+            json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     return counts

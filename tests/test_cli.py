@@ -2187,6 +2187,20 @@ def test_intel_apply_with_yes_passes_accepted_ids_and_writes_the_handoff(
     assert "cowork-handoff.md" in capsys.readouterr().out
 
 
+def test_intel_apply_failure_line_says_to_rerun_apply(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+    from insta_save.stages import intel
+
+    _stub_intel(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        intel,
+        "apply",
+        lambda e, **kw: {"created": 1, "updated": 0, "distributed": 0, "none": 0, "failed": 1},
+    )
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply", "--yes"]))
+    assert "isa run --stage intel --apply" in capsys.readouterr().out
+
+
 _PREVIEW = {
     "new_brand": [{"source_id": "N1", "name": "Fresh Label", "merged": False}],
     "matched": [{"source_id": "M1", "name": "Mimekori", "row": "Mimekori"}],

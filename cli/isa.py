@@ -1000,8 +1000,8 @@ def _dispatch_intel(args) -> None:
                 f"nor lesson."
             )
             if counts["failed"]:
-                print(f"  ⚠ {counts['failed']} save(s) failed to verify and stay Routed — "
-                      f"see the log.")
+                print(f"  ⚠ {counts['failed']} save(s) failed and stay Routed — see the log, "
+                      f"then re-run: isa run --stage intel --apply")
             print(f"Handoff for Cowork: {_rel(build_handoff(env))}")
             return
 

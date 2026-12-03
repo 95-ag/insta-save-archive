@@ -256,10 +256,10 @@ def test_set_intel_relation_is_idempotent(monkeypatch):
     client = _Fake()
     client.pages_by_id["item"] = {"properties": {"Intelligence": {"relation": [{"id": "r1"}]}}}
     _patch(monkeypatch, client)
-    assert notion_intel.set_intel_relation(_Env(), "item", "r1") is False
-    assert notion_intel.set_intel_relation(_Env(), "item", "r2") is True
+    assert notion_intel.set_intel_relation(_Env(), "item", ["r1"]) is False
+    assert notion_intel.set_intel_relation(_Env(), "item", ["r1", "r2", "r3"]) is True
     [(_, _, props)] = [c for c in client.calls if c[0] == "page_update"]
-    assert props == {"Intelligence": {"relation": [{"id": "r1"}, {"id": "r2"}]}}
+    assert props == {"Intelligence": {"relation": [{"id": "r1"}, {"id": "r2"}, {"id": "r3"}]}}
 
 
 def test_query_routed_intel_carries_notes_and_relation(monkeypatch):
