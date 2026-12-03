@@ -111,16 +111,23 @@ def test_distribute_reads_refuse_pages_and_widen_tables(tmp_path):
     assert cfg.distribute.widen_tables == ("blk1",)
 
 
-def test_route_section_defaults_off(tmp_path):
+def test_route_section_defaults(tmp_path):
     cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
-    assert cfg.route == runcfg.RouteConfig(
-        boundary_check=False, model="claude-opus", batch_size=25)
+    assert cfg.route == runcfg.RouteConfig(model="claude-opus", batch_size=25)
 
 
 def test_route_section_reads_its_own_values(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"route": {"model": "m2", "batch_size": 10}}))
+    assert cfg.route == runcfg.RouteConfig(model="m2", batch_size=10)
+
+
+def test_an_old_route_boundary_check_key_is_ignored_with_a_warning(tmp_path, capsys):
     cfg = runcfg.load_run_config(_write(tmp_path, {
-        "route": {"boundary_check": True, "model": "m2", "batch_size": 10}}))
-    assert cfg.route == runcfg.RouteConfig(True, "m2", 10)
+        "route": {"boundary_check": True, "model": "m2"}}))
+    assert cfg.route == runcfg.RouteConfig(model="m2", batch_size=25)
+    assert not hasattr(cfg.route, "boundary_check")
+    err = capsys.readouterr().err
+    assert "route.boundary_check" in err and "--boundary-check" in err
 
 
 def test_run_intel_falls_back_to_distribute(tmp_path):

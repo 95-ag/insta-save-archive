@@ -1,6 +1,7 @@
 """Run configuration — how a single invocation behaves."""
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,8 +34,8 @@ class DistributeConfig:
 
 @dataclass(frozen=True)
 class RouteConfig:
-    # Off until the user turns it on per run: the model check is evaluated, not proven (ARCHITECTURE §7).
-    boundary_check: bool = False
+    # The boundary check itself is not here: it runs only with `isa run --stage route
+    # --boundary-check`, so the sequencer can never run it unattended.
     model: str = "claude-sonnet"
     batch_size: int = 25
 
@@ -124,8 +125,13 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         model=intel_raw.get("model", distribute.model),
     )
     route_raw = data.get("route", {})
+    if "boundary_check" in route_raw:
+        print(
+            f"{p}: route.boundary_check is ignored — the check runs only with "
+            "`isa run --stage route --boundary-check`",
+            file=sys.stderr,
+        )
     route = RouteConfig(
-        boundary_check=bool(route_raw.get("boundary_check", False)),
         model=route_raw.get("model", distribute.model),
         batch_size=int(route_raw.get("batch_size", 25)),
     )

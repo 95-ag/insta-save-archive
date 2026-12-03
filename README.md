@@ -148,7 +148,7 @@ All config files live in `config/`. Private ones are gitignored.
   },
   "batch": { "max_items": 15, "max_char_budget": 80000, "max_image_tokens": 120000 },
   "guardrails": { "max_items_per_run": null, "max_spend_usd": null },
-  "route": { "boundary_check": false, "batch_size": 25 },
+  "route": { "batch_size": 25 },
   "distribute": { "refuse_pages": ["Personal Notes"], "widen_tables": [] }
 }
 ```
@@ -158,7 +158,7 @@ All config files live in `config/`. Private ones are gitignored.
 - **`extract.ocr.mode`** — `none | rapidocr`. RapidOCR runs on every carousel/post slide (images persisted to `data/slides/<shortcode>/` for the vision enrich lane) and on sampled reel frames (ephemeral).
 - **`batch.max_image_tokens`** — cap on total estimated image tokens per vision-lane batch (≈ 1600 tokens/slide); vision lane only. Text lane uses `max_char_budget`.
 - **`guardrails`** — hard caps; a run stops before exceeding them. Set `max_spend_usd` for the `api` backend.
-- **`route`** — `boundary_check` (default `false`; see [Boundary check](#routesjson--optional-routing-committed-example)), `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's).
+- **`route`** — `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's). The check itself is the `--boundary-check` flag (see [Boundary check](#routesjson--optional-routing-committed-example)); an old `boundary_check` key here is ignored with a warning.
 - **`distribute`** — `backend` (default `claude-p`), `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
 - **`recipe`**, **`intel`** — `backend` / `model` for those stages; an absent block uses distribute's.
 
@@ -230,14 +230,16 @@ isa run --stage route --reroute             # re-evaluate Routed items, write ch
 isa run --stage route --reroute --dry-run   # preview before/after counts, write nothing
 ```
 
-**Boundary check (optional, off by default).** Set `"route": {"boundary_check": true}` in
-`config/run.json` and `route` / `route --reroute` ask a model, in batches of `batch_size` (default 25),
-whether the page the tags propose actually owns each item by its live `Boundary` text, moving it to the
-page that does (or leaving it `Tagged` when none does). Always run it with `--dry-run` first: the dry
-run still calls the model and prints each item it would move, with the model's reason, without writing.
-**The live run asks the model again**, so its moves can differ from the dry run's — read the moves it
-prints. Turn the flag on only for an attended `isa run --stage route`, and back off afterwards: left on,
-a sequencer `isa run` routes with it and writes its moves unreviewed. `isa run --stage route
+**Boundary check (optional, a flag).** `isa run --stage route [--reroute] --boundary-check` asks a
+model, in batches of `batch_size` (default 25), whether the page the tags propose actually owns each
+item by its live `Boundary` text, moving it to the page that does (or leaving it `Tagged` when none
+does). Run it with `--dry-run` first: the dry run calls the model, prints each item it would move with
+the model's reason, writes nothing to Notion and saves its decisions to
+`data/route-eval/boundary-decisions.json`. The live run (the same command without `--dry-run`) never
+calls the model — it writes exactly those saved moves, and refuses when there is no saved dry run, when
+its `--reroute` / `--group` / `--source-id` / `--limit` differ from the dry run's, or when it selects an
+item the dry run never decided. A live run with no failure deletes the file, so each dry run is applied
+once. Only the CLI runs the check: a sequencer `isa run` never does. `isa run --stage route
 --build-key` freezes the hand-placement answer key and `--evaluate` scores the check against it; neither
 writes to Notion.
 
@@ -286,6 +288,7 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --setup               # intel only: one-off Intelligence Database schema setup
           --accept-possible <ids>  # intel --apply: merge these saves' possible matches into your rows
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
+          --boundary-check      # route only: check each item against the pages' Boundary (--dry-run saves the moves, the live run replays them)
           --retag               # enrich only, needs --group: requeue items tagged under an older enrich version
           --yes                 # distribute/recipe/intel --apply, distribute --rebuild, intel --setup: skip the confirmation prompt
           --dry-run             # compute the plan, no writes (route --reroute: prints before/after counts, split by primary-topic vs order)

@@ -766,3 +766,38 @@ def test_sequencer_passes_run_cfg_to_route(monkeypatch):
     sequence._execute_step(None, run_cfg, cfg, _fake_vocab(), _backend(automated=True),
                            Routes(), step, None)
     assert calls["route"][0]["run_cfg"] is run_cfg
+
+
+# ---------------------------------------------------------------------------
+# The boundary check is CLI-only: the sequencer's route step never runs it
+# ---------------------------------------------------------------------------
+
+def test_sequencer_route_step_never_runs_the_boundary_check(monkeypatch, tmp_path):
+    import json as _json
+
+    import insta_save.stages.route as route_mod
+    from insta_save.config.run import load_run_config
+
+    run_json = tmp_path / "run.json"
+    run_json.write_text(_json.dumps({"route": {"boundary_check": True}}))
+    run_cfg = load_run_config(run_json)
+    item = {"page_id": "p1", "source_id": "p1", "tags": ["t"], "collections": ["Hustling"]}
+
+    def runner(env, status, fn, progress, *, select_fn=None, **kw):
+        chosen = select_fn([item]) if select_fn else [item]
+        return {"routed": len([fn(env, it, None) for it in chosen]), "failed": 0}
+
+    monkeypatch.setattr(route_mod, "run_priority_stage", runner)
+    monkeypatch.setattr(route_mod, "write_route", lambda *a: None)
+    monkeypatch.setattr(route_mod, "check_boundaries",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("check ran")))
+    step = SimpleNamespace(action="route", group="Hustling")
+    counts = sequence._execute_step(
+        None, run_cfg, _collections_cfg("Hustling"), None, None,
+        Routes(by_tag=[("t", "Page")]), step, lambda title: _NullProgress())
+    assert counts["routed"] == 1
+
+
+class _NullProgress:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False

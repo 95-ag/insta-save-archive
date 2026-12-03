@@ -9,7 +9,7 @@
   "guardrails": { "max_items_per_run": null, "max_spend_usd": null },
   "deterministic": { "title_mode": "template" },
   "output_language": "english",
-  "route": { "boundary_check": false, "batch_size": 25 },
+  "route": { "batch_size": 25 },
   "distribute": {
     "refuse_pages": [
       "Owner Notes",

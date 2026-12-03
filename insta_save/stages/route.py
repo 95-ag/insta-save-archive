@@ -3,6 +3,7 @@ resolved from config/routes.json (primary topic > tag > collection > group).
 Missing/empty routes.json => routing disabled (every item stays Tagged).
 summary/externals untouched."""
 
+import json
 import logging
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from insta_save.adapters.notion import (
     write_unroute,
 )
 from insta_save.orchestrator.runner import run_priority_stage
-from insta_save.stages.route_boundary import check_boundaries
+from insta_save.stages.route_boundary import Decision, check_boundaries
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +40,50 @@ def select_route_items(items, collections_cfg, *, group, source_id) -> list[dict
     return [it for it in items if _in_group(it)]
 
 
-def _check_enabled(run_cfg) -> bool:
-    return run_cfg is not None and run_cfg.route.boundary_check
+_REPLAY_AGAIN = "run the same command again with --dry-run, read the moves, then run it live"
+
+
+def _decisions_path(env) -> Path:
+    return Path(env.data_dir) / "route-eval" / "boundary-decisions.json"
+
+
+def _save_decisions(env, scope: dict, decisions: dict) -> None:
+    path = _decisions_path(env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        "scope": scope,
+        "decisions": {
+            pid: {"target": d.target, "reason": d.reason, "changed": d.changed}
+            for pid, d in decisions.items()
+        },
+    }
+    path.write_text(json.dumps(body, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_decisions(env, scope: dict, chosen: list) -> dict:
+    """The decisions the user read in the dry run, for exactly this run's items. Refused
+    rather than re-asked: a second model call can answer differently from the list read."""
+    path = _decisions_path(env)
+    if not path.exists():
+        raise RuntimeError(f"boundary check: no dry run to replay ({path}) — {_REPLAY_AGAIN}")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if saved.get("scope") != scope:
+        raise RuntimeError(
+            f"boundary check: the dry run covered {saved.get('scope')}, this run {scope} "
+            f"— {_REPLAY_AGAIN}"
+        )
+    decided = saved.get("decisions", {})
+    missing = [it["page_id"] for it in chosen if it["page_id"] not in decided]
+    if missing:
+        raise RuntimeError(
+            f"boundary check: {len(missing)} item(s) the dry run never decided "
+            f"(first {missing[0]}) — {_REPLAY_AGAIN}"
+        )
+    return {
+        pid: Decision(pid, d["target"], d["changed"], d["reason"])
+        for pid, d in decided.items()
+        if pid in {it["page_id"] for it in chosen}
+    }
 
 
 def _failed_reply_path(env) -> Path:
@@ -72,19 +115,38 @@ def _boundary_decisions(env, items, routes, collections_cfg, run_cfg) -> dict:
     )
 
 
-def _selector(env, routes, collections_cfg, run_cfg, *, group, source_id, limit, decisions):
-    """The select_fn handed to the runner: choose the run's items, then (flag on) decide all of
-    them in one go so a terminal backend error stops the run before the first write."""
+def _selector(env, routes, collections_cfg, run_cfg, *, scope, check, dry_run, decisions):
+    """The select_fn handed to the runner: choose the run's items, then (check on) decide all of
+    them before the first write. A dry run asks the model and saves its decisions; a live run
+    replays that file and never asks, so it writes exactly the move list the user read."""
 
     def select(items):
-        chosen = select_route_items(items, collections_cfg, group=group, source_id=source_id)
-        if _check_enabled(run_cfg):
-            if limit is not None:
-                chosen = chosen[:limit]
-            decisions.update(_boundary_decisions(env, chosen, routes, collections_cfg, run_cfg))
+        chosen = select_route_items(
+            items, collections_cfg, group=scope["group"], source_id=scope["source_id"]
+        )
+        if check:
+            if scope["limit"] is not None:
+                chosen = chosen[: scope["limit"]]
+            if dry_run:
+                decided = _boundary_decisions(env, chosen, routes, collections_cfg, run_cfg)
+                _save_decisions(env, scope, decided)
+            else:
+                decided = _load_decisions(env, scope, chosen)
+            decisions.update(decided)
         return chosen
 
     return select
+
+
+def _scope(*, reroute, group, source_id, limit) -> dict:
+    return {"reroute": reroute, "group": group, "source_id": source_id, "limit": limit}
+
+
+def _finish_replay(env, check, dry_run, counts) -> None:
+    """A decision set is applied once: a clean live run deletes it; a failure keeps it so the
+    re-run replays the same list."""
+    if check and not dry_run and not counts.get("failed"):
+        _decisions_path(env).unlink(missing_ok=True)
 
 
 def _record_change(changes, item, decision, from_target) -> None:
@@ -146,12 +208,13 @@ def run_route_stage(
     source_id=None,
     dry_run=False,
     write_delay: float = 0.0,
-    run_cfg=None
+    run_cfg=None,
+    boundary_check=False,
 ) -> dict:
     """Drive routing over Tagged items. Counters: routed / unrouted / failed, plus
     "decided_by": {"primary": n, "order": n} (plus "boundary": n and "boundary_changes", the
-    list of items the boundary check moved, when run_cfg.route.boundary_check is on) — how many of the routed items' targets
-    were actually changed by the item's primary topic (differs from the order-only
+    list of items the boundary check moved, when `boundary_check` is on) — how many of the
+    routed items' targets were actually changed by the item's primary topic (differs from the order-only
     answer) versus decided by plain by_tag/collection/group order (review fix round 1;
     same semantics as run_reroute_stage's breakdown).
 
@@ -161,8 +224,7 @@ def run_route_stage(
     decided: dict = {"primary": 0, "order": 0}
     decisions: dict = {}
     changes: list = []
-    checking = _check_enabled(run_cfg)
-    if checking:
+    if boundary_check:
         decided["boundary"] = 0
     counts = run_priority_stage(
         env,
@@ -184,9 +246,9 @@ def run_route_stage(
             routes,
             collections_cfg,
             run_cfg,
-            group=group,
-            source_id=source_id,
-            limit=limit,
+            scope=_scope(reroute=False, group=group, source_id=source_id, limit=limit),
+            check=boundary_check,
+            dry_run=dry_run,
             decisions=decisions,
         ),
         stage_key="route",
@@ -195,8 +257,9 @@ def run_route_stage(
         delay_on={"routed"},
     )
     counts["decided_by"] = decided
-    if checking:
+    if boundary_check:
         counts["boundary_changes"] = changes
+    _finish_replay(env, boundary_check, dry_run, counts)
     return counts
 
 
@@ -334,7 +397,8 @@ def run_reroute_stage(
     source_id=None,
     dry_run=False,
     write_delay: float = 0.0,
-    run_cfg=None
+    run_cfg=None,
+    boundary_check=False,
 ) -> dict:
     """Re-evaluate already-Routed items against routes.json (never Distributed/Misrouted —
     their content already landed on a page; rebuild handles those). Counters: unchanged /
@@ -350,8 +414,7 @@ def run_reroute_stage(
     decided: dict = {"primary": 0, "order": 0}
     decisions: dict = {}
     changes: list = []
-    checking = _check_enabled(run_cfg)
-    if checking:
+    if boundary_check:
         decided["boundary"] = 0
     counts = run_priority_stage(
         env,
@@ -374,9 +437,9 @@ def run_reroute_stage(
             routes,
             collections_cfg,
             run_cfg,
-            group=group,
-            source_id=source_id,
-            limit=limit,
+            scope=_scope(reroute=True, group=group, source_id=source_id, limit=limit),
+            check=boundary_check,
+            dry_run=dry_run,
             decisions=decisions,
         ),
         stage_key="reroute",
@@ -386,6 +449,7 @@ def run_reroute_stage(
     )
     counts["moves"] = moves
     counts["decided_by"] = decided
-    if checking:
+    if boundary_check:
         counts["boundary_changes"] = changes
+    _finish_replay(env, boundary_check, dry_run, counts)
     return counts

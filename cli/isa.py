@@ -286,6 +286,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "reset its items to Routed")
     run.add_argument("--tables", action="store_true",
                      help="distribute: run only the table pass on --target (no new items)")
+    run.add_argument("--boundary-check", action="store_true",
+                     help="route: let each page's Boundary check the tags' page (a --dry-run asks "
+                          "the model and saves its moves; the live run replays them)")
     run.add_argument("--reroute", action="store_true",
                      help="route: re-evaluate already-Routed items against the current routes.json")
     run.add_argument("--setup", action="store_true",
@@ -616,22 +619,30 @@ def dispatch_run(args) -> None:
         log_path = setup_logging("route")
         print(f"Logging to {_rel(log_path)}")
         if args.reroute:
-            with StageProgress("Reroute") as progress:
-                r = run_reroute_stage(env, routes, collections_cfg, progress,
-                                      limit=args.limit, group=args.group,
-                                      source_id=args.source_id, dry_run=args.dry_run,
-                                      run_cfg=_guard(_load_run),
-                                      write_delay=0 if args.dry_run else env.notion_write_delay)
+            try:
+                with StageProgress("Reroute") as progress:
+                    r = run_reroute_stage(
+                        env, routes, collections_cfg, progress,
+                        limit=args.limit, group=args.group,
+                        source_id=args.source_id, dry_run=args.dry_run,
+                        run_cfg=_guard(_load_run), boundary_check=args.boundary_check,
+                        write_delay=0 if args.dry_run else env.notion_write_delay)
+            except RuntimeError as exc:
+                raise SystemExit(str(exc))
             print(_format_reroute_summary(r, args.dry_run))
             for line in _boundary_change_lines(r.get("boundary_changes", [])):
                 print(line)
             return
-        with StageProgress("Route") as progress:
-            r = run_route_stage(env, routes, collections_cfg, progress,
-                                limit=args.limit, group=args.group,
-                                source_id=args.source_id, dry_run=args.dry_run,
-                                run_cfg=_guard(_load_run),
-                                write_delay=0 if args.dry_run else env.notion_write_delay)
+        try:
+            with StageProgress("Route") as progress:
+                r = run_route_stage(env, routes, collections_cfg, progress,
+                                    limit=args.limit, group=args.group,
+                                    source_id=args.source_id, dry_run=args.dry_run,
+                                    run_cfg=_guard(_load_run),
+                                    boundary_check=args.boundary_check,
+                                    write_delay=0 if args.dry_run else env.notion_write_delay)
+        except RuntimeError as exc:
+            raise SystemExit(str(exc))
         print(f"Route: {r.get('routed', 0)} → Routed, {r.get('unrouted', 0)} left Tagged "
               f"(no mapping){' (dry-run)' if args.dry_run else ''}.")
         # Suppressed when nothing routed: the breakdown would be all zeros. Pinned by
