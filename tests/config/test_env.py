@@ -128,4 +128,4 @@ def test_env_intel_defaults(monkeypatch):
     _set(monkeypatch)
     cfg = envcfg.load_env()
     assert cfg.notion_intel_database_id == ""
-    assert cfg.intel_version == "v1.2-intel"
+    assert cfg.intel_version == "v1.3-intel"

@@ -50,6 +50,9 @@ class Entity:
     shop_url: str | None
     fields: tuple[FieldValue, ...]
     steps: tuple[str, ...]
+    lead: str | None = None
+    points: tuple[tuple[str, str], ...] = ()
+    watch: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,28 @@ def _steps(raw) -> tuple[str, ...]:
     return tuple(step for step in (_text(item) for item in raw) if step)
 
 
+def _points(raw) -> tuple[tuple[str, str], ...]:
+    """(label, text) pairs; a point missing either is dropped, and steps never ride here."""
+    if not isinstance(raw, list):
+        return ()
+    out = []
+    for point in raw:
+        if not isinstance(point, dict):
+            continue
+        label, text = _text(point.get("label")), _text(point.get("text"))
+        if label and text and label.lower() != "steps":
+            out.append((label, text))
+    return tuple(out)
+
+
+def _entry(raw) -> dict:
+    return {
+        "lead": _text(raw.get("lead")),
+        "points": _points(raw.get("points")),
+        "watch": raw.get("watch") is True,
+    }
+
+
 def _parse_brand(raw, dropped: list[str], tags=()) -> Entity | None:
     name = _text(raw.get("name")) if isinstance(raw, dict) else None
     if name is None:
@@ -159,6 +184,7 @@ def _parse_brand(raw, dropped: list[str], tags=()) -> Entity | None:
         _text(raw.get("shop_url")),
         tuple(fields),
         steps,
+        **_entry(raw),
     )
 
 
@@ -169,7 +195,8 @@ def _parse_lesson(raw, dropped: list[str]) -> Entity | None:
         return None
     # No evidence sets Learning on a lesson row — the row kind does, so trust is `default`.
     fields = _with_learning(_parse_fields(raw.get("fields"), dropped), "title", "default")
-    return Entity("lesson", title, None, None, tuple(fields), _steps(raw.get("steps")))
+    steps = _steps(raw.get("steps"))
+    return Entity("lesson", title, None, None, tuple(fields), steps, **_entry(raw))
 
 
 def parse_reply_line(obj: dict, known_ids, tags_by_id: dict | None = None) -> SaveReply | None:

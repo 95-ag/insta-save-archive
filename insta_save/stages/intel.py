@@ -17,7 +17,7 @@ from insta_save.adapters import notion, notion_intel as idb
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
 from insta_save.helpers.model_call import call_checked
-from insta_save.intel_blocks import FROM_SAVES, from_saves_heading, lesson_body, save_bullet
+from insta_save.intel_blocks import FROM_SAVES, from_saves_heading, save_entry
 from insta_save.intel_cells import (
     Entity,
     SaveReply,
@@ -350,20 +350,18 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
             **_cell_properties(plan, research_status_write(None)),
         }
         if entity.kind == "lesson":
-            children = lesson_body(list(entity.steps), title, link)
+            children = [save_entry(entity, title, link)]
         else:
             children = [
                 from_saves_heading(),
-                save_bullet(title, item.get("summary"), link, list(entity.steps)),
+                save_entry(entity, title, link),
             ]
         row_id = idb.create_idb_row(env, properties=props, children=children)
         outcome = "created"
     else:
         live = idb.read_idb_row(env, row_id)
         if link not in live.body_links:
-            _append_brand_body(
-                env, row_id, save_bullet(title, item.get("summary"), link, list(entity.steps))
-            )
+            _append_brand_body(env, row_id, save_entry(entity, title, link))
         plan = plan_cells(live, kept)
         props = _cell_properties(plan, research_status_write(live))
         if props:

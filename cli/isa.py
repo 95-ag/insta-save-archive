@@ -1013,7 +1013,7 @@ def _dispatch_intel(args) -> None:
         result = intel.fill(
             env,
             model=run_cfg.intel.model,
-            template=Path("prompts/intel_v1.2.txt").read_text(encoding="utf-8"),
+            template=Path("prompts/intel_v1.3.txt").read_text(encoding="utf-8"),
         )
         d = intel.staging_dir(env)
         print(

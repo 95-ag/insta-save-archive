@@ -477,14 +477,14 @@ def test_apply_rerun_reuses_a_handle_titled_row_that_holds_the_link(env, idb):
 
 
 def test_prompt_file_carries_competitor_rule_and_slots():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.2.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in ("{options}", "{items}", "India", "surely big", "stated", "inferred", "default"):
         assert any(phrase in line for line in lines), phrase
 
 
 def test_prompt_file_carries_the_owner_scope_rules():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.2.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in (
         "spare fabric",
@@ -502,6 +502,8 @@ def test_prompt_file_carries_the_owner_scope_rules():
         "NAMES AND HANDLES",
         "Item — kind",
         "never put it on a brand",
+        "THE ENTRY",
+        'Open with "What"',
     ):
         assert any(phrase in line for line in lines), phrase
 

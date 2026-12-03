@@ -192,3 +192,35 @@ def test_research_status_never_lowers_reviewed():
     assert research_status_write(_row()) == "Imported"
     assert research_status_write(_row(research_status="Reviewed")) is None
     assert research_status_write(_row(research_status="Enriched")) is None
+
+
+def test_parse_reads_the_entry_lead_points_and_watch():
+    obj = {
+        "source_id": "b2",
+        "kind": "lesson",
+        "lessons": [
+            {
+                "title": "Puff coaster — sewing tutorial",
+                "lead": "Puff coaster",
+                "watch": True,
+                "points": [
+                    {"label": "What", "text": "A padded coaster"},
+                    {"label": "Steps", "text": "not a point"},
+                    {"label": "Tip"},
+                    "junk",
+                ],
+                "steps": ["Cut"],
+                "fields": [],
+            }
+        ],
+    }
+    entity = parse_reply_line(obj, IDS).entities[0]
+    assert entity.lead == "Puff coaster" and entity.watch is True
+    assert entity.points == (("What", "A padded coaster"),)
+    assert entity.steps == ("Cut",)
+
+
+def test_parse_entry_defaults_when_the_reply_has_none():
+    entity = parse_reply_line({"source_id": "a1", "kind": "brand", "brands": [_brand()]}, IDS)
+    entity = entity.entities[0]
+    assert entity.lead is None and entity.points == () and entity.watch is False
