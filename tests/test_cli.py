@@ -2203,12 +2203,12 @@ def test_intel_apply_failure_line_says_to_rerun_apply(monkeypatch, tmp_path, cap
 
 _PREVIEW = {
     "new_brand": [{"source_id": "N1", "name": "Fresh Label", "merged": False}],
-    "matched": [{"source_id": "M1", "name": "Mimekori", "row": "Mimekori"}],
-    "possible": [{"source_id": "P1", "name": "Popflex", "row": "POPFLEX®"}],
+    "matched": [{"source_id": "M1", "name": "Kalinto", "row": "Kalinto"}],
+    "possible": [{"source_id": "P1", "name": "Zorvex", "row": "ZORVEX®"}],
     "lessons": [{"source_id": "L1", "title": "Block basics"}],
     "none": [{"source_id": "X1", "reason": "a meme"}],
     "missing_options": [["Technique", "Embroidery"]],
-    "disagreements": [{"source_id": "M1", "row": "Mimekori", "column": "Country", "value": "UK"}],
+    "disagreements": [{"source_id": "M1", "row": "Kalinto", "column": "Country", "value": "UK"}],
 }
 
 
@@ -2225,7 +2225,7 @@ def test_intel_dry_run_prints_the_preview_and_the_possible_matches(monkeypatch, 
     _write_preview(tmp_path)
     isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
     out = capsys.readouterr().out
-    assert "new brand rows 1" in out and "Popflex" in out and "POPFLEX®" in out
+    assert "new brand rows 1" in out and "Zorvex" in out and "ZORVEX®" in out
     assert "--accept-possible" in out and "Embroidery" in out and "Country" in out
 
 
@@ -2236,4 +2236,4 @@ def test_intel_apply_shows_the_preview_before_it_writes(monkeypatch, tmp_path, c
     _write_preview(tmp_path)
     args = ["run", "--stage", "intel", "--apply", "--yes"]
     isa.dispatch_run(isa.build_parser().parse_args(args))
-    assert "Popflex" in capsys.readouterr().out
+    assert "Zorvex" in capsys.readouterr().out

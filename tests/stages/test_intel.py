@@ -201,7 +201,7 @@ def _apply(env, **kw):
 
 # --- prepare ---------------------------------------------------------------
 def test_prepare_skips_an_item_already_on_its_row(env, idb):
-    row = idb.add_row("Mimekori", links={LINK_A}, isa_made=True)
+    row = idb.add_row("Kalinto", links={LINK_A}, isa_made=True)
     idb.relations["pg-A"] = [row]
     idb.items = [_item("A", LINK_A, intel=[row])]
     counts = intel.prepare(env)
@@ -211,7 +211,7 @@ def test_prepare_skips_an_item_already_on_its_row(env, idb):
 
 def test_prepare_stages_a_save_whose_link_sits_on_an_unrelated_row(env, idb):
     """Not done: the row may never have read back, so apply must re-verify it, not prepare."""
-    idb.add_row("Mimekori", links={LINK_A}, isa_made=False)
+    idb.add_row("Kalinto", links={LINK_A}, isa_made=False)
     idb.items = [_item("A", LINK_A)]
     counts = intel.prepare(env)
     assert counts == {"staged": 1, "done": 0, "skipped_none": 0}
@@ -286,10 +286,10 @@ def test_fill_leaves_a_reply_with_no_usable_entity_unanswered(env, idb):
 
 
 def test_fill_preview_lists_possible_matches_and_missing_options(env, idb):
-    idb.add_row("POPFLEX®", cells={"Brand Type": ["Inspo"]})
+    idb.add_row("ZORVEX®", cells={"Brand Type": ["Inspo"]})
     idb.items = [_item("A", LINK_A)]
     intel.prepare(env)
-    reply = json.dumps(_brand_reply("A", "Popflex", fields=[_field("Technique", ["Embroidery"])]))
+    reply = json.dumps(_brand_reply("A", "Zorvex", fields=[_field("Technique", ["Embroidery"])]))
     intel.fill(env, model="m", template=_template(), call=lambda p, m: reply, sleep=lambda s: None)
     preview = json.loads((intel.staging_dir(env) / "preview.json").read_text())
     assert [p["source_id"] for p in preview["possible"]] == ["A"]
@@ -302,8 +302,8 @@ def test_fill_preview_puts_two_spellings_of_one_handle_on_one_new_row(env, idb):
     replies = "\n".join(
         json.dumps(reply)
         for reply in (
-            _brand_reply("A", "Mason Jones", handle="masonjonesartwork"),
-            _brand_reply("B", "MJA", handle="@MasonJonesArtwork"),
+            _brand_reply("A", "Delo Hart", handle="delohartartwork"),
+            _brand_reply("B", "DHA", handle="@DeloHartArtwork"),
         )
     )
     intel.fill(
@@ -316,9 +316,9 @@ def test_fill_preview_puts_two_spellings_of_one_handle_on_one_new_row(env, idb):
 # --- apply -------------------------------------------------------------------
 def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
     row = idb.add_row(
-        "Mimekori",
+        "Kalinto",
         cells={
-            "Instagram URL": "https://www.instagram.com/mimekori/",
+            "Instagram URL": "https://www.instagram.com/kalinto/",
             "Country": "India",
             "Brand Type": ["Inspo"],
         },
@@ -326,8 +326,8 @@ def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
     )
     reply = _brand_reply(
         "A",
-        "Mimekori",
-        handle="@mimekori",
+        "Kalinto",
+        handle="@kalinto",
         fields=[
             _field("Country", "US"),
             _field("Brand Type", ["Competitor"]),
@@ -344,7 +344,7 @@ def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
 
 
 def test_apply_creates_one_row_for_two_saves_of_a_new_brand(env, idb):
-    replies = [_brand_reply("A", "Tulipán Originals"), _brand_reply("B", "tulipan originals")]
+    replies = [_brand_reply("A", "Morané Originals"), _brand_reply("B", "morane originals")]
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
     counts = _apply(env)
     assert counts["created"] == 1 and counts["distributed"] == 2
@@ -409,15 +409,15 @@ def test_apply_kind_none_stays_routed_with_note(env, idb):
 
 
 def test_apply_possible_match_creates_new_by_default(env, idb):
-    idb.add_row("POPFLEX®", cells={"Brand Type": ["Inspo"]})
-    _stage(env, idb, [_brand_reply("A", "Popflex")], [_item("A", LINK_A)])
+    idb.add_row("ZORVEX®", cells={"Brand Type": ["Inspo"]})
+    _stage(env, idb, [_brand_reply("A", "Zorvex")], [_item("A", LINK_A)])
     counts = _apply(env)
     assert counts["created"] == 1 and counts["updated"] == 0
 
 
 def test_apply_possible_match_merges_when_accepted(env, idb):
-    pop = idb.add_row("POPFLEX®", cells={"Brand Type": ["Inspo"]})
-    _stage(env, idb, [_brand_reply("A", "Popflex")], [_item("A", LINK_A)])
+    pop = idb.add_row("ZORVEX®", cells={"Brand Type": ["Inspo"]})
+    _stage(env, idb, [_brand_reply("A", "Zorvex")], [_item("A", LINK_A)])
     counts = _apply(env, accept_possible={"A"})
     assert counts["created"] == 0 and counts["updated"] == 1 and LINK_A in idb.rows[pop]["links"]
 
@@ -441,17 +441,17 @@ def test_apply_appends_run_record_per_written_value(env, idb):
 
 
 def test_apply_adds_learning_to_a_filled_brand_type_only_on_an_isa_row(env, idb):
-    cells = {"Instagram URL": "https://www.instagram.com/rongo/", "Brand Type": ["Inspo"]}
-    made = idb.add_row("rongo", cells=dict(cells), isa_made=True)
-    reply = _brand_reply("A", "Rongo Kutty", handle="rongo")
+    cells = {"Instagram URL": "https://www.instagram.com/tamsu/", "Brand Type": ["Inspo"]}
+    made = idb.add_row("tamsu", cells=dict(cells), isa_made=True)
+    reply = _brand_reply("A", "Tamsu Weaves", handle="tamsu")
     _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
     _apply(env)
     assert idb.rows[made]["cells"]["Brand Type"] == ["Inspo", "Learning"]
 
 
 def test_apply_sets_discovery_source_only_on_a_row_it_creates(env, idb):
-    user = idb.add_row("Rongo Kutty", cells={"Instagram URL": "https://www.instagram.com/rongo/"})
-    replies = [_brand_reply("A", "Rongo Kutty", handle="rongo"), _brand_reply("B", "New Label")]
+    user = idb.add_row("Tamsu Weaves", cells={"Instagram URL": "https://www.instagram.com/tamsu/"})
+    replies = [_brand_reply("A", "Tamsu Weaves", handle="tamsu"), _brand_reply("B", "New Label")]
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
     _apply(env)
     [made] = [row for page_id, row in idb.rows.items() if page_id != user]
@@ -460,9 +460,9 @@ def test_apply_sets_discovery_source_only_on_a_row_it_creates(env, idb):
 
 
 def test_apply_never_adds_learning_to_the_owners_row(env, idb):
-    cells = {"Instagram URL": "https://www.instagram.com/rongo/", "Brand Type": ["Inspo"]}
-    user = idb.add_row("Rongo Kutty", cells=cells, isa_made=False)
-    reply = _brand_reply("A", "Rongo Kutty", handle="rongo", steps=["Carve.", "Print."])
+    cells = {"Instagram URL": "https://www.instagram.com/tamsu/", "Brand Type": ["Inspo"]}
+    user = idb.add_row("Tamsu Weaves", cells=cells, isa_made=False)
+    reply = _brand_reply("A", "Tamsu Weaves", handle="tamsu", steps=["Carve.", "Print."])
     _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
     _apply(env)
     assert idb.rows[user]["cells"]["Brand Type"] == ["Inspo"]
@@ -470,20 +470,20 @@ def test_apply_never_adds_learning_to_the_owners_row(env, idb):
 
 def test_apply_titles_a_new_brand_row_by_its_handle(env, idb):
     replies = [
-        _brand_reply("A", "Lyle & Scott", handle="@LyleAndScott"),
-        _brand_reply("B", "Tulipán Originals"),
+        _brand_reply("A", "Fenn & Rowe", handle="@FennAndRowe"),
+        _brand_reply("B", "Morané Originals"),
     ]
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
     _apply(env)
     assert sorted(row["name"] for row in idb.rows.values()) == [
-        "Tulipán Originals",
-        "lyleandscott",
+        "Morané Originals",
+        "fennandrowe",
     ]
 
 
 def test_apply_rerun_reuses_a_handle_titled_row_that_holds_the_link(env, idb):
-    orphan = idb.add_row("lyleandscott", links={LINK_A}, isa_made=False)
-    reply = _brand_reply("A", "Lyle & Scott", handle="lyleandscott")
+    orphan = idb.add_row("fennandrowe", links={LINK_A}, isa_made=False)
+    reply = _brand_reply("A", "Fenn & Rowe", handle="fennandrowe")
     _stage(env, idb, [reply], [_item("A", LINK_A)])
     counts = _apply(env)
     assert counts["created"] == 0 and idb.relations["pg-A"] == [orphan]
@@ -523,9 +523,9 @@ def test_prompt_file_carries_the_owner_scope_rules():
 
 def test_apply_name_only_save_after_a_handle_match_does_not_merge_into_a_user_row(env, idb):
     user = idb.add_row(
-        "Mimekori", cells={"Instagram URL": "https://www.instagram.com/mimekori/"}, status=None
+        "Kalinto", cells={"Instagram URL": "https://www.instagram.com/kalinto/"}, status=None
     )
-    replies = [_brand_reply("A", "Mimekori", handle="@mimekori"), _brand_reply("B", "Mimekori")]
+    replies = [_brand_reply("A", "Kalinto", handle="@kalinto"), _brand_reply("B", "Kalinto")]
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
     counts = _apply(env)
     assert counts["updated"] == 1 and counts["created"] == 1

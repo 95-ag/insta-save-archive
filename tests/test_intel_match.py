@@ -25,31 +25,31 @@ def _row(page_id, name=None, handle=None, domain=None, brand_type=("Competitor",
 
 def test_handle_match_beats_name():
     rows = [
-        _row("other", name="Mimekori", isa_made=True),
-        _row("mk", name="Something Else", handle="instagram.com/mimekori/?g=5"),
+        _row("other", name="Kalinto", isa_made=True),
+        _row("mk", name="Something Else", handle="instagram.com/kalinto/?g=5"),
     ]
-    assert match_brand("Mimekori", "@MimeKori", None, rows, {}) == Match("row", "mk")
+    assert match_brand("Kalinto", "@KaLinto", None, rows, {}) == Match("row", "mk")
 
 
 def test_domain_match_when_no_handle():
-    rows = [_row("m", name="Merakhi", domain="https://www.shopmerakhi.com/?utm_source=ig")]
-    assert match_brand("Merakhi", None, "shopmerakhi.com/x", rows, {}) == Match("row", "m")
+    rows = [_row("m", name="Velunna", domain="https://www.shopvelunna.com/?utm_source=ig")]
+    assert match_brand("Velunna", None, "shopvelunna.com/x", rows, {}) == Match("row", "m")
 
 
 def test_instagram_url_is_not_a_shop_domain():
-    assert normalise_domain("https://www.instagram.com/mimekori/") is None
+    assert normalise_domain("https://www.instagram.com/kalinto/") is None
     rows = [_row("a", name="A", domain="https://instagram.com/foo")]
     assert match_brand("Zed", None, "https://instagram.com/foo", rows, {}) == Match("new", None)
 
 
 def test_name_only_match_to_a_user_row_is_proposed_not_merged():
-    rows = [_row("pf", name="POPFLEX®")]
-    assert match_brand("Popflex", None, None, rows, {}) == Match("possible", "pf")
+    rows = [_row("pf", name="ZORVEX®")]
+    assert match_brand("Zorvex", None, None, rows, {}) == Match("possible", "pf")
 
 
 def test_exact_name_merges_into_an_isa_made_row():
-    rows = [_row("made", name="Tulipán Originals", isa_made=True)]
-    assert match_brand("tulipan originals", None, None, rows, {}) == Match("row", "made")
+    rows = [_row("made", name="Morané Originals", isa_made=True)]
+    assert match_brand("morane originals", None, None, rows, {}) == Match("row", "made")
 
 
 def test_two_saves_of_one_new_brand_share_the_new_key():
@@ -65,36 +65,36 @@ def test_learning_only_rows_are_never_candidates():
 
 
 def test_normalise_name_folds_accents():
-    assert normalise_name("Tulipán Originals") == normalise_name("tulipan originals")
-    assert normalise_name("  POPFLEX® ") == "popflex"
+    assert normalise_name("Morané Originals") == normalise_name("morane originals")
+    assert normalise_name("  ZORVEX® ") == "zorvex"
     assert normalise_name(None) is None
 
 
 def test_normalise_name_ignores_spaces_and_punctuation():
-    key = normalise_name("TARAMA JEANS")
-    assert key == normalise_name("taramajeans") == normalise_name("Tarama-Jeans") == "taramajeans"
+    key = normalise_name("BRISKO JEANS")
+    assert key == normalise_name("briskojeans") == normalise_name("Brisko-Jeans") == "briskojeans"
 
 
 def test_a_name_written_as_the_handle_proposes_the_users_row():
-    rows = [_row("tj", name="TARAMA JEANS", domain="taramajeans.com")]
-    assert match_brand("taramajeans", "taramajeans", None, rows, {}) == Match("possible", "tj")
+    rows = [_row("tj", name="BRISKO JEANS", domain="briskojeans.com")]
+    assert match_brand("briskojeans", "briskojeans", None, rows, {}) == Match("possible", "tj")
 
 
 def test_a_handle_equal_to_a_rows_domain_stem_proposes_the_row():
-    rows = [_row("tj", name="Tarama Denim Co", domain="https://www.taramajeans.com/")]
-    assert match_brand("Tarama", "@taramajeans", None, rows, {}) == Match("possible", "tj")
+    rows = [_row("tj", name="Brisko Denim Co", domain="https://www.briskojeans.com/")]
+    assert match_brand("Brisko", "@briskojeans", None, rows, {}) == Match("possible", "tj")
 
 
 def test_a_save_named_differently_reaches_the_same_new_row_by_its_handle():
-    keys = brand_keys("Mason Jones Artwork", None, None)
+    keys = brand_keys("Delo Hart Artwork", None, None)
     new_names = {key: "new-1" for key in keys}
-    assert match_brand("masonjonesartwork", None, None, [], new_names) == Match("new", "new-1")
-    assert match_brand("MJA", "@masonjonesartwork", None, [], new_names) == Match("new", "new-1")
+    assert match_brand("delohartartwork", None, None, [], new_names) == Match("new", "new-1")
+    assert match_brand("DHA", "@delohartartwork", None, [], new_names) == Match("new", "new-1")
 
 
 def test_brand_keys_skip_a_generic_shop_subdomain():
-    assert brand_keys(None, None, "shop.nabee.ca") == {"nabee"}
-    assert brand_keys("Nabee", "nabee.ca", None) == {"nabee", "nabeeca"}
+    assert brand_keys(None, None, "shop.quirra.ca") == {"quirra"}
+    assert brand_keys("Quirra", "quirra.ca", None) == {"quirra", "quirraca"}
 
 
 def test_a_shared_link_in_bio_host_does_not_merge_two_brands():

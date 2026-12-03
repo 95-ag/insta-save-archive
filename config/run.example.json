@@ -12,12 +12,12 @@
   "route": { "boundary_check": false, "batch_size": 25 },
   "distribute": {
     "refuse_pages": [
-      "Academic Review",
-      "Pitches & Work Story Cards",
-      "Notes - YT/Blog",
-      "My Content Notes",
-      "My IG Posting Strategy",
-      "My Video Making idea/Notes"
+      "Owner Notes",
+      "Sample Notebook",
+      "Reading Notes",
+      "Personal Notes",
+      "Draft Ideas",
+      "Private Drafts"
     ],
     "widen_tables": []
   }

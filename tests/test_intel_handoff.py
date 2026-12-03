@@ -72,13 +72,13 @@ def test_handoff_lists_missing_options_disagreements_reviewed_and_none():
     queue = {
         "missing_options": [{"source_id": "S1", "column": "Technique", "value": "Embroidery"}],
         "disagreements": [{"source_id": "S2", "row": "Mime", "column": "Country", "value": "UK"}],
-        "on_reviewed": [{"source_id": "S3", "row": "Popflex"}],
+        "on_reviewed": [{"source_id": "S3", "row": "Zorvex"}],
         "none": [{"source_id": "S4", "reason": "a meme"}],
     }
     text = render_handoff([], {}, queue)
     assert "Technique · Embroidery · S1" in text
     assert "Mime · Country · UK · S2" in text
-    assert "Popflex · S3" in text
+    assert "Zorvex · S3" in text
     assert "S4 · a meme" in text
 
 

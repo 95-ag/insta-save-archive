@@ -9,10 +9,10 @@ from insta_save.stages import route_boundary as rb
 PAGES = [
     PageBoundary("k1", "Page A", "is it A?", "owns a", "b stuff → Page B"),
     PageBoundary("k2", "Page B", "is it B?", "owns b", None),
-    PageBoundary("k3", "My Content Notes", "mine", "own text", None),
+    PageBoundary("k3", "Personal Notes", "mine", "own text", None),
     PageBoundary("k4", "Intelligence Database", None, None, None),
 ]
-REFUSE = {"My Content Notes"}
+REFUSE = {"Personal Notes"}
 
 
 def _item(pid, title=None):
@@ -46,11 +46,11 @@ def test_targets_without_a_boundary_skip_the_check():
 def test_refused_pages_are_never_candidates():
     _, prompts = _run([_item("i1")], {"i1": "Page A"}, [_reply(i1="Page A")])
     assert "Page A" in prompts[0] and "Page B" in prompts[0]
-    assert "My Content Notes" not in prompts[0] and "Intelligence Database" not in prompts[0]
+    assert "Personal Notes" not in prompts[0] and "Intelligence Database" not in prompts[0]
 
 
 def test_reply_naming_unknown_or_refused_page_is_rejected():
-    for bad in ("Nowhere", "My Content Notes"):
+    for bad in ("Nowhere", "Personal Notes"):
         with pytest.raises(RuntimeError, match="failed after 3 attempts"):
             _run([_item("i1")], {"i1": "Page A"}, [_reply(i1=bad)])
 
