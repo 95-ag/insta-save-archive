@@ -107,3 +107,19 @@ def test_caption_passthrough_when_no_prefix():
 def test_caption_longest_span_wins():
     page = _CapPage(["short", "this is the much longer caption span that should win"])
     assert _extract_caption(page, None) == "this is the much longer caption span that should win"
+
+
+def test_ytdlp_url_follows_option_terminator_extractor(monkeypatch):
+    from insta_save.adapters.instagram import extractor
+
+    calls = []
+
+    class _Result:
+        returncode = 1
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(extractor.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _Result())
+    url = "https://www.instagram.com/reel/AB12/"
+    extractor.extract_metadata_ytdlp(url, "cookies.txt")
+    assert calls[0][-2:] == ["--", url]

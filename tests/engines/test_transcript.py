@@ -142,3 +142,21 @@ def test_transient_yt_dlp_error_still_raises(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="yt-dlp failed"):
         transcript.extract_transcript(ig_link="https://x/reel/AB/", shortcode="AB",
                                       tmp_dir=str(tmp_path), cookies_json="c.json")
+
+
+def test_ytdlp_url_follows_option_terminator_transcript(monkeypatch, tmp_path):
+    from insta_save.engines import transcript
+
+    calls = []
+
+    class _Result:
+        returncode = 0
+        stderr = ""
+
+    monkeypatch.setattr(transcript.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _Result())
+    monkeypatch.setattr(transcript, "_prepare_cookies", lambda *a, **k: None)
+    monkeypatch.setattr(transcript, "transcribe", lambda *a, **k: ("hi there now", True, "en"))
+    link = "https://x/reel/AB/"
+    transcript.extract_transcript(ig_link=link, shortcode="AB", tmp_dir=str(tmp_path),
+                                  cookies_json="c.json")
+    assert calls[0][-2:] == ["--", link]
