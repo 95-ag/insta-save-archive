@@ -180,6 +180,42 @@ def test_route_skipped_when_routing_disabled(monkeypatch):
     assert step.action == "done"
 
 
+def _step(plan, group):
+    return next(st for st in plan.steps if st.group == group)
+
+
+def test_tagged_cross_tagged_item_counts_only_under_the_group_it_is_enriched_under(monkeypatch):
+    """route --group G selects by enrich_group, so an item enriched under Last whose
+    collections also sit in First must not schedule a `route First` that selects nothing."""
+    cfg = _collections_cfg("First", "Last")
+    _patch(monkeypatch, [_page("Tagged", ["First", "Last"])])
+    routes = Routes(by_group={"First": "DB", "Last": "DB"})
+
+    plan = sequence.compute_plan(None, None, cfg, _fake_vocab("First", "Last"), _backend(),
+                                 routes)
+
+    assert _step(plan, "Last").action == "route"
+    assert _step(plan, "First").action == "done"
+
+
+def test_tagged_deterministic_item_counts_under_each_of_its_collections_groups(monkeypatch):
+    cfg = CollectionsConfig(
+        groups=("First", "Last"),
+        collections={
+            "ColF": {"group": "First", "extract": False, "slug": "colf", "numeric_id": "1"},
+            "ColL": {"group": "Last", "extract": False, "slug": "coll", "numeric_id": "2"},
+        },
+    )
+    _patch(monkeypatch, [_page("Tagged", ["ColF", "ColL"])])
+    routes = Routes(by_group={"First": "DB", "Last": "DB"})
+
+    plan = sequence.compute_plan(None, None, cfg, _fake_vocab("First", "Last"), _backend(),
+                                 routes)
+
+    assert _step(plan, "First").action == "route"
+    assert _step(plan, "Last").action == "route"
+
+
 # ---------------------------------------------------------------------------
 # cross-group: Extracted item whose enrich_group==G counted in enrichable[G]
 #              not in enrichable[F] (F < G in order)
