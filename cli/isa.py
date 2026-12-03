@@ -291,8 +291,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--setup", action="store_true",
                      help="intel: one-off Intelligence Database schema setup")
     run.add_argument("--accept-possible", default=None,
-                     help="intel --apply: comma-separated source ids whose name-only match to "
-                          "one of your rows is accepted")
+                     help="intel --apply: comma-separated source ids whose possible match (a "
+                          "name, handle or shop-domain key match to one of your rows) is accepted")
     run.add_argument("--yes", action="store_true",
                      help="skip the confirmation for distribute, recipe and intel --apply, "
                           "distribute --rebuild and intel --setup")
