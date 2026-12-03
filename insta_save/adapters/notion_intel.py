@@ -252,7 +252,7 @@ def create_idb_row(env, *, properties: dict, children: list) -> str:
         "type": "data_source_id",
         "data_source_id": _get_data_source_id(client, env.notion_intel_database_id),
     }
-    first, *rest = _chunked(children, _CREATE_CHUNK) or [[]]
+    first, *rest = list(_chunked(children, _CREATE_CHUNK)) or [[]]
     try:
         page_id = client.pages.create(parent=parent, properties=properties, children=first)["id"]
     except _DISTRIBUTE_WRITE_ERRORS as e:

@@ -311,3 +311,10 @@ def test_create_idb_row_sends_children_with_the_page(monkeypatch):
         notion_intel.create_idb_row(_Env(), properties={"Name": {}}, children=[{}, {}]) == "new-row"
     )
     assert [c for c in client.calls if c[0] == "create"] == [("create", {"Name": {}}, 2)]
+
+
+def test_create_idb_row_with_no_children_creates_a_bare_page(monkeypatch):
+    client = _Fake()
+    _patch(monkeypatch, client)
+    assert notion_intel.create_idb_row(_Env(), properties={"Name": {}}, children=[]) == "new-row"
+    assert [c for c in client.calls if c[0] == "create"] == [("create", {"Name": {}}, 0)]

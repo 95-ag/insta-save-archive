@@ -1132,8 +1132,8 @@ def create_recipe_row(env: EnvConfig, *, title, properties, children) -> str:
 def get_blocks_deep(env: EnvConfig, block_id: str, *, max_depth: int = 4) -> list:
     """Every block under `block_id`, with each block's own children attached under "children".
 
-    `get_page_blocks` lists one level only, which reads a recipe row as `[column_list, paragraph]`
-    and hides every ingredient and step nested in the columns. Depth is capped because a cycle
+    A one-level listing reads a recipe row as `[column_list, paragraph]` and hides every
+    ingredient and step nested in the columns. Depth is capped because a cycle
     would otherwise recurse forever, and recipe bodies nest three levels at most."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
