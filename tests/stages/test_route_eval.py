@@ -172,13 +172,14 @@ def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path,
     seen = {}
 
     def fake_check(items, proposals, pages, **kw):
-        seen.update(proposals=proposals, model=kw["model"], refuse=kw["refuse"])
+        seen.update(proposals=proposals, model=kw["model"], refuse=kw["refuse"],
+                    batch_size=kw.get("batch_size"), keep=kw.get("keep"))
         return {"a1": _dec("a1", "A"), "c1": _dec("c1", "B")}
 
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
     run_cfg = types.SimpleNamespace(
         distribute=types.SimpleNamespace(refuse_pages=("Mine",)),
-        route=types.SimpleNamespace(model="mdl"))
+        route=types.SimpleNamespace(model="mdl", batch_size=7))
     monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
     monkeypatch.setattr(isa, "_load_collections", lambda: None)
     monkeypatch.setattr(isa, "ensure_schema",
@@ -188,6 +189,7 @@ def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path,
                         lambda env: [PageBoundary("k", "A", "b", None, None)])
     isa.main(["run", "--stage", "route", "--evaluate"])
     out = capsys.readouterr().out
-    assert seen == {"proposals": {"a1": "B", "c1": "B"}, "model": "mdl", "refuse": {"Mine"}}
+    assert seen == {"proposals": {"a1": "B", "c1": "B"}, "model": "mdl", "refuse": {"Mine"},
+                    "batch_size": 7, "keep": tmp_path / "route-eval" / "failed-reply.txt"}
     assert "tag 0/1 -> boundary 1/1" in out and "\nSHIP\n" in out
     assert len(list((tmp_path / "route-eval").glob("*.json"))) == 1

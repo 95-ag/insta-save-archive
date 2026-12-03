@@ -166,7 +166,7 @@ def _evaluate_route_key(env, run_cfg) -> list[str]:
     """Run the boundary check over the frozen answer key and score it; returns the lines to
     print. Writes only the report file under DATA_DIR/route-eval/."""
     from insta_save.adapters.notion import query_knowledge_boundaries
-    from insta_save.stages import route_boundary, route_eval
+    from insta_save.stages import route, route_boundary, route_eval
 
     key_path = Path(env.data_dir) / "route-answer-key.json"
     if not key_path.exists():
@@ -184,6 +184,8 @@ def _evaluate_route_key(env, run_cfg) -> list[str]:
         query_knowledge_boundaries(env),
         refuse=set(run_cfg.distribute.refuse_pages),
         model=run_cfg.route.model,
+        batch_size=run_cfg.route.batch_size,
+        keep=route._failed_reply_path(env),
     )
     report = route_eval.score(key, decisions)
     out = Path(env.data_dir) / "route-eval" / f"{datetime.now():%Y%m%d-%H%M}.json"
