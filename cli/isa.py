@@ -917,8 +917,10 @@ def _confirmed(args, refusal: str, question: str, yes_label: str, yes_hint: str)
     if args.yes:
         return True
     if not sys.stdin.isatty():
-        raise SystemExit(f"{refusal}: refusing to write without confirmation in a non-interactive "
-                         f"run — re-run in a terminal or pass --yes")
+        raise SystemExit(
+            f"{refusal}: refusing to write without confirmation in a non-interactive "
+            f"run — re-run in a terminal or pass --yes"
+        )
     choice = tui.confirm_action(
         question,
         [(yes_label, "apply", yes_hint), ("Cancel — write nothing", "cancel", "write nothing")],
@@ -944,8 +946,10 @@ def _print_intel_preview(staging: Path) -> None:
     for p in pv["possible"]:
         print(f"    possible: {p['source_id']} {p['name']!r} ~ your row {p['row']!r}")
     if pv["possible"]:
-        print("  ⚠ a possible match becomes a NEW row unless its source id is passed to "
-              "--accept-possible")
+        print(
+            "  ⚠ a possible match becomes a NEW row unless its source id is passed to "
+            "--accept-possible"
+        )
     for column, value in pv["missing_options"]:
         print(f"    no option {value!r} in {column} — dropped")
     for d in pv["disagreements"]:
@@ -975,9 +979,13 @@ def _dispatch_intel(args) -> None:
             if not any(plan.values()):
                 print("Nothing to set up — the schema is already in place.")
                 return
-            if not _confirmed(args, "isa run --stage intel --setup",
-                              "Change the Intelligence Database schema as planned?",
-                              "Apply the setup", "rename the title, add the status and relation"):
+            if not _confirmed(
+                args,
+                "isa run --stage intel --setup",
+                "Change the Intelligence Database schema as planned?",
+                "Apply the setup",
+                "rename the title, add the status and relation",
+            ):
                 print("Cancelled — nothing written.")
                 return
             result = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb")
@@ -986,11 +994,17 @@ def _dispatch_intel(args) -> None:
 
         if args.apply:
             _print_intel_preview(intel.staging_dir(env))
-            if not _confirmed(args, "isa run --stage intel --apply",
-                              "Write the staged saves into the Intelligence Database?",
-                              "Apply these saves", "write rows and cells, relate, then verify"):
-                print(f"Cancelled — nothing written; staged files kept in "
-                      f"{_rel(intel.staging_dir(env))}.")
+            if not _confirmed(
+                args,
+                "isa run --stage intel --apply",
+                "Write the staged saves into the Intelligence Database?",
+                "Apply these saves",
+                "write rows and cells, relate, then verify",
+            ):
+                print(
+                    f"Cancelled — nothing written; staged files kept in "
+                    f"{_rel(intel.staging_dir(env))}."
+                )
                 return
             version = f"{run_cfg.intel.model}/{env.intel_version}"
             counts = intel.apply(
@@ -1002,15 +1016,19 @@ def _dispatch_intel(args) -> None:
                 f"nor lesson."
             )
             if counts["failed"]:
-                print(f"  ⚠ {counts['failed']} save(s) failed and stay Routed — see the log, "
-                      f"then re-run: isa run --stage intel --apply")
+                print(
+                    f"  ⚠ {counts['failed']} save(s) failed and stay Routed — see the log, "
+                    f"then re-run: isa run --stage intel --apply"
+                )
             print(f"Handoff for Cowork: {_rel(build_handoff(env))}")
             return
 
         counts = intel.prepare(env, only=_split_ids(args.source_id))
         if counts["staged"] == 0:
-            print(f"Nothing left to file ({counts['done']} already done, "
-                  f"{counts['skipped_none']} marked none).")
+            print(
+                f"Nothing left to file ({counts['done']} already done, "
+                f"{counts['skipped_none']} marked none)."
+            )
             return
         result = intel.fill(
             env,
@@ -1025,16 +1043,20 @@ def _dispatch_intel(args) -> None:
         if result["unanswered"]:
             print(f"  ⚠ {result['unanswered']} save(s) got no reply and stay Routed.")
         if result["none_share"] > 0.05:
-            print(f"  ⚠ kind=none is {result['none_share']:.0%} — above 5%, stop and decide "
-                  f"before --apply")
+            print(
+                f"  ⚠ kind=none is {result['none_share']:.0%} — above 5%, stop and decide "
+                f"before --apply"
+            )
         _print_intel_preview(d)
         print(f"  Full preview {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
         print("Nothing has been written to the Intelligence Database yet.")
     except TerminalBackendError as exc:
         flush_logs()
         print(f"\n⏹  stopped · {exc}")
-        print("   This won't resolve by retrying now (usage limit / auth). "
-              "Resume later with: isa run --stage intel")
+        print(
+            "   This won't resolve by retrying now (usage limit / auth). "
+            "Resume later with: isa run --stage intel"
+        )
     except (RuntimeError, ValueError) as exc:
         raise SystemExit(str(exc))
 
