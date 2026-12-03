@@ -789,3 +789,29 @@ def test_apply_a_failed_reread_after_a_row_write_fails_only_that_save(env, idb, 
     counts = _apply(env)
     assert counts["failed"] == 1 and counts["distributed"] == 1
     assert idb.notion.distributed == ["pg-B"]
+
+
+@pytest.mark.parametrize("failing_call", [1, 2], ids=["verify read", "re-read after the write"])
+def test_apply_a_failed_read_never_creates_a_second_row_for_the_same_brand(
+    env, idb, monkeypatch, failing_call
+):
+    real_read = idb.read_idb_row
+    calls = []
+
+    def read(env_, page_id):
+        calls.append(page_id)
+        if len(calls) == failing_call:
+            raise RuntimeError("notion: failed to read")
+        return real_read(env_, page_id)
+
+    monkeypatch.setattr(idb, "read_idb_row", read)
+    _stage(
+        env,
+        idb,
+        [_brand_reply("A", "One"), _brand_reply("B", "One")],
+        [_item("A", LINK_A), _item("B", LINK_B)],
+    )
+    counts = _apply(env)
+    assert len(idb.rows) == 1
+    assert counts["created"] == 1 and counts["updated"] == 1
+    assert counts["failed"] == 1 and idb.notion.distributed == ["pg-B"]

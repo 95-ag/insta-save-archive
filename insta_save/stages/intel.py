@@ -358,10 +358,19 @@ def _row_title(entity: Entity) -> str:
     return entity.name
 
 
+class RowNotVerified(RuntimeError):
+    """A row was created or updated but did not read back. Carries the row so the caller can
+    still count it and, for a new brand, register it — or a later save would make a second."""
+
+    def __init__(self, message: str, row_id: str, outcome: str):
+        super().__init__(message)
+        self.row_id, self.outcome = row_id, outcome
+
+
 def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[str, str, list]:
     """Write one row's body, cells and status, and read it back. Returns (row_id, "created" |
-    "updated", records); raises RuntimeError when the read-back disagrees. The caller relates the
-    save only once every row of it verified."""
+    "updated", records); raises RowNotVerified when the read-back fails or disagrees. The caller
+    relates the save only once every row of it verified."""
     kept, missing = validate_options(entity.fields, options)
     if row_id is None:
         discovery, discovery_missing = _discovery(options)
@@ -405,7 +414,10 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
         if live.research_status in _REVIEWED:
             queue["on_reviewed"].append({"source_id": item["source_id"], "row": live.name})
         outcome = "updated"
-    live = idb.read_idb_row(env, row_id)
+    try:
+        live = idb.read_idb_row(env, row_id)
+    except RuntimeError as exc:
+        raise RowNotVerified(str(exc), row_id, outcome) from exc
     stamp = datetime.now(timezone.utc).isoformat()
     records = [
         {
@@ -421,7 +433,9 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
         for column, field in plan.writes.items()
     ]
     if not _verified(live, link, plan.writes):
-        raise RuntimeError(f"row {row_id} did not read back with {link} and its written cells")
+        raise RowNotVerified(
+            f"row {row_id} did not read back with {link} and its written cells", row_id, outcome
+        )
     return row_id, outcome, records
 
 
@@ -478,17 +492,27 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
                     _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
                 try:
                     row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
-                    counts[outcome] += 1
-                    with run_file.open("a", encoding="utf-8") as handle:
-                        for record in records:
-                            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                except RowNotVerified as exc:
+                    counts[exc.outcome] += 1
+                    if exc.outcome == "created" and entity.kind == "brand":
+                        _register(new_names, entity, exc.row_id)
+                    log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
+                    continue
+                except RuntimeError as exc:
+                    log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
+                    continue
+                counts[outcome] += 1
+                with run_file.open("a", encoding="utf-8") as handle:
+                    for record in records:
+                        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                if outcome == "created" and entity.kind == "brand":
+                    _register(new_names, entity, row_id)
+                try:
                     reread(row_id)
                 except RuntimeError as exc:
                     log.error("intel.apply: %s stays Routed — %s", reply.source_id, exc)
                     continue
                 written.append(row_id)
-                if outcome == "created" and entity.kind == "brand":
-                    _register(new_names, entity, row_id)
             if len(written) < len(reply.entities):
                 counts["failed"] += 1
                 continue
