@@ -214,8 +214,8 @@ def run_route_stage(
     """Drive routing over Tagged items. Counters: routed / unrouted / failed, plus
     "decided_by": {"primary": n, "order": n} (plus "boundary": n and "boundary_changes", the
     list of items the boundary check moved, when `boundary_check` is on) — how many of the
-    routed items' targets were actually changed by the item's primary topic (differs from the order-only
-    answer) versus decided by plain by_tag/collection/group order (review fix round 1;
+    routed items' targets were actually changed by the item's primary topic (differs from the
+    order-only answer) versus decided by plain by_tag/collection/group order (review fix round 1;
     same semantics as run_reroute_stage's breakdown).
 
     dry_run: when True, no Notion writes are made and write_delay is forced to 0

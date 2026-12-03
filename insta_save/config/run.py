@@ -116,12 +116,16 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
     )
     rec_raw = data.get("recipe", dist_raw)
     recipe = DistributeConfig(
-        backend=_require(rec_raw.get("backend", distribute.backend), VALID_BACKENDS, "recipe.backend"),
+        backend=_require(
+            rec_raw.get("backend", distribute.backend), VALID_BACKENDS, "recipe.backend"
+        ),
         model=rec_raw.get("model", distribute.model),
     )
     intel_raw = data.get("intel", dist_raw)
     intel = DistributeConfig(
-        backend=_require(intel_raw.get("backend", distribute.backend), VALID_BACKENDS, "intel.backend"),
+        backend=_require(
+            intel_raw.get("backend", distribute.backend), VALID_BACKENDS, "intel.backend"
+        ),
         model=intel_raw.get("model", distribute.model),
     )
     route_raw = data.get("route", {})
