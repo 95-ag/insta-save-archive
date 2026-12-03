@@ -7,7 +7,7 @@ json` with the prompt on STDIN (enrich prompts exceed argv limits), parses the e
 Spike-confirmed (2026-06-18): envelope text key is `result`; no fences in practice; claude -p
 reads slide images by file path so the vision lane works with the same IMAGES:-path prompt
 contract as claude-code -> VISION_CAPABLE=True. fill is lane-agnostic (prompt.txt carries the
-image paths). Every call is locked to text-only tools (see _run_claude_p). claude -p always runs from a clean cwd (no project CLAUDE.md); vision batches pass --add-dir for the slide-image dirs so the Read tool can access them without loading project context."""
+image paths). Every call runs with no tools, or Read only for vision (see _run_claude_p). claude -p always runs from a clean cwd (no project CLAUDE.md); vision batches pass --add-dir for the slide-image dirs so the Read tool can access them without loading project context."""
 import json
 import logging
 import os
