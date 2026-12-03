@@ -66,7 +66,12 @@ def _load_decisions(env, scope: dict, chosen: list) -> dict:
     path = _decisions_path(env)
     if not path.exists():
         raise RuntimeError(f"boundary check: no dry run to replay ({path}) — {_REPLAY_AGAIN}")
-    saved = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"boundary check: the saved dry run {path} is not readable ({exc}) — {_REPLAY_AGAIN}"
+        ) from exc
     if saved.get("scope") != scope:
         raise RuntimeError(
             f"boundary check: the dry run covered {saved.get('scope')}, this run {scope} "
@@ -128,6 +133,8 @@ def _selector(env, routes, collections_cfg, run_cfg, *, scope, check, dry_run, d
             if scope["limit"] is not None:
                 chosen = chosen[: scope["limit"]]
             if dry_run:
+                # Cleared first, so a dry run that fails leaves no older list to replay.
+                _decisions_path(env).unlink(missing_ok=True)
                 decided = _boundary_decisions(env, chosen, routes, collections_cfg, run_cfg)
                 _save_decisions(env, scope, decided)
             else:
@@ -143,8 +150,9 @@ def _scope(*, reroute, group, source_id, limit) -> dict:
 
 
 def _finish_replay(env, check, dry_run, counts) -> None:
-    """A decision set is applied once: a clean live run deletes it; a failure keeps it so the
-    re-run replays the same list."""
+    """A decision set is applied once: a clean live run deletes it; a failure keeps it, so a
+    re-run with the same scope replays it for the items still selected — under `--limit`, a
+    re-run that selects an item the dry run never decided is refused instead."""
     if check and not dry_run and not counts.get("failed"):
         _decisions_path(env).unlink(missing_ok=True)
 

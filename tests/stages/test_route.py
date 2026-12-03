@@ -865,3 +865,27 @@ def test_a_route_dry_run_file_does_not_feed_a_reroute(monkeypatch, tmp_path):
     _no_writes(monkeypatch)
     with pytest.raises(RuntimeError, match="dry run"):
         _reroute(boundary_check=True)
+
+
+def test_a_failed_dry_run_leaves_no_older_decisions_to_replay(monkeypatch, tmp_path):
+    monkeypatch.setattr(route, "run_priority_stage", _MiniRunner([_item("p1", tags=["tool"])]))
+    _boundary(monkeypatch, tmp_path, {"p1": _dec("p1", "Old Answer")})
+    _route(boundary_check=True, dry_run=True)
+
+    def boom(*a, **k):
+        raise TerminalBackendError("usage limit")
+
+    monkeypatch.setattr(route, "check_boundaries", boom)
+    with pytest.raises(TerminalBackendError):
+        _route(boundary_check=True, dry_run=True)
+    assert not (tmp_path / "boundary-decisions.json").exists()
+
+
+def test_a_corrupt_decisions_file_is_refused_with_the_one_line_message(monkeypatch, tmp_path):
+    monkeypatch.setattr(route, "run_priority_stage", _MiniRunner([_item("p1", tags=["tool"])]))
+    _boundary(monkeypatch, tmp_path, {})
+    (tmp_path / "boundary-decisions.json").write_text("{not json", encoding="utf-8")
+    _model_must_not_run(monkeypatch)
+    _no_writes(monkeypatch)
+    with pytest.raises(RuntimeError, match="dry run"):
+        _route(boundary_check=True)
