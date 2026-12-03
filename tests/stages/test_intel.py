@@ -431,6 +431,7 @@ def test_apply_appends_run_record_per_written_value(env, idb):
     assert {(r["column"], r["source"], r["trust"]) for r in records} == {
         ("Country", "caption", "stated"),
         ("Technique", "caption", "stated"),
+        ("Discovery Source", "title", "stated"),
     }
     assert {r["row_name"] for r in records} == {"New Label"} and all(
         r["written_at"] for r in records
@@ -444,6 +445,16 @@ def test_apply_adds_learning_to_a_filled_brand_type_only_on_an_isa_row(env, idb)
     _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
     _apply(env)
     assert idb.rows[made]["cells"]["Brand Type"] == ["Inspo", "Learning"]
+
+
+def test_apply_sets_discovery_source_only_on_a_row_it_creates(env, idb):
+    user = idb.add_row("Rongo Kutty", cells={"Instagram URL": "https://www.instagram.com/rongo/"})
+    replies = [_brand_reply("A", "Rongo Kutty", handle="rongo"), _brand_reply("B", "New Label")]
+    _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
+    _apply(env)
+    [made] = [row for page_id, row in idb.rows.items() if page_id != user]
+    assert made["cells"]["Discovery Source"] == ["IG Reels"]
+    assert "Discovery Source" not in idb.rows[user]["cells"]
 
 
 def test_apply_never_adds_learning_to_the_owners_row(env, idb):

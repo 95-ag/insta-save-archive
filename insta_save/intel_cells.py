@@ -19,10 +19,12 @@ WRITABLE: dict[str, str] = {
     "Technique": "multi_select",
     "Product Categories": "multi_select",
     "Research Status": "select",
+    "Discovery Source": "multi_select",
 }
 
-# Name comes from the entity and Research Status from `research_status_write`, never the model.
-_MODEL_COLUMNS = frozenset(WRITABLE) - {"Name", "Research Status"}
+# Name comes from the entity, Research Status from `research_status_write` and Discovery Source from
+# `DISCOVERY` — never the model.
+_MODEL_COLUMNS = frozenset(WRITABLE) - {"Name", "Research Status", "Discovery Source"}
 _SOURCES = frozenset({"caption", "transcript", "ocr", "summary", "title"})
 _TRUSTS = frozenset({"stated", "inferred", "default"})
 _OPTION_TYPES = frozenset({"select", "multi_select"})
@@ -68,6 +70,10 @@ class SaveReply:
 class CellPlan:
     writes: dict[str, FieldValue]
     disagreements: list[FieldValue]
+
+
+# Every row ISA makes comes from an Instagram save; the owner files those as "IG Reels".
+DISCOVERY = FieldValue("Discovery Source", ["IG Reels"], "title", "stated")
 
 
 def _text(value) -> str | None:
@@ -140,6 +146,17 @@ def _without_learning(fields: list[FieldValue]) -> list[FieldValue]:
     return out
 
 
+def _with_competitor_country(fields: list[FieldValue]) -> list[FieldValue]:
+    """A Competitor is in India or sells into it by the Brand Type rule, so its empty Country is
+    India, judged as the Brand Type was."""
+    brand_type = next((f for f in fields if f.column == "Brand Type"), None)
+    if brand_type is None or "Competitor" not in brand_type.value:
+        return fields
+    if any(f.column == "Country" for f in fields):
+        return fields
+    return [*fields, FieldValue("Country", "India", brand_type.source, "inferred")]
+
+
 def _steps(raw) -> tuple[str, ...]:
     if not isinstance(raw, list):
         return ()
@@ -177,6 +194,7 @@ def _parse_brand(raw, dropped: list[str], tags=()) -> Entity | None:
     steps = _steps(raw.get("process_steps"))
     if brand_teaches(tags, steps):
         fields = _with_learning(fields, "title", "inferred")
+    fields = _with_competitor_country(fields)
     return Entity(
         "brand",
         name,

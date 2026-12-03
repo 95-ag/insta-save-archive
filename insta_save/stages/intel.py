@@ -19,6 +19,7 @@ from insta_save.backends.base import parse_results_jsonl
 from insta_save.helpers.model_call import call_checked
 from insta_save.intel_blocks import FROM_SAVES, from_saves_heading, save_entry
 from insta_save.intel_cells import (
+    DISCOVERY,
     Entity,
     SaveReply,
     parse_reply_line,
@@ -344,7 +345,7 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
     )
     link, title = item["ig_link"], item.get("title") or item["source_id"]
     if row_id is None:
-        plan = plan_cells(None, kept)
+        plan = plan_cells(None, (*kept, DISCOVERY))
         props = {
             "Name": idb.property_payload("Name", _row_title(entity)),
             **_cell_properties(plan, research_status_write(None)),

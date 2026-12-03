@@ -36,7 +36,7 @@ def test_parse_salvages_a_save_with_one_bad_field():
     obj = {
         "source_id": "a1",
         "kind": "brand",
-        "brands": [_brand(fields=[_field("Brand Type", ["Competitor"]), _field("Country", 5)])],
+        "brands": [_brand(fields=[_field("Brand Type", ["Inspo"]), _field("Country", 5)])],
     }
     reply = parse_reply_line(obj, IDS)
     assert reply.kind == "brand"
@@ -224,3 +224,28 @@ def test_parse_entry_defaults_when_the_reply_has_none():
     entity = parse_reply_line({"source_id": "a1", "kind": "brand", "brands": [_brand()]}, IDS)
     entity = entity.entities[0]
     assert entity.lead is None and entity.points == () and entity.watch is False
+
+
+def _country(brand_type, country=None):
+    fields = [_field("Brand Type", brand_type, source="summary", trust="default")]
+    if country:
+        fields.append(_field("Country", country))
+    obj = {"source_id": "a1", "kind": "brand", "brands": [_brand(fields=fields)]}
+    entity = parse_reply_line(obj, IDS).entities[0]
+    return [(f.value, f.source, f.trust) for f in entity.fields if f.column == "Country"]
+
+
+def test_a_competitor_without_a_country_is_india_inferred():
+    assert _country(["Competitor"]) == [("India", "summary", "inferred")]
+    assert _country(["Competitor"], "US") == [("US", "caption", "stated")]
+    assert _country(["Inspo"]) == []
+
+
+def test_the_model_cannot_write_discovery_source():
+    obj = {
+        "source_id": "a1",
+        "kind": "brand",
+        "brands": [_brand(fields=[_field("Discovery Source", ["Google"])])],
+    }
+    reply = parse_reply_line(obj, IDS)
+    assert reply.entities[0].fields == ()
