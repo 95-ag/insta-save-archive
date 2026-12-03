@@ -13,6 +13,7 @@ OPTIONS = {
     "Brand Type": {"Competitor", "Inspo", "Learning", "Supplier"},
     "Country": {"India", "US"},
     "Technique": {"Lino Block", "Sewn"},
+    "Discovery Source": {"IG Reels", "Pinterest"},
 }
 
 
@@ -683,3 +684,40 @@ def test_apply_writes_the_queue_even_when_a_save_raises(env, idb, monkeypatch):
     with pytest.raises(KeyError):
         _apply(env)
     assert len(list((Path(env.data_dir) / "idb" / "queue").glob("*.json"))) == 1
+
+
+@pytest.mark.parametrize("live", [None, {"Pinterest"}], ids=["column absent", "option absent"])
+def test_apply_drops_discovery_source_when_the_idb_lacks_it(env, idb, monkeypatch, live):
+    options = {c: v for c, v in OPTIONS.items() if c != "Discovery Source"}
+    if live is not None:
+        options["Discovery Source"] = live
+    monkeypatch.setattr(
+        idb, "read_idb", lambda env_: ([idb._idb_row(p) for p in idb.rows], options)
+    )
+    _stage(env, idb, [_brand_reply("A", "New Label")], [_item("A", LINK_A)])
+    counts = _apply(env)
+    assert counts["created"] == 1 and counts["distributed"] == 1
+    [row] = idb.rows.values()
+    assert "Discovery Source" not in row["cells"]
+    [queue_file] = (Path(env.data_dir) / "idb" / "queue").glob("*.json")
+    missing = json.loads(queue_file.read_text(encoding="utf-8"))["missing_options"]
+    assert {"source_id": "A", "column": "Discovery Source", "value": "IG Reels"} in missing
+
+
+def test_fill_preview_reports_a_missing_discovery_option_for_a_new_row(env, idb, monkeypatch):
+    options = {c: v for c, v in OPTIONS.items() if c != "Discovery Source"}
+    monkeypatch.setattr(
+        idb, "read_idb", lambda env_: ([idb._idb_row(p) for p in idb.rows], options)
+    )
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    reply = json.dumps(_brand_reply("A", "New Label"))
+    intel.fill(
+        env,
+        model="m",
+        template="{options}{items}",
+        call=lambda *a, **k: reply,
+        sleep=lambda s: None,
+    )
+    preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
+    assert ["Discovery Source", "IG Reels"] in preview["missing_options"]

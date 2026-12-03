@@ -160,6 +160,12 @@ def _register(new_names: dict[str, str], entity: Entity, key: str, *, replace=Tr
             new_names[brand_key] = key
 
 
+def _discovery(options) -> tuple[tuple, list[tuple[str, str]]]:
+    """Discovery Source for a row ISA creates — checked against the live options like any cell,
+    so an IDB without the column or the option gets no write and the gap is reported."""
+    return validate_options((DISCOVERY,), options)
+
+
 def _preview(rows, options, replies: list[SaveReply]) -> dict:
     rows_by_id = {row.page_id: row for row in rows}
     out = {
@@ -182,6 +188,7 @@ def _preview(rows, options, replies: list[SaveReply]) -> dict:
             row = None
             if entity.kind == "lesson":
                 out["lessons"].append({"source_id": reply.source_id, "title": entity.name})
+                out["missing_options"].update(_discovery(options)[1])
             else:
                 match = match_brand(entity.name, entity.handle, entity.shop_url, rows, new_names)
                 entry = {"source_id": reply.source_id, "name": entity.name}
@@ -190,10 +197,12 @@ def _preview(rows, options, replies: list[SaveReply]) -> dict:
                     out["matched"].append({**entry, "row": row.name})
                 elif match.kind == "possible":
                     out["possible"].append({**entry, "row": rows_by_id[match.page_id].name})
+                    out["missing_options"].update(_discovery(options)[1])
                     _register(new_names, entity, f"new:{len(new_names)}", replace=False)
                 else:
                     out["new_brand"].append({**entry, "merged": match.page_id is not None})
                     if match.page_id is None:
+                        out["missing_options"].update(_discovery(options)[1])
                         _register(new_names, entity, f"new:{len(new_names)}")
             if row is not None:
                 for field in plan_cells(row, kept).disagreements:
@@ -343,12 +352,15 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
     "updated", records); raises RuntimeError when the read-back disagrees. The caller relates the
     save only once every row of it verified."""
     kept, missing = validate_options(entity.fields, options)
+    if row_id is None:
+        discovery, discovery_missing = _discovery(options)
+        kept, missing = (*kept, *discovery), [*missing, *discovery_missing]
     queue["missing_options"].extend(
         {"source_id": item["source_id"], "column": c, "value": v} for c, v in missing
     )
     link, title = item["ig_link"], item.get("title") or item["source_id"]
     if row_id is None:
-        plan = plan_cells(None, (*kept, DISCOVERY))
+        plan = plan_cells(None, kept)
         props = {
             "Name": idb.property_payload("Name", _row_title(entity)),
             **_cell_properties(plan, research_status_write(None)),
