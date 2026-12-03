@@ -3,7 +3,7 @@
 Pure logic, no Notion client. A malformed field costs that field, never the save.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from insta_save.intel_match import IdbRow
@@ -42,6 +42,8 @@ class FieldValue:
     value: str | list[str]
     source: str
     trust: str
+    # Set on a value ISA derived from another cell, not read from the save.
+    derived: bool = False
 
 
 @dataclass(frozen=True)
@@ -148,13 +150,13 @@ def _without_learning(fields: list[FieldValue]) -> list[FieldValue]:
 
 def _with_competitor_country(fields: list[FieldValue]) -> list[FieldValue]:
     """A Competitor is in India or sells into it by the Brand Type rule, so its empty Country is
-    India, judged as the Brand Type was."""
+    India, judged as the Brand Type was; `plan_cells` keeps it only on a Competitor row."""
     brand_type = next((f for f in fields if f.column == "Brand Type"), None)
     if brand_type is None or "Competitor" not in brand_type.value:
         return fields
     if any(f.column == "Country" for f in fields):
         return fields
-    return [*fields, FieldValue("Country", "India", brand_type.source, "inferred")]
+    return [*fields, FieldValue("Country", "India", brand_type.source, "inferred", derived=True)]
 
 
 def _steps(raw) -> tuple[str, ...]:
@@ -257,7 +259,7 @@ def validate_options(
         missing.extend((field.column, value) for value in values if value not in live)
         if good:
             value = good if isinstance(field.value, list) else good[0]
-            kept.append(FieldValue(field.column, value, field.source, field.trust))
+            kept.append(replace(field, value=value))
     return tuple(kept), missing
 
 
@@ -274,9 +276,18 @@ def _plan_brand_type(row: IdbRow, field: FieldValue, plan: CellPlan) -> None:
         plan.disagreements.append(FieldValue("Brand Type", others, field.source, field.trust))
 
 
+def _is_competitor(row: IdbRow, fields: tuple[FieldValue, ...]) -> bool:
+    """A filled Brand Type is the row's; an empty one takes the save's."""
+    if "Brand Type" in row.filled:
+        return "Competitor" in row.brand_type
+    return any(f.column == "Brand Type" and "Competitor" in f.value for f in fields)
+
+
 def plan_cells(row: IdbRow | None, fields: tuple[FieldValue, ...]) -> CellPlan:
     plan = CellPlan(writes={}, disagreements=[])
     for field in fields:
+        if field.derived and row is not None and not _is_competitor(row, fields):
+            continue
         if row is None or field.column not in row.filled:
             plan.writes.setdefault(field.column, field)
         elif field.column == "Brand Type":

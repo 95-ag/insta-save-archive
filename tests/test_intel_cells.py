@@ -249,3 +249,35 @@ def test_the_model_cannot_write_discovery_source():
     }
     reply = parse_reply_line(obj, IDS)
     assert reply.entities[0].fields == ()
+
+
+def _competitor_fields():
+    obj = {
+        "source_id": "a1",
+        "kind": "brand",
+        "brands": [_brand(fields=[_field("Brand Type", ["Competitor"], trust="default")])],
+    }
+    fields = parse_reply_line(obj, IDS).entities[0].fields
+    kept, _ = validate_options(fields, {"Brand Type": {"Competitor"}, "Country": {"India"}})
+    return kept
+
+
+def test_a_derived_country_lands_on_a_new_row_or_a_competitor_row():
+    assert plan_cells(None, _competitor_fields()).writes["Country"].value == "India"
+    row = _row(filled={"Brand Type"}, brand_type=["Competitor", "Inspo"])
+    assert plan_cells(row, _competitor_fields()).writes["Country"].value == "India"
+    empty = _row()
+    assert plan_cells(empty, _competitor_fields()).writes["Country"].value == "India"
+
+
+def test_a_derived_country_never_lands_on_a_user_row_that_is_not_a_competitor():
+    row = _row(filled={"Brand Type"}, brand_type=["Inspo"])
+    plan = plan_cells(row, _competitor_fields())
+    assert "Country" not in plan.writes
+    assert [f.column for f in plan.disagreements] == ["Brand Type"]
+
+
+def test_a_stated_country_still_lands_on_a_non_competitor_row():
+    row = _row(filled={"Brand Type"}, brand_type=["Inspo"])
+    fields = (FieldValue("Country", "India", "caption", "stated"),)
+    assert plan_cells(row, fields).writes["Country"].value == "India"
