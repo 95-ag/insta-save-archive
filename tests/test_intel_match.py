@@ -136,3 +136,11 @@ def test_an_own_shop_domain_still_matches():
     assert match_brand("Anything", None, "https://www.ownlabel.in/products/a", rows, {}) == Match(
         "row", "o"
     )
+
+
+def test_two_google_sites_brands_do_not_share_a_key_or_a_row():
+    assert brand_keys(None, None, "https://sites.google.com/view/alphalabel") == set()
+    rows = [_row("a", name="Alpha", domain="https://sites.google.com/view/alpha", isa_made=True)]
+    assert match_brand("Beta", None, "https://sites.google.com/view/beta", rows, {}) == Match(
+        "new", None
+    )

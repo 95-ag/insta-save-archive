@@ -29,6 +29,7 @@ SHARED_HOSTS = frozenset(
         "etsy.com", "amazon.in", "amazon.com", "flipkart.com", "meesho.com", "myntra.com",
         "ajio.com", "nykaa.com", "nykaafashion.com",
         "facebook.com", "fb.com", "youtube.com", "youtu.be", "docs.google.com", "forms.gle",
+        "sites.google.com",
     }
 )  # fmt: skip
 
