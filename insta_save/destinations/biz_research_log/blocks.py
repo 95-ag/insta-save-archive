@@ -2,7 +2,7 @@
 cannot carry the inline link span every save's 🔗 line depends on. A save is written as one
 entry in the knowledge pages' shape, so the two read alike."""
 
-from insta_save.intel_cells import Entity
+from insta_save.destinations.biz_research_log.cells import Entity
 from insta_save.destinations.knowledge_extract.ops import entry_blocks
 
 FROM_SAVES = "From saves"

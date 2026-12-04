@@ -3,7 +3,8 @@ import types
 
 import pytest
 
-from insta_save.adapters import notion, notion_intel
+from insta_save.adapters import notion
+from insta_save.destinations.biz_research_log import notion as notion_intel
 
 
 class _Env:

@@ -1,5 +1,5 @@
-from insta_save.intel_blocks import FROM_SAVES, from_saves_heading, save_entry
-from insta_save.intel_cells import Entity
+from insta_save.destinations.biz_research_log.blocks import FROM_SAVES, from_saves_heading, save_entry
+from insta_save.destinations.biz_research_log.cells import Entity
 
 LINK = "https://www.instagram.com/reel/A/"
 

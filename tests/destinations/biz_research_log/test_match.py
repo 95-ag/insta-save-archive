@@ -1,4 +1,4 @@
-from insta_save.intel_match import (
+from insta_save.destinations.biz_research_log.match import (
     IdbRow,
     Match,
     brand_keys,

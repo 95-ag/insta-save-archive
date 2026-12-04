@@ -6,7 +6,7 @@ Pure logic, no Notion client. A malformed field costs that field, never the save
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from insta_save.intel_match import IdbRow
+from insta_save.destinations.biz_research_log.match import IdbRow
 
 WRITABLE: dict[str, str] = {
     "Name": "title",

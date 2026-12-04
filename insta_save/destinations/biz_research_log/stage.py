@@ -13,12 +13,13 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from insta_save.adapters import notion, notion_intel as idb
+from insta_save.adapters import notion
+from insta_save.destinations.biz_research_log import notion as idb
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
 from insta_save.helpers.model_call import call_checked
-from insta_save.intel_blocks import FROM_SAVES, from_saves_heading, save_entry
-from insta_save.intel_cells import (
+from insta_save.destinations.biz_research_log.blocks import FROM_SAVES, from_saves_heading, save_entry
+from insta_save.destinations.biz_research_log.cells import (
     DISCOVERY,
     Entity,
     SaveReply,
@@ -27,7 +28,7 @@ from insta_save.intel_cells import (
     research_status_write,
     validate_options,
 )
-from insta_save.intel_match import (
+from insta_save.destinations.biz_research_log.match import (
     IdbRow,
     brand_keys,
     match_brand,

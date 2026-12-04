@@ -2085,8 +2085,8 @@ def _stub_intel(
     monkeypatch, tmp_path, *, intel_db="idb", staged=2, none_share=0.0, plan=None, replies=True
 ):
     import cli.isa as isa
-    from insta_save.adapters import notion_intel
-    from insta_save.stages import intel
+    from insta_save.destinations.biz_research_log import notion as notion_intel
+    from insta_save.destinations.biz_research_log import stage as intel
 
     seen = {"prepare_only": "unset", "fill": 0, "apply": 0, "setup": 0, "handoff": 0}
     env = types.SimpleNamespace(
@@ -2132,7 +2132,7 @@ def _stub_intel(
         seen["handoff"] += 1
         return tmp_path / "data" / "idb" / "cowork-handoff.md"
 
-    monkeypatch.setattr("insta_save.intel_handoff.build_handoff", _handoff)
+    monkeypatch.setattr("insta_save.destinations.biz_research_log.handoff.build_handoff", _handoff)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "prompts").mkdir()
     (tmp_path / "prompts" / "intel_v1.3.txt").write_text("{options}{items}", encoding="utf-8")
@@ -2239,7 +2239,7 @@ def test_intel_apply_with_yes_passes_accepted_ids_and_writes_the_handoff(
 
 def test_intel_apply_failure_line_says_to_rerun_apply(monkeypatch, tmp_path, capsys):
     import cli.isa as isa
-    from insta_save.stages import intel
+    from insta_save.destinations.biz_research_log import stage as intel
 
     _stub_intel(monkeypatch, tmp_path)
     monkeypatch.setattr(

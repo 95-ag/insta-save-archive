@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 
-from insta_save.intel_handoff import (
+from insta_save.destinations.biz_research_log.handoff import (
     build_handoff,
     live_options,
     live_values_from_pages,
@@ -200,11 +200,11 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "insta_save.intel_handoff.read_live_values",
+        "insta_save.destinations.biz_research_log.handoff.read_live_values",
         lambda e: ({"p1": {"City": "Delhi"}}, {"Technique": {"Embroidery"}}),
     )
     monkeypatch.setattr(
-        "insta_save.intel_handoff.idb.query_routed_intel",
+        "insta_save.destinations.biz_research_log.handoff.idb.query_routed_intel",
         lambda e: [
             {"source_id": "S2", "distribute_notes": "intel: none — b"},
             {"source_id": "S9", "distribute_notes": None},

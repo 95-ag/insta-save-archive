@@ -971,10 +971,10 @@ def _print_intel_preview(staging: Path) -> None:
 
 
 def _dispatch_intel(args) -> None:
-    from insta_save.adapters import notion_intel
+    from insta_save.destinations.biz_research_log import notion as notion_intel
     from insta_save.helpers.observability import flush_logs
-    from insta_save.intel_handoff import build_handoff
-    from insta_save.stages import intel
+    from insta_save.destinations.biz_research_log.handoff import build_handoff
+    from insta_save.destinations.biz_research_log import stage as intel
 
     env = _guard(_load_env)
     if not env.notion_intel_database_id:

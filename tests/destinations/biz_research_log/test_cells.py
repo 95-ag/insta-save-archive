@@ -1,11 +1,11 @@
-from insta_save.intel_cells import (
+from insta_save.destinations.biz_research_log.cells import (
     FieldValue,
     parse_reply_line,
     plan_cells,
     research_status_write,
     validate_options,
 )
-from insta_save.intel_match import IdbRow
+from insta_save.destinations.biz_research_log.match import IdbRow
 
 IDS = {"a1", "b2"}
 

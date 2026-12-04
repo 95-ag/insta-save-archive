@@ -10,9 +10,9 @@ from pathlib import Path
 
 from notion_client import Client
 
-from insta_save.adapters import notion_intel as idb
-from insta_save.intel_cells import WRITABLE
-from insta_save.stages.intel import NONE_NOTE
+from insta_save.destinations.biz_research_log import notion as idb
+from insta_save.destinations.biz_research_log.cells import WRITABLE
+from insta_save.destinations.biz_research_log.stage import NONE_NOTE
 
 _PRIORITY_TYPES = ("Competitor", "Supplier")
 

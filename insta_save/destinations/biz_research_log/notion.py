@@ -26,8 +26,8 @@ from insta_save.adapters.notion import (
     get_blocks_deep,
 )
 from insta_save.config.env import validate_notion
-from insta_save.intel_cells import WRITABLE
-from insta_save.intel_match import IdbRow, normalise_domain, normalise_handle
+from insta_save.destinations.biz_research_log.cells import WRITABLE
+from insta_save.destinations.biz_research_log.match import IdbRow, normalise_domain, normalise_handle
 
 log = logging.getLogger(__name__)
 

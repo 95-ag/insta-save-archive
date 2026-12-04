@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from insta_save.intel_match import IdbRow, normalise_domain, normalise_handle
-from insta_save.stages import intel
+from insta_save.destinations.biz_research_log.match import IdbRow, normalise_domain, normalise_handle
+from insta_save.destinations.biz_research_log import stage as intel
 
 LINK_A = "https://www.instagram.com/reel/AAA/"
 LINK_B = "https://www.instagram.com/reel/BBB/"
@@ -490,14 +490,14 @@ def test_apply_rerun_reuses_a_handle_titled_row_that_holds_the_link(env, idb):
 
 
 def test_prompt_file_carries_competitor_rule_and_slots():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[3] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in ("{options}", "{items}", "India", "surely big", "stated", "inferred", "default"):
         assert any(phrase in line for line in lines), phrase
 
 
 def test_prompt_file_carries_the_owner_scope_rules():
-    text = (Path(__file__).parents[2] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[3] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
     lines = text.splitlines()
     for phrase in (
         "spare fabric",
