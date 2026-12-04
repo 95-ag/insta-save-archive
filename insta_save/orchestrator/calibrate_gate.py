@@ -22,6 +22,7 @@ from rich.table import Table
 from insta_save.config.tags import Vocab, lock_vocab, load_vocab, merge_vocab
 from insta_save.helpers import observability, tui
 from insta_save.helpers.observability import stage_section, RULE_NESTED, INDENT
+from insta_save.helpers.prompts import load_prompt
 from insta_save.stages import calibrate as _calibrate
 
 # Sentinel for a visible "← Back" choice. The gate treats both _BACK and None (Ctrl-C) as
@@ -45,7 +46,7 @@ def _tags_path() -> Path:
 
 def _sample(env, group, collections_cfg) -> int:
     """Thin wrapper: reads the calibrate prompt template and delegates to calibrate.sample."""
-    template = Path("prompts/calibrate_v2.0.txt").read_text(encoding="utf-8")
+    template = load_prompt("calibrate_v2.0.txt")
     return _calibrate.sample(
         env,
         group=group,

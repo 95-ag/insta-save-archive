@@ -11,9 +11,9 @@ from pathlib import Path
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
 from insta_save.helpers.model_call import call_checked
+from insta_save.helpers.prompts import load_prompt
 from insta_save.routing.notion import PageBoundary
 
-PROMPT_PATH = Path("prompts/route_boundary_v1.0.txt")
 _SLOT = re.compile(r"\{(pages|items)\}")
 _ID = re.compile(r'"id"\s*:\s*"([^"]+)"')
 _PAGE = re.compile(r'"page"\s*:\s*(null|"((?:[^"\\]|\\.)*)")')
@@ -56,7 +56,7 @@ def render_prompt(items, proposals, candidates) -> str:
         "pages": "\n".join(_page_block(p) for p in candidates),
         "items": "\n".join(_item_block(i, proposals.get(i["page_id"])) for i in items),
     }
-    template = PROMPT_PATH.read_text(encoding="utf-8")
+    template = load_prompt("route_boundary_v1.0.txt")
     return _SLOT.sub(lambda m: values[m.group(1)], template)
 
 

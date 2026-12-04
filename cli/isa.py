@@ -13,6 +13,7 @@ from insta_save.config.collections import load_collections as _load_collections
 from insta_save.config.tags import load_vocab, load_vocab_or_empty
 from insta_save.adapters.notion import ensure_schema
 from insta_save.helpers import tui
+from insta_save.helpers.prompts import load_prompt
 from insta_save.helpers.observability import StageProgress, setup_logging
 from insta_save.stages.extract import run_extract_stage
 from insta_save.stages import enrich
@@ -234,11 +235,11 @@ def dispatch_run(args) -> None:
         lane = args.lane or "text"  # the agent-filled prepare path runs one lane per call
         if lane == "vision":
             kinds = {"Carousel", "Post"}
-            template = Path("prompts/enrich_vision_v2.1.txt").read_text(encoding="utf-8")
+            template = load_prompt("enrich_vision_v2.1.txt")
             image_budget = budgets.image_token_budget
         else:
             kinds = {"Reel", "IGTV"}
-            template = Path("prompts/enrich_v2.1.txt").read_text(encoding="utf-8")
+            template = load_prompt("enrich_v2.1.txt")
             image_budget = None
 
         if backend.AUTOMATED:
@@ -351,7 +352,7 @@ def dispatch_run(args) -> None:
             # deterministic apply ignores — harmless; det.apply consumes only `title`).
             from insta_save.backends import base
             backend = base.get_backend(run_cfg.enrich.backend)
-            template = Path(f"prompts/{det.PROMPT_VERSION}.txt").read_text(encoding="utf-8")
+            template = load_prompt(f"{det.PROMPT_VERSION}.txt")
 
             if backend.AUTOMATED:
                 # local/api fill results.json in-process, so one invocation DRAINS the group:

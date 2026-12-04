@@ -21,6 +21,7 @@ from insta_save.backends.base import (TerminalBackendError, is_terminal_error,
 from insta_save.backends.sanitize import scrub_fabricated
 from insta_save.config.tags import allowed_topics, union_topics
 from insta_save.helpers import observability
+from insta_save.helpers.prompts import load_prompt
 from insta_save.orchestrator import guardrails, run_control
 
 log = logging.getLogger(__name__)
@@ -376,8 +377,8 @@ def drain_enrich_group(env, run_cfg, collections_cfg, vocab, backend, group, *,
     budgets = backend.batch_budgets(run_cfg)
     enrich_dir = Path(env.tmp_dir) / "enrich"
 
-    text_template = Path("prompts/enrich_v2.1.txt").read_text(encoding="utf-8")
-    vision_template = Path("prompts/enrich_vision_v2.1.txt").read_text(encoding="utf-8") \
+    text_template = load_prompt("enrich_v2.1.txt")
+    vision_template = load_prompt("enrich_vision_v2.1.txt") \
         if backend.VISION_CAPABLE else None
 
     all_lanes = [

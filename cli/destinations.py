@@ -15,6 +15,7 @@ from insta_save.config.run import load_run_config as _load_run
 from insta_save.config.tags import load_vocab
 from insta_save.destinations.recipes.config import load_recipes
 from insta_save.helpers import tui
+from insta_save.helpers.prompts import load_prompt
 from insta_save.helpers.observability import StageProgress, setup_logging
 from insta_save.routing.config import load_routes
 
@@ -393,9 +394,8 @@ def dispatch_distribute(args) -> None:
         result = distribute.fill(
             env, target=args.target, routes=routes, vocab=vocab, budgets=budgets,
             model=run_cfg.distribute.model,
-            template=Path("prompts/distribute_v3.0.txt").read_text(encoding="utf-8"),
-            tables_template=Path("prompts/distribute_tables_v1.0.txt").read_text(
-                encoding="utf-8"),
+            template=load_prompt("distribute_v3.0.txt"),
+            tables_template=load_prompt("distribute_tables_v1.0.txt"),
             widen_tables=run_cfg.distribute.widen_tables, tables_only=args.tables)
         d = distribute.staging_dir(env, args.target)
         print(_format_distribute_preview(distribute.preview(env, target=args.target)))
@@ -484,7 +484,7 @@ def dispatch_recipe(args) -> None:
             env,
             cfg=cfg,
             model=run_cfg.recipe.model,
-            template=Path("prompts/recipe_v1.0.txt").read_text(encoding="utf-8"),
+            template=load_prompt("recipe_v1.0.txt"),
         )
         d = recipes.staging_dir(env)
         print(
@@ -619,7 +619,7 @@ def dispatch_intel(args) -> None:
         result = intel.fill(
             env,
             model=run_cfg.intel.model,
-            template=Path("prompts/intel_v1.3.txt").read_text(encoding="utf-8"),
+            template=load_prompt("intel_v1.3.txt"),
         )
         d = intel.staging_dir(env)
         print(

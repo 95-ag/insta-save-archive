@@ -135,6 +135,8 @@ the URL. Schema properties are created automatically on first write.
 
 All config files live in `config/`. Private ones are gitignored.
 
+To customise a model prompt, copy the shipped file from `prompts/` into `config/prompts/` under the same filename and edit it. A file there replaces the shipped prompt of that name; with no copy the shipped prompt is used. `config/prompts/` is gitignored.
+
 ### `run.json` — how a run behaves *(committed example: `run.example.json`)*
 
 ```json

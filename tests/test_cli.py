@@ -1282,17 +1282,14 @@ def test_stage_extract_load_run_error_raises_system_exit(monkeypatch):
 # distribute stage CLI wiring
 # ---------------------------------------------------------------------------
 
-class _FakeTemplatePath:
-    """Stand-in for cli.isa's `Path` inside the distribute prepare path, so reading the
+class _FakeTemplateLoader:
+    """Stand-in for `load_prompt` inside the distribute prepare path, so reading the
     prompt template never touches the real filesystem."""
 
-    seen_paths: list = []
+    seen_names: list = []
 
-    def __init__(self, *a, **k):
-        if a:
-            _FakeTemplatePath.seen_paths.append(a[0])
-
-    def read_text(self, encoding="utf-8"):
+    def __call__(self, name):
+        _FakeTemplateLoader.seen_names.append(name)
         return "TEMPLATE"
 
 
@@ -1347,7 +1344,7 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
     from insta_save.backends import base
     monkeypatch.setattr(base, "get_backend", lambda name: types.SimpleNamespace(
         batch_budgets=lambda run_cfg: types.SimpleNamespace(max_items=10, char_budget=1000)))
-    monkeypatch.setattr(dest, "Path", _FakeTemplatePath)
+    monkeypatch.setattr(dest, "load_prompt", _FakeTemplateLoader())
     monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.preview",
                         preview or (lambda env, **kw: _empty_distribute_preview()))
     monkeypatch.setattr("insta_save.helpers.tui.confirm_action", confirm or _make_confirm(["apply"]))
@@ -1399,7 +1396,7 @@ def test_distribute_prepare_then_fill_stages_without_applying(monkeypatch, tmp_p
     _stub_stage(monkeypatch, seen)
     monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.apply",
                         lambda env, **kw: pytest.fail("apply must not run without --apply"))
-    _FakeTemplatePath.seen_paths.clear()
+    _FakeTemplateLoader.seen_names.clear()
     _run_distribute_cli(monkeypatch, tmp_path, STAGE)
     assert seen["prepare"]["target"] == "Page B"
     assert seen["prepare"]["refuse_pages"] == ("Mine",)
@@ -1407,8 +1404,8 @@ def test_distribute_prepare_then_fill_stages_without_applying(monkeypatch, tmp_p
     assert not seen["fill"].get("tables_only")
     assert seen["fill"]["widen_tables"] == ("tbl",)
     assert seen["fill"]["template"] == "TEMPLATE" and seen["fill"]["tables_template"] == "TEMPLATE"
-    assert _FakeTemplatePath.seen_paths == [
-        "prompts/distribute_v3.0.txt", "prompts/distribute_tables_v1.0.txt"]
+    assert _FakeTemplateLoader.seen_names == [
+        "distribute_v3.0.txt", "distribute_tables_v1.0.txt"]
     out = capsys.readouterr().out
     assert "--apply" in out and "Nothing has been written to the page yet." in out
 
