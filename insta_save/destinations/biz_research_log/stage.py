@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from insta_save.adapters import notion
+from insta_save.destinations import shared
 from insta_save.destinations.biz_research_log import notion as idb
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
@@ -98,7 +99,7 @@ def prepare(env, *, only: set[str] | None = None) -> dict:
         link = item["ig_link"]
         related = [rid for rid in item["intel"] if rid in rows_by_id]
         if any(link in rows_by_id[rid].body_links for rid in related):
-            notion.write_distributed(env, item["page_id"], env.intel_version)
+            shared.write_distributed(env, item["page_id"], env.intel_version)
             counts["done"] += 1
             continue
         staged.append({**item, "content": notion.get_page_content(env, item["page_id"])})
@@ -298,7 +299,7 @@ def fill(env, *, model, template, call=None, sleep=time.sleep, chunk_size=8) -> 
 
 def _append_brand_body(env, row_id: str, bullet: dict) -> None:
     """Add a save's bullet under the row's `From saves` H2, creating the H2 below the clipping."""
-    blocks = notion.get_blocks_deep(env, row_id, max_depth=0)
+    blocks = shared.get_blocks_deep(env, row_id, max_depth=0)
     last_anchor, in_section = None, False
     for block in blocks:
         kind = block["type"]
@@ -444,7 +445,7 @@ def _relate_and_finish(env, item, row_ids: list[str], version: str) -> None:
     """One relation write for all the save's rows, then Distributed. A failure leaves the save
     Routed; a row it holds is found again by its link on the next apply."""
     idb.set_intel_relation(env, item["page_id"], row_ids)
-    notion.write_distributed(env, item["page_id"], version)
+    shared.write_distributed(env, item["page_id"], version)
 
 
 def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) -> dict:

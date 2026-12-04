@@ -7,14 +7,10 @@ import json
 import logging
 from pathlib import Path
 
-from insta_save.adapters.notion import (
-    get_item_status,
-    query_knowledge_boundaries,
-    write_route,
-    write_unroute,
-)
+from insta_save.adapters.notion import get_item_status
 from insta_save.orchestrator.runner import run_priority_stage
 from insta_save.routing.boundary import Decision, check_boundaries
+from insta_save.routing.notion import query_knowledge_boundaries, write_route, write_unroute
 
 log = logging.getLogger(__name__)
 

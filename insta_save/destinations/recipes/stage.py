@@ -12,21 +12,19 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from insta_save.adapters.notion import (
-    create_recipe_row,
-    get_blocks_deep,
-    get_page_content,
-    normalise_grocery_name,
-    query_grocery_rows,
-    query_recipe_rows,
-    query_routed_for_target,
-    set_recipe_relation,
-    write_distributed,
-    write_misrouted,
-)
+from insta_save.adapters.notion import get_page_content
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
 from insta_save.destinations.recipes.blocks import TIP_SECTIONS, recipe_blocks
+from insta_save.destinations.recipes.notion import (
+    create_recipe_row,
+    normalise_grocery_name,
+    query_grocery_rows,
+    query_recipe_rows,
+    set_recipe_relation,
+    write_misrouted,
+)
+from insta_save.destinations.shared import get_blocks_deep, query_routed_for_target, write_distributed
 
 log = logging.getLogger(__name__)
 

@@ -290,7 +290,7 @@ import types
 
 import pytest
 
-from insta_save.adapters import notion
+from insta_save.destinations.recipes import notion
 from insta_save.destinations.recipes.config import RecipeConfig
 
 

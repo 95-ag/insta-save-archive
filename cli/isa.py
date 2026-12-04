@@ -146,8 +146,9 @@ def _boundary_change_lines(changes: list[dict]) -> list[str]:
 
 def _build_route_key(env, collections_cfg) -> list[str]:
     """Build and freeze the route answer key from live Notion; returns the lines to print."""
-    from insta_save.adapters.notion import query_by_status, query_knowledge_boundaries
+    from insta_save.adapters.notion import query_by_status
     from insta_save.routing import evaluate as route_eval
+    from insta_save.routing.notion import query_knowledge_boundaries
 
     path = Path(env.data_dir) / "route-answer-key.json"
     if path.exists():
@@ -165,10 +166,10 @@ def _build_route_key(env, collections_cfg) -> list[str]:
 def _evaluate_route_key(env, run_cfg) -> list[str]:
     """Run the boundary check over the frozen answer key and score it; returns the lines to
     print. Writes only the report file under DATA_DIR/route-eval/."""
-    from insta_save.adapters.notion import query_knowledge_boundaries
     from insta_save.routing import boundary as route_boundary
     from insta_save.routing import evaluate as route_eval
     from insta_save.routing import stage as route
+    from insta_save.routing.notion import query_knowledge_boundaries
 
     key_path = Path(env.data_dir) / "route-answer-key.json"
     if not key_path.exists():

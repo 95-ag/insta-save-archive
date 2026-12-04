@@ -15,6 +15,14 @@ from insta_save.destinations.knowledge_extract.tree import (
     link_key,
     plain_text,
 )
+from insta_save.destinations.shared import (
+    _bullet,
+    _glue,
+    _link_span,
+    _point_block,
+    _span,
+    entry_blocks,
+)
 
 _TEXT_TYPES = frozenset({"paragraph", "bulleted_list_item", "numbered_list_item"})
 _PLACEMENT_OPS = frozenset({"add_heading", "add_entry", "add_pointer", "merge_into", "add_row"})
@@ -23,51 +31,9 @@ _PLACING_OPS = frozenset({"add_entry", "add_pointer", "merge_into", "add_row"})
 # ---- building blocks ------------------------------------------------------------------------
 
 
-def _span(text: str, *, bold: bool = False, url: str | None = None) -> dict:
-    span: dict = {"type": "text", "text": {"content": text}}
-    if url:
-        span["text"]["link"] = {"url": url}
-    if bold:
-        span["annotations"] = {"bold": True}
-    return span
-
-
 def _is_watch(item: dict) -> bool:
     link = item.get("ig_link") or ""
     return "/reel/" in link or "/tv/" in link
-
-
-def _glue(watch: bool) -> list:
-    if watch:
-        return [_span(" 🎬 "), _span("Watch:", bold=True), _span(" ")]
-    return [_span(" 🔗 ")]
-
-
-def _link_span(item: dict) -> dict:
-    return _span(item["title"], url=item["ig_link"])
-
-
-def _bullet(spans: list, children: list | None = None, kind: str = "bulleted_list_item") -> dict:
-    block: dict = {"type": kind, kind: {"rich_text": spans}}
-    if children:
-        block["children"] = children
-    return block
-
-
-def _point_block(point: dict) -> dict:
-    label = point.get("label")
-    head = [_span(f"{label}:", bold=True)] if label else []
-    if "steps" in point:
-        steps = [_bullet([_span(s)], kind="numbered_list_item") for s in point["steps"]]
-        return _bullet(head, steps)
-    prefix = " " if label else ""
-    return _bullet(head + [_span(prefix + point["text"])])
-
-
-def entry_blocks(item: dict, op: dict) -> dict:
-    """One bullet: bold lead, glue and the item link (text = title), the points nested below."""
-    spans = [_span(op["lead"], bold=True)] + _glue(bool(op.get("watch"))) + [_link_span(item)]
-    return _bullet(spans, [_point_block(p) for p in op.get("points", [])])
 
 
 def pointer_block(item: dict, op: dict) -> dict:

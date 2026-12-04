@@ -197,33 +197,6 @@ def test_slide_images_from_raw_empty_when_no_slides():
     assert notion._slide_images_from_raw({"v": {"transcript": "x"}}, "tmp", "v") == []
 
 
-def test_write_route_sets_routed_status_and_route_target(monkeypatch):
-    captured = {}
-
-    class _Pages:
-        def update(self, page_id, properties):
-            captured["page_id"] = page_id
-            captured["props"] = properties
-
-    class _Client:
-        def __init__(self, auth):
-            self.pages = _Pages()
-
-    monkeypatch.setattr(notion, "Client", _Client)
-    monkeypatch.setattr(notion, "validate_notion", lambda env: None)
-
-    env = type("E", (), {"notion_token": "t"})()
-    notion.write_route(env, "pg42", "ToolsDB")
-
-    props = captured["props"]
-    assert captured["page_id"] == "pg42"
-    assert props["status"]["select"]["name"] == "Routed"
-    assert props["route_target"]["select"]["name"] == "ToolsDB"
-    # write_route must NOT touch title/summary/externals/tags
-    assert "title" not in props and "summary" not in props
-    assert "tags" not in props and "externals" not in props
-
-
 def test_row_includes_tags():
     page = {"id": "p3", "properties": {
         "source_id": {"rich_text": [{"text": {"content": "abc"}}]},
@@ -270,33 +243,6 @@ def test_requeue_for_retag_sets_extracted_and_clears_route(monkeypatch):
         "page_id": "pg7",
         "props": {"status": {"select": {"name": "Extracted"}}, "route_target": {"select": None}},
     }
-
-
-def test_write_unroute_sets_tagged_status_and_clears_route_target(monkeypatch):
-    captured = {}
-
-    class _Pages:
-        def update(self, page_id, properties):
-            captured["page_id"] = page_id
-            captured["props"] = properties
-
-    class _Client:
-        def __init__(self, auth):
-            self.pages = _Pages()
-
-    monkeypatch.setattr(notion, "Client", _Client)
-    monkeypatch.setattr(notion, "validate_notion", lambda env: None)
-
-    env = type("E", (), {"notion_token": "t"})()
-    notion.write_unroute(env, "pg42")
-
-    props = captured["props"]
-    assert captured["page_id"] == "pg42"
-    assert props["status"]["select"]["name"] == "Tagged"
-    assert props["route_target"] == {"select": None}
-    # write_unroute must NOT touch title/summary/tags/distribute fields
-    assert "title" not in props and "tags" not in props
-    assert "distribute_notes" not in props and "distribute_version" not in props
 
 
 def test_get_item_status_reads_live_status(monkeypatch):
@@ -503,144 +449,6 @@ def test_ensure_schema_does_not_re_add_an_existing_relation(monkeypatch):
     assert sent == {}, "schema was already current; nothing should be sent"
 
 
-def test_distribute_row_exposes_the_recipes_relation():
-    page = {
-        "id": "p1",
-        "properties": {
-            "title": {"title": []},
-            "source_id": {"rich_text": []},
-            "summary": {"rich_text": []},
-            "tags": {"multi_select": []},
-            "ig_link": {"url": None},
-            "Knowledge Base": {"relation": []},
-            "Recipes": {"relation": [{"id": "r1"}, {"id": "r2"}]},
-        },
-    }
-    assert notion._distribute_row(page)["recipes"] == ["r1", "r2"]
-
-
-def test_distribute_row_recipes_is_empty_when_the_property_is_absent():
-    """Items predate the relation; a missing property must read as no links, not crash."""
-    page = {
-        "id": "p1",
-        "properties": {
-            "title": {"title": []},
-            "source_id": {"rich_text": []},
-            "summary": {"rich_text": []},
-            "tags": {"multi_select": []},
-            "ig_link": {"url": None},
-            "Knowledge Base": {"relation": []},
-        },
-    }
-    assert notion._distribute_row(page)["recipes"] == []
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ("Spices - Rasam Powder", "rasam powder"),
-        ("Canned - Black Beans", "black beans"),
-        ("Flaxseed ", "flaxseed"),
-        ("Heavy cream", "heavy cream"),
-        ("Rice - Sushi", "sushi"),
-    ],
-)
-def test_normalise_grocery_name_strips_the_family_prefix_and_case(raw, expected):
-    assert notion.normalise_grocery_name(raw) == expected
-
-
-def _grocery_client(monkeypatch, names):
-    def _page(i, name):
-        return {"id": f"g{i}", "properties": {"Name": {"title": [{"plain_text": name}]}}}
-
-    class _DataSources:
-        def query(self, ds, **kw):
-            return {"results": [_page(i, n) for i, n in enumerate(names)], "has_more": False}
-
-    class _Client:
-        def __init__(self, auth=None):
-            self.data_sources = _DataSources()
-
-    monkeypatch.setattr(notion, "validate_notion", lambda env: None)
-    monkeypatch.setattr(notion, "_get_data_source_id", lambda c, db: "ds")
-    monkeypatch.setattr(notion, "Client", _Client)
-    return types.SimpleNamespace(notion_token="t", notion_grocery_database_id="g")
-
-
-def test_query_grocery_rows_keys_on_both_the_full_and_the_bare_name(monkeypatch):
-    env = _grocery_client(monkeypatch, ["Spices - Rasam Powder"])
-    out = notion.query_grocery_rows(env)
-    assert out["spices - rasam powder"] == "g0"
-    assert out["rasam powder"] == "g0"
-
-
-def test_an_unprefixed_row_wins_a_contested_bare_name(monkeypatch):
-    """'Pickle - Garlic' is a garlic pickle, not garlic. The row literally named 'Garlic' owns
-    the bare key; linking an ingredient line to the pickle would be a wrong link, and a wrong
-    link is worse than none."""
-    env = _grocery_client(monkeypatch, ["Pickle - Garlic", "Garlic"])
-    out = notion.query_grocery_rows(env)
-    assert out["garlic"] == "g1"
-    assert out["pickle - garlic"] == "g0"
-
-
-def test_a_contested_bare_name_with_no_unprefixed_row_is_dropped(monkeypatch):
-    """Neither claimant is 'the' item, so nothing matches and the ingredient is reported."""
-    env = _grocery_client(monkeypatch, ["Spices - Basil", "Fresh - Basil"])
-    out = notion.query_grocery_rows(env)
-    assert "basil" not in out
-    assert out["spices - basil"] == "g0" and out["fresh - basil"] == "g1"
-
-
-def test_grocery_keys_strips_a_buy_extra_qualifier():
-    """23 live rows are named `X + Extra` (the user's "buy extra" note). The bare name must
-    still be a lookup key, or `2 tsp salt` never matches `Spice - Salt + Extra`."""
-    keys = notion.grocery_keys("Spice - Salt + Extra")
-    assert "salt" in keys
-    assert "spice - salt + extra" in keys, "the full name stays addressable too"
-    assert "spice - salt" in keys, "and so does the prefixed name without the note"
-
-
-def test_grocery_keys_adds_a_singular_or_plural_variant():
-    assert "onion" in notion.grocery_keys("Onions")
-    assert "potato" in notion.grocery_keys("Potatoes")
-    assert "strawberries" in notion.grocery_keys("Strawberry")
-
-
-def test_grocery_keys_adds_an_ies_plural_for_a_name_ending_in_i():
-    """A name ending in `i` pluralises both ways in the wild — `chilli` becomes `chillies` as
-    often as `chillis` — and the recipe lines use the `-ies` spelling. Emitting only `+s` left 4
-    correct `Green chilli` links looking like the matcher had never produced them."""
-    keys = notion.grocery_keys("Green chilli")
-    assert "green chillies" in keys
-    assert "green chillis" in keys, "the other reading stays, since neither is predictable"
-
-
-def test_grocery_keys_does_not_vary_a_very_short_name():
-    """A 3-character stem would over-match: `oat` inside `oatmeal`, `ice` inside `ice cream`."""
-    keys = notion.grocery_keys("Oat")
-    assert keys == {"oat"}
-    assert notion.grocery_keys("Ahi") == {"ahi"}, "the guard applies to an -i name too"
-
-
-def test_grocery_keys_keeps_the_prefixed_and_bare_forms_distinct():
-    keys = notion.grocery_keys("Rice - Sonamasoori")
-    assert "rice - sonamasoori" in keys and "sonamasoori" in keys
-    assert "rice" not in keys, "the family prefix alone is not this row's name"
-
-
-def test_grocery_keys_fold_accents():
-    """Recipe lines spell the same item `jalapeno`, `jalapenos`, `jalapeño`, `jalapeños`.
-    Enumerating spellings in the alias list is how one gets missed — fold instead."""
-    assert "jalapeno" in notion.grocery_keys("Jalapeños")
-    assert "jalapenos" in notion.grocery_keys("Jalapeños")
-
-
-def test_normalise_grocery_name_folds_accents():
-    assert notion.normalise_grocery_name("3 Tbsp Chopped jalapeños") == "3 tbsp chopped jalapenos"
-    assert notion.normalise_grocery_name("Crème Fraîche") == "creme fraiche"
-
-
 def test_row_carries_title_summary_and_knowledge_base():
     page = {"id": "p1", "properties": {
         "title": {"type": "title", "title": [{"plain_text": "A title"}]},
@@ -656,33 +464,3 @@ def test_row_title_summary_none_and_knowledge_base_empty_when_absent():
     assert (row["title"], row["summary"], row["knowledge_base"]) == (None, None, [])
 
 
-def _knowledge_page(pid, name, **props):
-    page = {"id": pid, "properties": {"Name": {"type": "title", "title": [{"plain_text": name}]}}}
-    for key, text in props.items():
-        page["properties"][key] = {"rich_text": [{"plain_text": text[:2]}, {"plain_text": text[2:]}]}
-    return page
-
-
-def test_query_knowledge_boundaries_reads_all_three_properties_across_pages(monkeypatch):
-    first = [_knowledge_page(
-        "p1", "Page A", **{"Boundary": "test", "Boundary owns": "owns", "Boundary redirects": "to B"})]
-    responses = iter([
-        {"results": first, "has_more": True, "next_cursor": "c1"},
-        {"results": [_knowledge_page("p2", "Page B")], "has_more": False},
-    ])
-    cursors = []
-
-    def query(ds, **kw):
-        cursors.append(kw.get("start_cursor"))
-        return next(responses)
-
-    env = types.SimpleNamespace(
-        notion_token="t", notion_database_id="db", notion_knowledge_database_id="kdb")
-    monkeypatch.setattr(notion, "validate_notion", lambda e: None)
-    monkeypatch.setattr(notion, "_get_data_source_id", lambda c, db: f"ds-{db}")
-    client = types.SimpleNamespace(data_sources=types.SimpleNamespace(query=query))
-    monkeypatch.setattr(notion, "Client", lambda auth=None: client)
-    pages = notion.query_knowledge_boundaries(env)
-    assert cursors == [None, "c1"]
-    assert pages[0] == notion.PageBoundary("p1", "Page A", "test", "owns", "to B")
-    assert pages[1] == notion.PageBoundary("p2", "Page B", None, None, None)

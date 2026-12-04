@@ -8,10 +8,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from insta_save.adapters.notion import PageBoundary
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
 from insta_save.helpers.model_call import call_checked
+from insta_save.routing.notion import PageBoundary
 
 PROMPT_PATH = Path("prompts/route_boundary_v1.0.txt")
 _SLOT = re.compile(r"\{(pages|items)\}")

@@ -18,19 +18,21 @@ from pathlib import Path
 
 from insta_save.destinations.knowledge_extract import guard, tree
 from insta_save.destinations.knowledge_extract import ops as kb_ops
-from insta_save.adapters.notion import (
+from insta_save.destinations.knowledge_extract.notion import (
     add_page_action,
-    append_children,
-    get_blocks_deep,
     get_knowledge_page,
     get_page_boundary,
     query_items_on_page,
-    query_routed_for_target,
     remove_knowledge_relation,
     reset_item_to_routed,
     set_knowledge_relation,
     trash_blocks,
     update_rich_text,
+)
+from insta_save.destinations.shared import (
+    append_children,
+    get_blocks_deep,
+    query_routed_for_target,
     write_distributed,
 )
 from insta_save.backends import claude_p

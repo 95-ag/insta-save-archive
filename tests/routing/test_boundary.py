@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from insta_save.adapters.notion import PageBoundary
+from insta_save.routing.notion import PageBoundary
 from insta_save.routing import boundary as rb
 
 PAGES = [

@@ -4,7 +4,7 @@ import pytest
 
 from cli import isa
 
-from insta_save.adapters.notion import PageBoundary
+from insta_save.routing.notion import PageBoundary
 from insta_save.routing.config import Routes
 from insta_save.routing import evaluate as route_eval
 
@@ -85,7 +85,8 @@ def test_key_round_trips(tmp_path):
 
 def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_path, capsys):
     from insta_save.adapters import notion as notion_mod
-    from insta_save.adapters.notion import PageBoundary
+    from insta_save.routing import notion as route_notion_mod
+    from insta_save.routing.notion import PageBoundary
     from insta_save.routing.config import Routes
 
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
@@ -99,7 +100,7 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
             "knowledge_base": ["kp"], "route_target": None}
     monkeypatch.setattr(notion_mod, "query_by_status",
                         lambda env, status: [item] if status == "Routed" else [])
-    monkeypatch.setattr(notion_mod, "query_knowledge_boundaries",
+    monkeypatch.setattr(route_notion_mod, "query_knowledge_boundaries",
                         lambda env: [PageBoundary("kp", "Page A", "b", None, None)])
     isa.main(["run", "--stage", "route", "--build-key"])
     out = capsys.readouterr().out
@@ -163,8 +164,8 @@ def test_every_wrong_new_route_is_a_miss():
 
 
 def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path, capsys):
-    from insta_save.adapters import notion as notion_mod
-    from insta_save.adapters.notion import PageBoundary
+    from insta_save.routing import notion as route_notion_mod
+    from insta_save.routing.notion import PageBoundary
     from insta_save.routing import boundary as route_boundary
 
     key = [_ki("a1", "A", "B", "answer"), _ki("c1", "B", "B", "control")]
@@ -185,7 +186,7 @@ def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path,
     monkeypatch.setattr(isa, "ensure_schema",
                         lambda env: (_ for _ in ()).throw(AssertionError("schema write")))
     monkeypatch.setattr(route_boundary, "check_boundaries", fake_check)
-    monkeypatch.setattr(notion_mod, "query_knowledge_boundaries",
+    monkeypatch.setattr(route_notion_mod, "query_knowledge_boundaries",
                         lambda env: [PageBoundary("k", "A", "b", None, None)])
     isa.main(["run", "--stage", "route", "--evaluate"])
     out = capsys.readouterr().out

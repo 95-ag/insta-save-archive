@@ -13,21 +13,23 @@ from pathlib import Path
 from notion_client import Client
 
 from insta_save.adapters.notion import (
-    _DISTRIBUTE_WRITE_ERRORS,
-    _chunked,
-    _distribute_row,
     _get_data_source_id,
     _multi_select,
     _rich_text,
     _select,
     _title,
     _url,
-    append_children,
-    get_blocks_deep,
 )
 from insta_save.config.env import validate_notion
 from insta_save.destinations.biz_research_log.cells import WRITABLE
 from insta_save.destinations.biz_research_log.match import IdbRow, normalise_domain, normalise_handle
+from insta_save.destinations.shared import (
+    _DISTRIBUTE_WRITE_ERRORS,
+    _chunked,
+    _distribute_row,
+    append_children,
+    get_blocks_deep,
+)
 
 log = logging.getLogger(__name__)
 

@@ -158,6 +158,7 @@ def idb(monkeypatch):
     notion = FakeNotion()
     monkeypatch.setattr(intel, "idb", fake)
     monkeypatch.setattr(intel, "notion", notion)
+    monkeypatch.setattr(intel, "shared", notion)
     fake.notion = notion
     return fake
 

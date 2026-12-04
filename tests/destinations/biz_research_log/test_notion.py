@@ -4,6 +4,7 @@ import types
 import pytest
 
 from insta_save.adapters import notion
+from insta_save.destinations import shared
 from insta_save.destinations.biz_research_log import notion as notion_intel
 
 
@@ -100,6 +101,8 @@ def _patch(monkeypatch, client):
     monkeypatch.setattr(notion_intel, "_get_data_source_id", lambda c, db: f"ds-{db}")
     monkeypatch.setattr(notion_intel, "Client", lambda auth=None: client)
     monkeypatch.setattr(notion, "Client", lambda auth=None: client)
+    monkeypatch.setattr(shared, "validate_notion", lambda env: None)
+    monkeypatch.setattr(shared, "Client", lambda auth=None: client)
 
 
 def _text(value):

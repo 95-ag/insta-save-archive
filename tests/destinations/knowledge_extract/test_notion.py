@@ -1,0 +1,292 @@
+import types
+
+import httpx
+import pytest
+from notion_client.errors import APIResponseError, RequestTimeoutError
+
+from insta_save.destinations.knowledge_extract import notion as ke_notion
+
+
+class _Env:
+    notion_token = "t"
+    notion_database_id = "db"
+    notion_knowledge_database_id = "kdb"
+
+
+def _patch(monkeypatch, client):
+    monkeypatch.setattr(ke_notion, "validate_notion", lambda env: None)
+    monkeypatch.setattr(ke_notion, "_get_data_source_id", lambda c, db: f"ds-{db}")
+    monkeypatch.setattr(ke_notion, "Client", lambda auth=None: client)
+
+
+def _titled(pid, name):
+    return {"id": pid, "properties": {"Name": {"type": "title", "title": [{"plain_text": name}]}}}
+
+
+class _Blocks:
+    def __init__(self, append_error=None):
+        self.deleted, self.appends, self.updates = [], [], []
+        self.calls = []
+        self.append_error = append_error
+        self.children = types.SimpleNamespace(append=self._append, list=None)
+
+    def delete(self, block_id):
+        self.calls.append(("delete", block_id))
+        self.deleted.append(block_id)
+
+    def update(self, block_id, **props):
+        self.updates.append((block_id, props))
+
+    def _append(self, block_id, children, after=None):
+        self.calls.append(("append", after))
+        if self.append_error is not None:
+            raise self.append_error
+        self.appends.append((after, len(children)))
+        return {"results": [{"id": f"new-{len(self.appends)}-{i}"} for i in range(len(children))]}
+
+
+def _api_error():
+    import httpx
+
+    return APIResponseError(
+        code="internal_server_error",
+        status=500,
+        message="boom",
+        headers=httpx.Headers(),
+        raw_body_text="boom",
+    )
+
+
+def _relation_pages(relation, updates, *, has_more=False):
+    return types.SimpleNamespace(
+        retrieve=lambda page_id: {
+            "properties": {"Knowledge Base": {"relation": relation, "has_more": has_more}}
+        },
+        update=lambda page_id, properties: updates.append((page_id, properties)),
+    )
+
+
+def _action_pages(current, updates):
+    props = {"stage+action": {"multi_select": [{"name": n} for n in current]}}
+    return types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": props},
+        update=lambda page_id, properties: updates.append(properties),
+    )
+
+
+def _item_page(pid, status):
+    return {
+        "id": pid,
+        "properties": {
+            "title": {"title": [{"plain_text": pid}]},
+            "status": {"select": {"name": status}},
+        },
+    }
+
+
+def _rich(text):
+    return {"type": "rich_text", "rich_text": [{"plain_text": text}] if text else []}
+
+
+def _boundary_client(props):
+    page = {"id": "p1", "properties": props}
+    return types.SimpleNamespace(pages=types.SimpleNamespace(retrieve=lambda page_id: page))
+
+
+def test_get_knowledge_page_resolves_a_name(monkeypatch):
+    pages = [_titled("p1", "Page A"), _titled("p2", "Page B")]
+    _patch(
+        monkeypatch,
+        types.SimpleNamespace(
+            data_sources=types.SimpleNamespace(
+                query=lambda ds, **kw: {"results": pages, "has_more": False}
+            )
+        ),
+    )
+    assert ke_notion.get_knowledge_page(_Env(), "Page B") == "p2"
+
+
+def test_get_knowledge_page_fails_loud_when_absent(monkeypatch):
+    _patch(
+        monkeypatch,
+        types.SimpleNamespace(
+            data_sources=types.SimpleNamespace(
+                query=lambda ds, **kw: {"results": [_titled("p1", "Other")], "has_more": False}
+            )
+        ),
+    )
+    with pytest.raises(RuntimeError, match="found 0"):
+        ke_notion.get_knowledge_page(_Env(), "Page B")
+
+
+def test_get_knowledge_page_fails_loud_when_ambiguous(monkeypatch):
+    dupes = [_titled("p1", "Page B"), _titled("p2", "Page B")]
+    _patch(
+        monkeypatch,
+        types.SimpleNamespace(
+            data_sources=types.SimpleNamespace(
+                query=lambda ds, **kw: {"results": dupes, "has_more": False}
+            )
+        ),
+    )
+    with pytest.raises(RuntimeError, match="found 2"):
+        ke_notion.get_knowledge_page(_Env(), "Page B")
+
+
+def test_set_knowledge_relation_is_idempotent(monkeypatch):
+    updates = []
+    pages = types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": {"Knowledge Base": {"relation": [{"id": "kp"}]}}},
+        update=lambda page_id, properties: updates.append(properties),
+    )
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    assert ke_notion.set_knowledge_relation(_Env(), "pg", "kp") is False
+    assert updates == []
+
+
+def test_set_knowledge_relation_preserves_existing_links(monkeypatch):
+    updates = []
+    pages = types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": {"Knowledge Base": {"relation": [{"id": "old"}]}}},
+        update=lambda page_id, properties: updates.append(properties),
+    )
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    assert ke_notion.set_knowledge_relation(_Env(), "pg", "kp") is True
+    assert updates == [{"Knowledge Base": {"relation": [{"id": "old"}, {"id": "kp"}]}}]
+
+
+def test_remove_knowledge_relation_removes_only_the_target(monkeypatch):
+    updates = []
+    relation = [{"id": "other"}, {"id": "kp"}, {"id": "third"}]
+    _patch(monkeypatch, types.SimpleNamespace(pages=_relation_pages(relation, updates)))
+    assert ke_notion.remove_knowledge_relation(_Env(), "pg", "kp") is True
+    assert updates == [("pg", {"Knowledge Base": {"relation": [{"id": "other"}, {"id": "third"}]}})]
+
+
+def test_remove_knowledge_relation_writes_nothing_when_absent(monkeypatch):
+    updates = []
+    _patch(monkeypatch, types.SimpleNamespace(pages=_relation_pages([{"id": "other"}], updates)))
+    assert ke_notion.remove_knowledge_relation(_Env(), "pg", "kp") is False
+    assert updates == []
+
+
+def test_remove_knowledge_relation_refuses_a_truncated_relation(monkeypatch):
+    updates = []
+    _patch(
+        monkeypatch,
+        types.SimpleNamespace(pages=_relation_pages([{"id": "kp"}], updates, has_more=True)),
+    )
+    with pytest.raises(RuntimeError, match="more than one page of"):
+        ke_notion.remove_knowledge_relation(_Env(), "pg", "kp")
+    assert updates == []
+
+
+def test_remove_knowledge_relation_truncated_message_names_the_item_and_the_manual_fix(
+    monkeypatch,
+):
+    _patch(
+        monkeypatch,
+        types.SimpleNamespace(pages=_relation_pages([{"id": "kp"}], [], has_more=True)),
+    )
+    with pytest.raises(RuntimeError, match=r"pg's Knowledge Base .* link to kp in Notion manually"):
+        ke_notion.remove_knowledge_relation(_Env(), "pg", "kp")
+
+
+@pytest.mark.parametrize("error", [RequestTimeoutError(), httpx.ConnectError("boom"), _api_error()])
+def test_remove_knowledge_relation_wraps_write_errors(monkeypatch, error):
+    def _update(page_id, properties):
+        raise error
+
+    pages = types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": {"Knowledge Base": {"relation": [{"id": "kp"}]}}},
+        update=_update,
+    )
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    with pytest.raises(RuntimeError, match="failed to unlink pg -> kp"):
+        ke_notion.remove_knowledge_relation(_Env(), "pg", "kp")
+
+
+def test_update_rich_text_writes_under_the_block_type(monkeypatch):
+    blocks = _Blocks()
+    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
+    ke_notion.update_rich_text(_Env(), "b1", "bulleted_list_item", [{"t": 1}])
+    assert blocks.updates == [("b1", {"bulleted_list_item": {"rich_text": [{"t": 1}]}})]
+
+
+def test_trash_blocks_logs_ids_before_deleting(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    blocks = _Blocks()
+    _patch(monkeypatch, types.SimpleNamespace(blocks=blocks))
+    ke_notion.trash_blocks(_Env(), ["b1", "b2"])
+    assert blocks.deleted == ["b1", "b2"]
+    assert "b1" in caplog.text and "b2" in caplog.text
+
+
+def test_add_page_action_unions(monkeypatch):
+    updates = []
+    _patch(monkeypatch, types.SimpleNamespace(pages=_action_pages(["active", "refine"], updates)))
+    assert ke_notion.add_page_action(_Env(), "pg", "inbox") is True
+    assert updates == [
+        {
+            "stage+action": {
+                "multi_select": [{"name": "active"}, {"name": "refine"}, {"name": "inbox"}]
+            }
+        }
+    ]
+
+
+def test_add_page_action_noop_when_present(monkeypatch):
+    updates = []
+    _patch(monkeypatch, types.SimpleNamespace(pages=_action_pages(["inbox"], updates)))
+    assert ke_notion.add_page_action(_Env(), "pg", "inbox") is False
+    assert updates == []
+
+
+def test_reset_item_to_routed_keeps_route_target(monkeypatch):
+    updates = []
+    pages = types.SimpleNamespace(update=lambda page_id, properties: updates.append(properties))
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    ke_notion.reset_item_to_routed(_Env(), "pg")
+    (payload,) = updates
+    assert "route_target" not in payload
+    assert payload["status"] == {"select": {"name": "Routed"}}
+    assert payload["distribute_notes"] == {"rich_text": []}
+    assert payload["distribute_version"] == {"rich_text": []}
+
+
+def test_query_items_on_page_dedupes(monkeypatch):
+    calls = []
+
+    def _query(ds, **kw):
+        calls.append(kw)
+        if "start_cursor" not in kw:
+            return {
+                "results": [_item_page("a", "Routed"), _item_page("b", "Distributed")],
+                "has_more": True,
+                "next_cursor": "c2",
+            }
+        return {"results": [_item_page("a", "Routed")], "has_more": False}
+
+    _patch(monkeypatch, types.SimpleNamespace(data_sources=types.SimpleNamespace(query=_query)))
+    rows = ke_notion.query_items_on_page(_Env(), "Painting", "kp")
+    assert [(r["page_id"], r["status"]) for r in rows] == [("a", "Routed"), ("b", "Distributed")]
+    flt = calls[0]["filter"]
+    assert {"property": "Knowledge Base", "relation": {"contains": "kp"}} in flt["or"]
+    branches = [b for b in flt["or"] if "and" in b]
+    assert sorted(b["and"][1]["select"]["equals"] for b in branches) == ["Distributed", "Routed"]
+    assert all(b["and"][0]["select"]["equals"] == "Painting" for b in branches)
+
+
+def test_get_page_boundary_joins_the_test_and_what_the_page_owns(monkeypatch):
+    props = {"Boundary": _rich("Is it about oil paint?"), "Boundary owns": _rich("oils, glazing")}
+    _patch(monkeypatch, _boundary_client(props))
+    assert ke_notion.get_page_boundary(_Env(), "p1") == (
+        "Is it about oil paint?\nOwns: oils, glazing"
+    )
+
+
+def test_get_page_boundary_is_none_when_the_page_has_none(monkeypatch):
+    _patch(monkeypatch, _boundary_client({"Boundary": _rich(""), "Boundary owns": _rich("")}))
+    assert ke_notion.get_page_boundary(_Env(), "p1") is None
