@@ -31,8 +31,9 @@ include = ["insta_save*", "cli*"]
 # unique basenames across the tree — cheap insurance as the suite grows.
 addopts = "--import-mode=importlib"
 # Scope collection to tests/ so a bare `pytest` never collects stray *_test.py scratch
-# under tmp/ (which can run live code on import). The suite lives entirely in tests/.
-testpaths = ["tests"]
+# under tmp/ (which can run live code on import). The owner's private tests live in
+# config/tests/ (gitignored); a clone without it collects tests/ only.
+testpaths = ["tests", "config/tests"]
 
 [tool.black]
 # 100 matches the existing v2 convention (most lines wrap at 100); Black's default
