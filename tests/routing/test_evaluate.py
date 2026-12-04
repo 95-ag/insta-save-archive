@@ -2,7 +2,7 @@ import types
 
 import pytest
 
-from cli import isa
+from cli import destinations as dest, isa
 
 from insta_save.routing.notion import PageBoundary
 from insta_save.routing.config import Routes
@@ -89,12 +89,12 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
     from insta_save.routing.notion import PageBoundary
     from insta_save.routing.config import Routes
 
-    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
-    monkeypatch.setattr(isa, "_load_collections",
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
+    monkeypatch.setattr(dest, "_load_collections",
                         lambda: types.SimpleNamespace(group_of=lambda c: "G"))
-    monkeypatch.setattr(isa, "ensure_schema",
+    monkeypatch.setattr(dest, "ensure_schema",
                         lambda env: (_ for _ in ()).throw(AssertionError("schema write")))
-    monkeypatch.setattr(isa, "load_routes", lambda: Routes())
+    monkeypatch.setattr(dest, "load_routes", lambda: Routes())
     item = {"page_id": "aaaa-bbbb", "source_id": "s", "title": "t", "summary": None,
             "tags": [], "collections": [], "primary_topic": None,
             "knowledge_base": ["kp"], "route_target": None}
@@ -177,13 +177,13 @@ def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path,
                     batch_size=kw.get("batch_size"), keep=kw.get("keep"))
         return {"a1": _dec("a1", "A"), "c1": _dec("c1", "B")}
 
-    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
     run_cfg = types.SimpleNamespace(
         distribute=types.SimpleNamespace(refuse_pages=("Mine",)),
         route=types.SimpleNamespace(model="mdl", batch_size=7))
-    monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
-    monkeypatch.setattr(isa, "_load_collections", lambda: None)
-    monkeypatch.setattr(isa, "ensure_schema",
+    monkeypatch.setattr(dest, "_load_run", lambda: run_cfg)
+    monkeypatch.setattr(dest, "_load_collections", lambda: None)
+    monkeypatch.setattr(dest, "ensure_schema",
                         lambda env: (_ for _ in ()).throw(AssertionError("schema write")))
     monkeypatch.setattr(route_boundary, "check_boundaries", fake_check)
     monkeypatch.setattr(route_notion_mod, "query_knowledge_boundaries",

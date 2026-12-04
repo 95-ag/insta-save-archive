@@ -3,6 +3,7 @@ import types
 from pathlib import Path
 
 import pytest
+from cli import destinations as dest
 from cli.isa import build_parser
 
 
@@ -382,15 +383,13 @@ class _FakeProgress2:
 def _route_common(monkeypatch):
     """Patch everything dispatch_run needs for the route branch except run_route_stage."""
     import insta_save.routing.stage as route_mod
-    monkeypatch.setattr(isa, "_load_env", lambda: type("E", (), {"notion_write_delay": 0.4})())
-    monkeypatch.setattr(isa, "_load_collections", lambda: "COLS")
-    monkeypatch.setattr(isa, "_load_run", lambda: None)  # route reads run.json for the flag
-    monkeypatch.setattr(isa, "ensure_schema", lambda env: None)
-    monkeypatch.setattr(isa, "setup_logging", lambda name: "logpath")
-    monkeypatch.setattr(isa, "StageProgress", lambda title: _FakeProgress2())
-    # Patch load_routes at the import site used by dispatch_run (cli.isa local import)
-    import insta_save.routing.config as routes_mod
-    monkeypatch.setattr(routes_mod, "load_routes", lambda: [])
+    monkeypatch.setattr(dest, "_load_env", lambda: type("E", (), {"notion_write_delay": 0.4})())
+    monkeypatch.setattr(dest, "_load_collections", lambda: "COLS")
+    monkeypatch.setattr(dest, "_load_run", lambda: None)  # route reads run.json for the flag
+    monkeypatch.setattr(dest, "ensure_schema", lambda env: None)
+    monkeypatch.setattr(dest, "setup_logging", lambda name: "logpath")
+    monkeypatch.setattr(dest, "StageProgress", lambda title: _FakeProgress2())
+    monkeypatch.setattr(dest, "load_routes", lambda: [])
     return route_mod
 
 
@@ -1336,19 +1335,19 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
     `confirm` override the default stubs for distribute.preview (an empty no-op preview) and
     tui.confirm_action (immediate "apply") — only reached by the apply path. `rebuild_preview`
     and `rebuild` override the default stubs for the `--rebuild` path."""
-    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
         tmp_dir=str(tmp_path), distribute_version="v3.0-distribute"))
-    monkeypatch.setattr(isa, "_load_run", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(dest, "_load_run", lambda: types.SimpleNamespace(
         distribute=types.SimpleNamespace(
             backend="claude-p", model="m", refuse_pages=("Mine",), widen_tables=("tbl",))))
-    monkeypatch.setattr(isa, "ensure_schema", lambda env: None)
-    monkeypatch.setattr(isa, "load_routes", lambda: "ROUTES")
-    monkeypatch.setattr(isa, "load_vocab", lambda: "VOCAB")
-    monkeypatch.setattr(isa, "setup_logging", lambda name: "log")
+    monkeypatch.setattr(dest, "ensure_schema", lambda env: None)
+    monkeypatch.setattr(dest, "load_routes", lambda: "ROUTES")
+    monkeypatch.setattr(dest, "load_vocab", lambda: "VOCAB")
+    monkeypatch.setattr(dest, "setup_logging", lambda name: "log")
     from insta_save.backends import base
     monkeypatch.setattr(base, "get_backend", lambda name: types.SimpleNamespace(
         batch_budgets=lambda run_cfg: types.SimpleNamespace(max_items=10, char_budget=1000)))
-    monkeypatch.setattr(isa, "Path", _FakeTemplatePath)
+    monkeypatch.setattr(dest, "Path", _FakeTemplatePath)
     monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.preview",
                         preview or (lambda env, **kw: _empty_distribute_preview()))
     monkeypatch.setattr("insta_save.helpers.tui.confirm_action", confirm or _make_confirm(["apply"]))
@@ -1390,7 +1389,7 @@ def _tty(monkeypatch, value=True):
 
 
 def test_distribute_requires_a_target(monkeypatch, tmp_path):
-    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(tmp_dir=str(tmp_path)))
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(tmp_dir=str(tmp_path)))
     with pytest.raises(SystemExit, match="--target"):
         isa.main(["run", "--stage", "distribute"])
 
@@ -1423,7 +1422,7 @@ def test_distribute_tables_flag_runs_tables_only(monkeypatch, tmp_path):
 
 
 def test_distribute_tables_and_rebuild_refused_together(monkeypatch, tmp_path):
-    monkeypatch.setattr(isa, "_load_env", lambda: pytest.fail("must not load config"))
+    monkeypatch.setattr(dest, "_load_env", lambda: pytest.fail("must not load config"))
     with pytest.raises(SystemExit, match="--tables and --rebuild cannot be combined"):
         isa.main(STAGE + ["--tables", "--rebuild"])
 
@@ -1459,15 +1458,15 @@ def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
     """ensure_schema must run before prepare — the distribute props/statuses it creates
     (distribute_notes/distribute_version, Distributed/Misrouted) must exist first."""
     order = []
-    monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
         tmp_dir=str(tmp_path), distribute_version="v3.0-distribute"))
-    monkeypatch.setattr(isa, "_load_run", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(dest, "_load_run", lambda: types.SimpleNamespace(
         distribute=types.SimpleNamespace(
             backend="claude-p", model="m", refuse_pages=(), widen_tables=())))
-    monkeypatch.setattr(isa, "ensure_schema", lambda env: order.append("schema"))
-    monkeypatch.setattr(isa, "load_routes", lambda: "ROUTES")
-    monkeypatch.setattr(isa, "load_vocab", lambda: "VOCAB")
-    monkeypatch.setattr(isa, "setup_logging", lambda name: "log")
+    monkeypatch.setattr(dest, "ensure_schema", lambda env: order.append("schema"))
+    monkeypatch.setattr(dest, "load_routes", lambda: "ROUTES")
+    monkeypatch.setattr(dest, "load_vocab", lambda: "VOCAB")
+    monkeypatch.setattr(dest, "setup_logging", lambda name: "log")
     from insta_save.backends import base
     monkeypatch.setattr(base, "get_backend", lambda name: types.SimpleNamespace(
         batch_budgets=lambda run_cfg: types.SimpleNamespace(max_items=10, char_budget=1000)))
@@ -1609,7 +1608,7 @@ def test_distribute_stage_prints_preview_summary_before_applying(monkeypatch, tm
 
 
 def test_distribute_rebuild_and_apply_cannot_combine(monkeypatch, tmp_path):
-    monkeypatch.setattr(isa, "_load_env", lambda: pytest.fail("must not load config"))
+    monkeypatch.setattr(dest, "_load_env", lambda: pytest.fail("must not load config"))
     with pytest.raises(SystemExit, match="--rebuild and --apply cannot be combined"):
         isa.main(STAGE + ["--rebuild", "--apply"])
 
@@ -1704,7 +1703,7 @@ def test_format_rebuild_preview_counts_and_groups_items_by_status():
     preview = _default_rebuild_preview(
         merged_tails=1, headings_emptied=["Old topic"],
         items=[("a", "Item A", "Distributed"), ("b", None, "Misrouted"), ("c", "C", "Extracted")])
-    text = isa._format_rebuild_preview(preview)
+    text = dest._format_rebuild_preview(preview)
     assert "ISA blocks to remove: 2" in text and "merged blocks cut back to your text: 1" in text
     assert "'Old topic'" in text and "your blocks kept: 1" in text
     assert "Distributed:" in text and "- Item A" in text
@@ -1717,7 +1716,7 @@ def test_format_distribute_preview_counts_and_lists_what_needs_a_look():
         placed=[("a", "Tip A", "entry"), ("b", None, "pointer")],
         skipped=[("s", "Skipped", "covered")], unplaced=[("u", "Left out")], tables=2,
         violations=["user block u1 (paragraph) was removed"])
-    text = isa._format_distribute_preview(preview)
+    text = dest._format_distribute_preview(preview)
     assert "placed: 2" in text and "tables: 2" in text
     assert "- Skipped — covered" in text and "- Left out" in text
     assert "will stay Routed" in text
@@ -1725,7 +1724,7 @@ def test_format_distribute_preview_counts_and_lists_what_needs_a_look():
 
 
 def test_format_distribute_preview_with_nothing_prints_no_changes_line():
-    assert "No page content changes" in isa._format_distribute_preview(_empty_distribute_preview())
+    assert "No page content changes" in dest._format_distribute_preview(_empty_distribute_preview())
 
 
 def test_route_reroute_summary_prints_the_decided_by_breakdown(monkeypatch, capsys):
@@ -1811,12 +1810,12 @@ def _stub_recipe(monkeypatch, *, staged=1, recipe_db="rdb", counts=None):
     from insta_save.destinations.recipes import stage as recipes
 
     seen = {"order": [], "apply": 0, "fill": 0}
-    monkeypatch.setattr(isa, "_load_env", lambda: _recipe_env(recipe_db))
+    monkeypatch.setattr(dest, "_load_env", lambda: _recipe_env(recipe_db))
     run_cfg = types.SimpleNamespace(recipe=types.SimpleNamespace(backend="claude-p", model="m"))
-    monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
-    monkeypatch.setattr(isa, "ensure_schema", lambda env: seen["order"].append("ensure_schema"))
-    monkeypatch.setattr(isa, "load_recipes", lambda: _recipe_cfg(), raising=False)
-    monkeypatch.setattr(isa, "setup_logging", lambda name: "x.log")
+    monkeypatch.setattr(dest, "_load_run", lambda: run_cfg)
+    monkeypatch.setattr(dest, "ensure_schema", lambda env: seen["order"].append("ensure_schema"))
+    monkeypatch.setattr(dest, "load_recipes", lambda: _recipe_cfg(), raising=False)
+    monkeypatch.setattr(dest, "setup_logging", lambda name: "x.log")
 
     def _prepare(env, **kw):
         seen["order"].append("prepare")
@@ -2095,14 +2094,14 @@ def _stub_intel(
         notion_intel_database_id=intel_db,
         intel_version="v1.0-intel",
     )
-    monkeypatch.setattr(isa, "_load_env", lambda: env)
+    monkeypatch.setattr(dest, "_load_env", lambda: env)
     if replies:
         (tmp_path / "tmp" / "intel").mkdir(parents=True, exist_ok=True)
         (tmp_path / "tmp" / "intel" / "replies.json").write_text("[]", encoding="utf-8")
     run_cfg = types.SimpleNamespace(intel=types.SimpleNamespace(backend="claude-p", model="m"))
-    monkeypatch.setattr(isa, "_load_run", lambda: run_cfg)
-    monkeypatch.setattr(isa, "ensure_schema", lambda e: None)
-    monkeypatch.setattr(isa, "setup_logging", lambda name: "x.log")
+    monkeypatch.setattr(dest, "_load_run", lambda: run_cfg)
+    monkeypatch.setattr(dest, "ensure_schema", lambda e: None)
+    monkeypatch.setattr(dest, "setup_logging", lambda name: "x.log")
 
     def _prepare(e, *, only=None):
         seen["prepare_only"] = only
