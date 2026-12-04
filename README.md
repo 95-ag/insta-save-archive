@@ -581,8 +581,23 @@ Requires `NOTION_TOPICS_DATABASE_ID` set in `.env` (see [Setup](#setup)).
 ## Repo layout
 
 ```
-insta_save/   the package — stages · engines · backends · adapters · orchestrator · config
-cli/          the `isa` entrypoint
+cli/
+  isa.py            parser, dispatch, tier-1 handlers
+  destinations.py   route / distribute / recipe / intel handlers
+insta_save/
+  config/           env, run, collections, tags
+  adapters/         Notion client, Instagram session and crawl
+  backends/         enrich backends
+  engines/          OCR, transcript
+  helpers/          model calls, observability, TUI, backup
+  orchestrator/     pipeline, sequencer, run control
+  stages/           ingest, discover, select, extract, calibrate, enrich, deterministic
+  routing/          route stage, boundary check, evaluation, routes config
+  destinations/
+    shared.py             helpers every destination uses
+    knowledge_extract/    distribute stage
+    recipes/              recipe stage
+    biz_research_log/     intel stage
 config/       your private config (gitignored): collections.json · tags.json · run.json
 ```
 
