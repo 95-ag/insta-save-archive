@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from insta_save.backends.base import TerminalBackendError
-from insta_save.config.routes import Routes
+from insta_save.routing.config import Routes
 from insta_save.stages import distribute as dist
 
 TAGS = {"fitness-workouts", "mobility-posture"}

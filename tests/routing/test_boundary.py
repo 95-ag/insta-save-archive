@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from insta_save.adapters.notion import PageBoundary
-from insta_save.stages import route_boundary as rb
+from insta_save.routing import boundary as rb
 
 PAGES = [
     PageBoundary("k1", "Page A", "is it A?", "owns a", "b stuff → Page B"),

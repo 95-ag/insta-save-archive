@@ -1,7 +1,7 @@
 import pytest
 
-import insta_save.stages.route as route
-from insta_save.config.routes import Routes
+import insta_save.routing.stage as route
+from insta_save.routing.config import Routes
 
 
 class _Cfg:
@@ -634,7 +634,7 @@ import json
 from types import SimpleNamespace
 
 from insta_save.backends.base import TerminalBackendError
-from insta_save.stages.route_boundary import Decision
+from insta_save.routing.boundary import Decision
 
 
 def _cfg():

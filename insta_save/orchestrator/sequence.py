@@ -29,7 +29,7 @@ from insta_save.orchestrator import run_control
 from insta_save.orchestrator.calibrate_gate import run_calibrate_gate
 from insta_save.stages import enrich as _enrich_stage
 from insta_save.stages.extract import run_extract_stage
-from insta_save.stages.route import run_route_stage
+from insta_save.routing.stage import run_route_stage
 
 log = logging.getLogger(__name__)
 

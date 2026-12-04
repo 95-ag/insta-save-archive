@@ -1,6 +1,6 @@
 import json
 import pytest
-from insta_save.config import routes as routecfg
+from insta_save.routing import config as routecfg
 
 FIXTURE = {
     "by_tag": [["recipe", "RecipeDB"], ["web-dev", "WebDB"], ["ui-ux", "UiDB"]],

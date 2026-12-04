@@ -21,7 +21,7 @@ from insta_save.stages import enrich
 from insta_save.orchestrator.calibrate_gate import run_calibrate_gate
 from insta_save.backup import backup, restore_check
 from insta_save.backends.base import get_backend, TerminalBackendError
-from insta_save.config.routes import load_routes
+from insta_save.routing.config import load_routes
 from insta_save.orchestrator import guardrails
 from insta_save.orchestrator.preflight import preflight
 from insta_save.orchestrator.status_report import (
@@ -147,7 +147,7 @@ def _boundary_change_lines(changes: list[dict]) -> list[str]:
 def _build_route_key(env, collections_cfg) -> list[str]:
     """Build and freeze the route answer key from live Notion; returns the lines to print."""
     from insta_save.adapters.notion import query_by_status, query_knowledge_boundaries
-    from insta_save.stages import route_eval
+    from insta_save.routing import evaluate as route_eval
 
     path = Path(env.data_dir) / "route-answer-key.json"
     if path.exists():
@@ -166,7 +166,9 @@ def _evaluate_route_key(env, run_cfg) -> list[str]:
     """Run the boundary check over the frozen answer key and score it; returns the lines to
     print. Writes only the report file under DATA_DIR/route-eval/."""
     from insta_save.adapters.notion import query_knowledge_boundaries
-    from insta_save.stages import route, route_boundary, route_eval
+    from insta_save.routing import boundary as route_boundary
+    from insta_save.routing import evaluate as route_eval
+    from insta_save.routing import stage as route
 
     key_path = Path(env.data_dir) / "route-answer-key.json"
     if not key_path.exists():
@@ -614,7 +616,7 @@ def dispatch_run(args) -> None:
                 print(line)
             return
         ensure_schema(env)
-        from insta_save.stages.route import run_route_stage, run_reroute_stage
+        from insta_save.routing.stage import run_route_stage, run_reroute_stage
         routes = load_routes()
         log_path = setup_logging("route")
         print(f"Logging to {_rel(log_path)}")

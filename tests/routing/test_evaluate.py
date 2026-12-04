@@ -5,8 +5,8 @@ import pytest
 from cli import isa
 
 from insta_save.adapters.notion import PageBoundary
-from insta_save.config.routes import Routes
-from insta_save.stages import route_eval
+from insta_save.routing.config import Routes
+from insta_save.routing import evaluate as route_eval
 
 
 class _Cfg:
@@ -86,7 +86,7 @@ def test_key_round_trips(tmp_path):
 def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_path, capsys):
     from insta_save.adapters import notion as notion_mod
     from insta_save.adapters.notion import PageBoundary
-    from insta_save.config.routes import Routes
+    from insta_save.routing.config import Routes
 
     monkeypatch.setattr(isa, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
     monkeypatch.setattr(isa, "_load_collections",
@@ -119,7 +119,7 @@ def test_key_report_finds_ai_items_by_page_id_suffix():
 
 # ---- scoring ---------------------------------------------------------------------------------
 
-from insta_save.stages.route_boundary import Decision
+from insta_save.routing.boundary import Decision
 
 
 def _ki(pid, expected, tag_route, kind):
@@ -165,7 +165,7 @@ def test_every_wrong_new_route_is_a_miss():
 def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path, capsys):
     from insta_save.adapters import notion as notion_mod
     from insta_save.adapters.notion import PageBoundary
-    from insta_save.stages import route_boundary
+    from insta_save.routing import boundary as route_boundary
 
     key = [_ki("a1", "A", "B", "answer"), _ki("c1", "B", "B", "control")]
     route_eval.write_answer_key(tmp_path / "route-answer-key.json", key)

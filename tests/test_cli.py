@@ -381,7 +381,7 @@ class _FakeProgress2:
 
 def _route_common(monkeypatch):
     """Patch everything dispatch_run needs for the route branch except run_route_stage."""
-    import insta_save.stages.route as route_mod
+    import insta_save.routing.stage as route_mod
     monkeypatch.setattr(isa, "_load_env", lambda: type("E", (), {"notion_write_delay": 0.4})())
     monkeypatch.setattr(isa, "_load_collections", lambda: "COLS")
     monkeypatch.setattr(isa, "_load_run", lambda: None)  # route reads run.json for the flag
@@ -389,7 +389,7 @@ def _route_common(monkeypatch):
     monkeypatch.setattr(isa, "setup_logging", lambda name: "logpath")
     monkeypatch.setattr(isa, "StageProgress", lambda title: _FakeProgress2())
     # Patch load_routes at the import site used by dispatch_run (cli.isa local import)
-    import insta_save.config.routes as routes_mod
+    import insta_save.routing.config as routes_mod
     monkeypatch.setattr(routes_mod, "load_routes", lambda: [])
     return route_mod
 

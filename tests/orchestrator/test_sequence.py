@@ -8,11 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from insta_save.config.collections import CollectionsConfig
-from insta_save.config.routes import Routes
+from insta_save.routing.config import Routes
 from insta_save.orchestrator import sequence
 from insta_save.stages import enrich as enrich_stage
 from insta_save.stages.extract import run_extract_stage
-from insta_save.stages.route import run_route_stage
+from insta_save.routing.stage import run_route_stage
 
 
 # ---------------------------------------------------------------------------
@@ -811,7 +811,7 @@ def test_sequencer_passes_run_cfg_to_route(monkeypatch):
 def test_sequencer_route_step_never_runs_the_boundary_check(monkeypatch, tmp_path):
     import json as _json
 
-    import insta_save.stages.route as route_mod
+    import insta_save.routing.stage as route_mod
     from insta_save.config.run import load_run_config
 
     run_json = tmp_path / "run.json"

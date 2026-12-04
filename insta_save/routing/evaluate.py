@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
-from insta_save.stages.route_boundary import Decision
+from insta_save.routing.boundary import Decision
 
 # Not boundary pages: project 3 owns the Intelligence Database, the recipe stage owns recipes.
 NOT_BOUNDARY_TARGETS = frozenset({"Intelligence Database", "My recipes"})

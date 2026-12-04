@@ -14,7 +14,7 @@ from insta_save.adapters.notion import (
     write_unroute,
 )
 from insta_save.orchestrator.runner import run_priority_stage
-from insta_save.stages.route_boundary import Decision, check_boundaries
+from insta_save.routing.boundary import Decision, check_boundaries
 
 log = logging.getLogger(__name__)
 
