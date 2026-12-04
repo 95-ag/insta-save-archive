@@ -11,10 +11,8 @@ from pathlib import Path
 from notion_client import Client
 
 from insta_save.destinations.biz_research_log import notion as idb
-from insta_save.destinations.biz_research_log.cells import WRITABLE
+from insta_save.destinations.biz_research_log.config import IntelConfig, resolve
 from insta_save.destinations.biz_research_log.stage import NONE_NOTE
-
-_PRIORITY_TYPES = ("Competitor", "Supplier")
 
 
 def load_run_records(runs_dir: Path) -> list[dict]:
@@ -46,8 +44,8 @@ def load_queue(queue_dir: Path) -> dict:
     return merged
 
 
-def _live_value(column: str, prop: dict):
-    column_type = WRITABLE[column]
+def _live_value(column: str, prop: dict, config: IntelConfig):
+    column_type = config.columns[column]
     if column_type == "title":
         return "".join(s.get("plain_text", "") for s in prop.get("title", [])).strip() or None
     if column_type == "rich_text":
@@ -59,31 +57,33 @@ def _live_value(column: str, prop: dict):
     return prop.get("url")
 
 
-def live_values_from_pages(pages: list[dict], title_name: str) -> dict[str, dict]:
+def live_values_from_pages(
+    pages: list[dict], title_name: str, config: IntelConfig
+) -> dict[str, dict]:
     """page_id -> {column: live value} for the writable columns, empty cells left out."""
     out = {}
     for page in pages:
         props = page.get("properties", {})
         cells = {}
-        for column in WRITABLE:
+        for column in config.columns:
             prop = props.get(title_name if column == "Name" else column)
-            value = _live_value(column, prop) if prop else None
+            value = _live_value(column, prop, config) if prop else None
             if value is not None:
                 cells[column] = value
         out[page["id"]] = cells
     return out
 
 
-def live_options(props: dict) -> dict[str, set[str]]:
+def live_options(props: dict, config: IntelConfig) -> dict[str, set[str]]:
     """column -> the option names the IDB holds now, for the select columns ISA writes."""
     return {
         column: {o["name"] for o in props[column][props[column]["type"]]["options"]}
-        for column, column_type in WRITABLE.items()
+        for column, column_type in config.columns.items()
         if column_type in ("select", "multi_select") and column in props
     }
 
 
-def read_live_values(env) -> tuple[dict[str, dict], dict[str, set[str]]]:
+def read_live_values(env, config: IntelConfig) -> tuple[dict[str, dict], dict[str, set[str]]]:
     """One query of the whole IDB, for comparing against what ISA recorded, and the live option
     sets."""
     client = Client(auth=env.notion_token)
@@ -97,7 +97,7 @@ def read_live_values(env) -> tuple[dict[str, dict], dict[str, set[str]]]:
         resp = client.data_sources.query(idb_ds, **kwargs)
         pages.extend(resp.get("results", []))
         if not resp.get("has_more"):
-            return live_values_from_pages(pages, title_name), live_options(props)
+            return live_values_from_pages(pages, title_name, config), live_options(props, config)
         cursor = resp.get("next_cursor")
 
 
@@ -115,19 +115,23 @@ def _section(title: str, lines: list[str]) -> list[str]:
     return [f"### {title}", *(lines or ["- none"]), ""]
 
 
-def _brand_types(records: list[dict]) -> dict[str, dict]:
-    return {r["page_id"]: r for r in records if r["column"] == "Brand Type"}
+def _brand_types(records: list[dict], config: IntelConfig) -> dict[str, dict]:
+    return {r["page_id"]: r for r in records if r["column"] == config.type_column}
 
 
-def _priority(brand_type: dict | None) -> int:
+def _priority(brand_type: dict | None, config: IntelConfig) -> int:
     value = (brand_type or {}).get("value") or []
-    return 0 if any(t in value for t in _PRIORITY_TYPES) else 1
+    values = value if isinstance(value, list) else [value]
+    return 0 if any(t in values for t in config.priority_values) else 1
 
 
-def _needs_shop_pass(pid: str, brand_types: dict[str, dict], live_values: dict[str, dict]) -> bool:
+def _needs_shop_pass(
+    pid: str, brand_types: dict[str, dict], live_values: dict[str, dict], config: IntelConfig
+) -> bool:
     """A lesson row is no brand, so it has no shop; a row whose shop is known needs no pass."""
-    is_lesson = (brand_types.get(pid) or {}).get("value") == ["Learning"]
-    return not is_lesson and "Shop/Website" not in live_values.get(pid, {})
+    rule = config.teach_rule
+    is_lesson = rule is not None and (brand_types.get(pid) or {}).get("value") == [rule.value]
+    return not is_lesson and config.website_column not in live_values.get(pid, {})
 
 
 def _url_key(url: str) -> str:
@@ -174,12 +178,16 @@ def render_handoff(
     *,
     live_options: dict[str, set[str]],
     none_ids: set[str],
+    config: IntelConfig | None = None,
 ) -> str:
+    config = resolve(config)
     names: dict[str, str] = {}
     for record in records:
         names[record["page_id"]] = record["row_name"]
-    brand_types = _brand_types(records)
-    order = sorted(names, key=lambda pid: (_priority(brand_types.get(pid)), names[pid].lower()))
+    brand_types = _brand_types(records, config)
+    order = sorted(
+        names, key=lambda pid: (_priority(brand_types.get(pid), config), names[pid].lower())
+    )
 
     shop = [
         (
@@ -188,15 +196,19 @@ def render_handoff(
             else f"- {names[pid]}"
         )
         for pid in order
-        if _needs_shop_pass(pid, brand_types, live_values)
+        if _needs_shop_pass(pid, brand_types, live_values, config)
     ]
+    marks = list(dict.fromkeys(cell.when_value for cell in config.derived_cells))
     defaults = [
         f"- {names[pid]}"
         for pid in order
         if pid in brand_types
         and brand_types[pid]["trust"] == "default"
-        and "Competitor" in brand_types[pid]["value"]
-        and "Competitor" in (live_values.get(pid, {}).get("Brand Type") or [])
+        and any(
+            mark in brand_types[pid]["value"]
+            and mark in (live_values.get(pid, {}).get(config.type_column) or [])
+            for mark in marks
+        )
     ]
     missing = [
         f"- {m['column']} · {m['value']} · {m['source_id']}"
@@ -212,16 +224,19 @@ def render_handoff(
         f"- {n['source_id']} · {n['reason']}" for n in queue["none"] if n["source_id"] in none_ids
     ]
 
+    priority_note = (
+        f" ({' and '.join(config.priority_values)} first)" if config.priority_values else ""
+    )
     lines = [
-        "# Intelligence Database — Cowork handoff",
+        f"# {config.target} — Cowork handoff",
         "",
         "Written by ISA's `intel` stage and rebuilt after every apply. Each value reads",
         "`column · value · source · trust`; trust is `stated`, `inferred` or `default`.",
         "",
         "## Queue for Cowork",
         "",
-        *_section("Rows needing the shop pass (Competitor and Supplier first)", shop),
-        *_section("Competitor marks set by default", defaults),
+        *_section(f"Rows needing the shop pass{priority_note}", shop),
+        *(_section(f"{' and '.join(marks)} marks set by default", defaults) if marks else []),
         *_section("Options the IDB lacks (values ISA dropped)", missing),
         *_section(
             "Values that disagree with a filled cell (row · column · proposed · save)",
@@ -256,16 +271,18 @@ def write_handoff(env, text: str) -> Path:
     return path
 
 
-def build_handoff(env) -> Path:
+def build_handoff(env, config: IntelConfig | None = None) -> Path:
     """Rebuild the handoff from every run record, every apply's queue and a live IDB read."""
+    config = resolve(config)
     records = load_run_records(Path(env.data_dir) / "idb" / "runs")
     queue = load_queue(Path(env.data_dir) / "idb" / "queue")
-    live_values, options = read_live_values(env)
+    live_values, options = read_live_values(env, config)
     text = render_handoff(
         records,
         live_values,
         queue,
         live_options=options,
-        none_ids=none_save_ids(idb.query_routed_intel(env)),
+        none_ids=none_save_ids(idb.query_routed_intel(env, config)),
+        config=config,
     )
     return write_handoff(env, text)

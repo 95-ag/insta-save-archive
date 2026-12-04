@@ -2084,7 +2084,7 @@ def _stub_intel(
     from insta_save.destinations.biz_research_log import notion as notion_intel
     from insta_save.destinations.biz_research_log import stage as intel
 
-    seen = {"prepare_only": "unset", "fill": 0, "apply": 0, "setup": 0, "handoff": 0}
+    seen = {"prepare_only": "unset", "fill": 0, "apply": 0, "setup": 0, "handoff": 0, "configs": []}
     env = types.SimpleNamespace(
         tmp_dir=str(tmp_path / "tmp"),
         data_dir=str(tmp_path / "data"),
@@ -2100,16 +2100,19 @@ def _stub_intel(
     monkeypatch.setattr(dest, "ensure_schema", lambda e: None)
     monkeypatch.setattr(dest, "setup_logging", lambda name: "x.log")
 
-    def _prepare(e, *, only=None):
+    def _prepare(e, *, only=None, config=None):
         seen["prepare_only"] = only
+        seen["configs"].append(config)
         return {"staged": staged, "done": 0, "skipped_none": 0}
 
     def _fill(e, **kw):
         seen["fill"] += 1
+        seen["configs"].append(kw.get("config"))
         return {"brand": staged, "lesson": 0, "none": 0, "unanswered": 0, "none_share": none_share}
 
     def _apply(e, **kw):
         seen["apply"] += 1
+        seen["configs"].append(kw.get("config"))
         seen["accept"] = kw.get("accept_possible")
         return {"created": 1, "updated": 0, "distributed": 1, "none": 0, "failed": 0}
 
@@ -2124,8 +2127,9 @@ def _stub_intel(
 
     monkeypatch.setattr(notion_intel, "apply_intel_schema", _apply_schema)
 
-    def _handoff(e):
+    def _handoff(e, config=None):
         seen["handoff"] += 1
+        seen["configs"].append(config)
         return tmp_path / "data" / "idb" / "cowork-handoff.md"
 
     monkeypatch.setattr("insta_save.destinations.biz_research_log.handoff.build_handoff", _handoff)
@@ -2142,6 +2146,26 @@ def test_intel_stage_without_apply_writes_nothing(monkeypatch, tmp_path, capsys)
     isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
     assert seen["fill"] == 1 and seen["apply"] == 0 and seen["setup"] == 0
     assert "Nothing has been written" in capsys.readouterr().out
+
+
+def test_intel_loads_its_config_once_and_hands_that_object_to_every_stage(monkeypatch, tmp_path):
+    import cli.isa as isa
+    from insta_save.destinations.biz_research_log import config as intel_config
+
+    sentinel = intel_config.IntelConfig(target="Sentinel")
+    loads = []
+
+    def load(*args, **kwargs):
+        loads.append(1)
+        return sentinel
+
+    monkeypatch.setattr(intel_config, "load_intel_config", load)
+    seen = _stub_intel(monkeypatch, tmp_path)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply", "--yes"]))
+    assert len(loads) == 2  # one per command, never per call
+    assert len(seen["configs"]) == 4  # prepare, fill, apply, handoff
+    assert all(config is sentinel for config in seen["configs"])
 
 
 def test_intel_stage_refuses_without_intel_db_id(monkeypatch, tmp_path):

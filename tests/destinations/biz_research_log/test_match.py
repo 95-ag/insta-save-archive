@@ -9,7 +9,7 @@ from insta_save.destinations.biz_research_log.match import (
 )
 
 
-def _row(page_id, name=None, handle=None, domain=None, brand_type=("Competitor",), isa_made=False):
+def _row(page_id, name=None, handle=None, domain=None, brand_type=("Rival",), isa_made=False):
     return IdbRow(
         page_id=page_id,
         name=name,
@@ -59,9 +59,9 @@ def test_two_saves_of_one_new_brand_share_the_new_key():
 
 
 def test_learning_only_rows_are_never_candidates():
-    rows = [_row("lesson", name="Lino how-to", handle="x", brand_type=("Learning",))]
-    assert match_brand("Brand", "x", None, rows, {}) == Match("new", None)
-    assert match_brand("Lino how-to", None, None, rows, {}) == Match("new", None)
+    rows = [_row("lesson", name="Lino how-to", handle="x", brand_type=("Lesson",))]
+    assert match_brand("Brand", "x", None, rows, {}, "Lesson") == Match("new", None)
+    assert match_brand("Lino how-to", None, None, rows, {}, "Lesson") == Match("new", None)
 
 
 def test_normalise_name_folds_accents():

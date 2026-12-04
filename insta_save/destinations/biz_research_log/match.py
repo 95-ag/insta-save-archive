@@ -109,8 +109,8 @@ def _row_keys(row: IdbRow) -> set[str]:
     return brand_keys(row.name, row.handle, row.domain)
 
 
-def _is_candidate(row: IdbRow) -> bool:
-    return row.brand_type != ("Learning",)
+def _is_candidate(row: IdbRow, lesson_value: str | None) -> bool:
+    return lesson_value is None or row.brand_type != (lesson_value,)
 
 
 def match_brand(
@@ -119,10 +119,12 @@ def match_brand(
     shop_url: str | None,
     rows: list[IdbRow],
     new_names: dict[str, str],
+    lesson_value: str | None = None,
 ) -> Match:
     """`new_names` maps each brand key to the temp key of a row this run will create; a
-    second save of that brand gets `Match("new", key)` so both land on one row."""
-    candidates = [row for row in rows if _is_candidate(row)]
+    second save of that brand gets `Match("new", key)` so both land on one row. A row whose type
+    is only `lesson_value` is a lesson, never a brand."""
+    candidates = [row for row in rows if _is_candidate(row, lesson_value)]
 
     wanted_handle = normalise_handle(handle)
     if wanted_handle:

@@ -21,7 +21,7 @@ from insta_save.adapters.notion import (
     _url,
 )
 from insta_save.config.env import validate_notion
-from insta_save.destinations.biz_research_log.cells import WRITABLE
+from insta_save.destinations.biz_research_log.config import IntelConfig, resolve
 from insta_save.destinations.biz_research_log.match import IdbRow, normalise_domain, normalise_handle
 from insta_save.destinations.shared import (
     _DISTRIBUTE_WRITE_ERRORS,
@@ -33,7 +33,6 @@ from insta_save.destinations.shared import (
 
 log = logging.getLogger(__name__)
 
-TARGET = "Intelligence Database"
 ARCHIVE_RELATION = "Intelligence"
 STATUS_OPTIONS = ("Imported", "Enriched", "Reviewed")
 _OPTION_TYPES = ("select", "multi_select")
@@ -137,9 +136,9 @@ def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
     }
 
 
-def property_payload(column: str, value) -> dict:
+def property_payload(column: str, value, config: IntelConfig | None = None) -> dict:
     """The Notion property body for one writable cell."""
-    column_type = WRITABLE[column]
+    column_type = resolve(config).columns[column]
     if column_type == "title":
         return _title(value)
     if column_type == "select":
@@ -178,11 +177,20 @@ def _instagram_links(blocks: list) -> set[str]:
     return links
 
 
-def _build_row(env, page: dict, title_name: str, relation_name: str | None, bot_id: str) -> IdbRow:
+def _type_values(prop: dict) -> tuple[str, ...]:
+    """The type column's values, whether it is a multi_select or a select."""
+    if prop.get("select"):
+        return (prop["select"]["name"],)
+    return tuple(o["name"] for o in prop.get("multi_select", []))
+
+
+def _build_row(
+    env, page: dict, title_name: str, relation_name: str | None, bot_id: str, config: IntelConfig
+) -> IdbRow:
     props = page.get("properties", {})
     filled = {
         column
-        for column, column_type in WRITABLE.items()
+        for column, column_type in config.columns.items()
         if column != "Name" and _is_filled(column_type, props.get(column, {}))
     }
     name = _plain(props.get(title_name, {}).get("title", [])) or None
@@ -192,9 +200,9 @@ def _build_row(env, page: dict, title_name: str, relation_name: str | None, bot_
     return IdbRow(
         page_id=page["id"],
         name=name,
-        handle=normalise_handle(props.get("Instagram URL", {}).get("url")),
-        domain=normalise_domain(props.get("Shop/Website", {}).get("url")),
-        brand_type=tuple(o["name"] for o in props.get("Brand Type", {}).get("multi_select", [])),
+        handle=normalise_handle(props.get(config.url_column, {}).get("url")),
+        domain=normalise_domain(props.get(config.website_column, {}).get("url")),
+        brand_type=_type_values(props.get(config.type_column, {})),
         research_status=(props.get("Research Status", {}).get("select") or {}).get("name"),
         filled=frozenset(filled),
         # A queried page's `created_by` carries only an id, never a type: ISA's rows are the ones
@@ -211,15 +219,16 @@ def _idb_schema(client: Client, env) -> tuple[str, dict, str | None]:
     return idb_ds, props, _relation_to(props, archive_ds)
 
 
-def read_idb(env) -> tuple[list[IdbRow], dict[str, set[str]]]:
+def read_idb(env, config: IntelConfig | None = None) -> tuple[list[IdbRow], dict[str, set[str]]]:
     """Every row, and the live option sets of the select columns ISA may write."""
+    config = resolve(config)
     _require_idb(env)
     client = Client(auth=env.notion_token)
     idb_ds, props, relation_name = _idb_schema(client, env)
     title_name, _ = _title_property(props)
     options = {
         column: {o["name"] for o in props[column][props[column]["type"]]["options"]}
-        for column, column_type in WRITABLE.items()
+        for column, column_type in config.columns.items()
         if column_type in _OPTION_TYPES and column in props
     }
     bot_id = client.users.me()["id"]
@@ -230,23 +239,25 @@ def read_idb(env) -> tuple[list[IdbRow], dict[str, set[str]]]:
             kwargs["start_cursor"] = cursor
         resp = client.data_sources.query(idb_ds, **kwargs)
         rows.extend(
-            _build_row(env, p, title_name, relation_name, bot_id) for p in resp.get("results", [])
+            _build_row(env, p, title_name, relation_name, bot_id, config)
+            for p in resp.get("results", [])
         )
         if not resp.get("has_more"):
             return rows, options
         cursor = resp.get("next_cursor")
 
 
-def read_idb_row(env, page_id: str) -> IdbRow:
+def read_idb_row(env, page_id: str, config: IntelConfig | None = None) -> IdbRow:
     """One row read live, for verifying a write. A Notion failure is a RuntimeError, so the
     apply loop can fail one save and go on."""
+    config = resolve(config)
     _require_idb(env)
     client = Client(auth=env.notion_token)
     try:
         _, props, relation_name = _idb_schema(client, env)
         title_name, _ = _title_property(props)
         page = client.pages.retrieve(page_id=page_id)
-        return _build_row(env, page, title_name, relation_name, client.users.me()["id"])
+        return _build_row(env, page, title_name, relation_name, client.users.me()["id"], config)
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(
             f"notion: failed to read Intelligence Database row {page_id}: {e}"
@@ -318,15 +329,16 @@ def write_intel_none(env, item_page_id: str, reason: str) -> None:
         raise RuntimeError(f"notion: failed to note {item_page_id}: {e}") from e
 
 
-def query_routed_intel(env) -> list[dict]:
+def query_routed_intel(env, config: IntelConfig | None = None) -> list[dict]:
     """Routed items bound for the IDB, with the notes, collections and rows each already holds."""
+    target = resolve(config).target
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)
     flt = {
         "and": [
             {"property": "status", "select": {"equals": "Routed"}},
-            {"property": "route_target", "select": {"equals": TARGET}},
+            {"property": "route_target", "select": {"equals": target}},
         ]
     }
     items, cursor = [], None

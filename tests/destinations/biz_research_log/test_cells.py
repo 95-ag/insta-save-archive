@@ -36,12 +36,12 @@ def test_parse_salvages_a_save_with_one_bad_field():
     obj = {
         "source_id": "a1",
         "kind": "brand",
-        "brands": [_brand(fields=[_field("Brand Type", ["Inspo"]), _field("Country", 5)])],
+        "brands": [_brand(fields=[_field("Category", ["Inspo"]), _field("Region", 5)])],
     }
     reply = parse_reply_line(obj, IDS)
     assert reply.kind == "brand"
-    assert [f.column for f in reply.entities[0].fields] == ["Brand Type"]
-    assert any("Country" in d for d in reply.dropped)
+    assert [f.column for f in reply.entities[0].fields] == ["Category"]
+    assert any("Region" in d for d in reply.dropped)
 
 
 def test_parse_drops_quick_notes_and_ideas_sparked():
@@ -86,27 +86,27 @@ def _brand_type(brand_type, steps, tags):
     obj = {
         "source_id": "a1",
         "kind": "brand",
-        "brands": [_brand(fields=[_field("Brand Type", brand_type)], process_steps=steps)],
+        "brands": [_brand(fields=[_field("Category", brand_type)], process_steps=steps)],
     }
     entity = parse_reply_line(obj, IDS, {"a1": tags}).entities[0]
-    return [f.value for f in entity.fields if f.column == "Brand Type"]
+    return [f.value for f in entity.fields if f.column == "Category"]
 
 
 def test_a_brand_tutorial_is_learning_with_no_stated_step():
-    assert _brand_type(["Inspo"], [], ["tutorial", "upcycled-fashion"]) == [["Inspo", "Learning"]]
-    assert _brand_type(["Inspo"], [], ["tips-hacks"]) == [["Inspo", "Learning"]]
+    assert _brand_type(["Inspo"], [], ["tutorial", "upcycled-fashion"]) == [["Inspo", "Lesson"]]
+    assert _brand_type(["Inspo"], [], ["tips-hacks"]) == [["Inspo", "Lesson"]]
 
 
 def test_a_brand_stating_three_steps_is_learning_unless_a_promo():
     steps = ["Carve the block", "Ink it", "Print"]
-    assert _brand_type(["Competitor"], steps, ["case-study"]) == [["Competitor", "Learning"]]
-    assert _brand_type(["Competitor"], steps, ["promo"]) == [["Competitor"]]
-    assert _brand_type(["Competitor"], steps[:2], ["case-study"]) == [["Competitor"]]
+    assert _brand_type(["Rival"], steps, ["case-study"]) == [["Rival", "Lesson"]]
+    assert _brand_type(["Rival"], steps, ["promo"]) == [["Rival"]]
+    assert _brand_type(["Rival"], steps[:2], ["case-study"]) == [["Rival"]]
 
 
 def test_the_models_learning_on_a_brand_is_ignored():
-    assert _brand_type(["Inspo", "Learning"], ["Carve"], ["case-study"]) == [["Inspo"]]
-    assert _brand_type(["Learning"], [], ["promo"]) == []
+    assert _brand_type(["Inspo", "Lesson"], ["Carve"], ["case-study"]) == [["Inspo"]]
+    assert _brand_type(["Lesson"], [], ["promo"]) == []
 
 
 def test_parse_reads_several_lessons():
@@ -123,7 +123,7 @@ def test_parse_reads_several_lessons():
     assert all(e.kind == "lesson" for e in reply.entities)
     assert reply.entities[0].steps == ("Carve", "Ink")
     assert any(
-        f.column == "Brand Type" and f.value == ["Learning"] for f in reply.entities[0].fields
+        f.column == "Category" and f.value == ["Lesson"] for f in reply.entities[0].fields
     )
 
 
@@ -134,31 +134,31 @@ def test_none_kind_keeps_its_reason():
 
 def test_unknown_option_is_dropped_and_reported():
     fields = (
-        FieldValue("Technique", ["Lino Block", "Embroidery"], "caption", "stated"),
+        FieldValue("Method", ["Lino Block", "Embroidery"], "caption", "stated"),
         FieldValue("City", "Jaipur", "caption", "stated"),
     )
-    kept, missing = validate_options(fields, {"Technique": {"Lino Block", "Sewn"}})
+    kept, missing = validate_options(fields, {"Method": {"Lino Block", "Sewn"}})
     assert [(f.column, f.value) for f in kept] == [
-        ("Technique", ["Lino Block"]),
+        ("Method", ["Lino Block"]),
         ("City", "Jaipur"),
     ]
-    assert missing == [("Technique", "Embroidery")]
+    assert missing == [("Method", "Embroidery")]
 
 
 def test_select_with_no_live_option_is_dropped():
-    fields = (FieldValue("Country", "Mars", "caption", "stated"),)
-    kept, missing = validate_options(fields, {"Country": {"India"}})
-    assert kept == () and missing == [("Country", "Mars")]
+    fields = (FieldValue("Region", "Mars", "caption", "stated"),)
+    kept, missing = validate_options(fields, {"Region": {"Narnia"}})
+    assert kept == () and missing == [("Region", "Mars")]
 
 
 def test_plan_cells_writes_only_empty_columns():
     fields = (
         FieldValue("City", "Jaipur", "caption", "stated"),
-        FieldValue("Country", "India", "caption", "stated"),
+        FieldValue("Region", "Narnia", "caption", "stated"),
     )
-    plan = plan_cells(_row(filled={"Country"}), fields)
+    plan = plan_cells(_row(filled={"Region"}), fields)
     assert list(plan.writes) == ["City"]
-    assert [f.column for f in plan.disagreements] == ["Country"]
+    assert [f.column for f in plan.disagreements] == ["Region"]
 
 
 def test_plan_cells_writes_everything_on_a_new_row():
@@ -167,24 +167,24 @@ def test_plan_cells_writes_everything_on_a_new_row():
 
 
 def test_plan_cells_adds_learning_to_a_filled_brand_type_on_an_isa_row():
-    fields = (FieldValue("Brand Type", ["Inspo", "Learning"], "summary", "inferred"),)
-    plan = plan_cells(_row(filled={"Brand Type"}, brand_type=("Inspo",), isa_made=True), fields)
-    assert plan.writes["Brand Type"].value == ["Inspo", "Learning"]
+    fields = (FieldValue("Category", ["Inspo", "Lesson"], "summary", "inferred"),)
+    plan = plan_cells(_row(filled={"Category"}, brand_type=("Inspo",), isa_made=True), fields)
+    assert plan.writes["Category"].value == ["Inspo", "Lesson"]
     assert plan.disagreements == []
 
 
 def test_plan_cells_never_adds_learning_to_the_owners_row():
-    fields = (FieldValue("Brand Type", ["Inspo", "Learning"], "summary", "inferred"),)
-    plan = plan_cells(_row(filled={"Brand Type"}, brand_type=("Inspo",)), fields)
-    assert "Brand Type" not in plan.writes
-    assert [f.value for f in plan.disagreements] == [["Learning"]]
+    fields = (FieldValue("Category", ["Inspo", "Lesson"], "summary", "inferred"),)
+    plan = plan_cells(_row(filled={"Category"}, brand_type=("Inspo",)), fields)
+    assert "Category" not in plan.writes
+    assert [f.value for f in plan.disagreements] == [["Lesson"]]
 
 
 def test_plan_cells_never_adds_competitor_to_a_filled_brand_type():
-    fields = (FieldValue("Brand Type", ["Competitor"], "caption", "default"),)
-    plan = plan_cells(_row(filled={"Brand Type"}, brand_type=("Inspo",)), fields)
-    assert "Brand Type" not in plan.writes
-    assert [f.value for f in plan.disagreements] == [["Competitor"]]
+    fields = (FieldValue("Category", ["Rival"], "caption", "default"),)
+    plan = plan_cells(_row(filled={"Category"}, brand_type=("Inspo",)), fields)
+    assert "Category" not in plan.writes
+    assert [f.value for f in plan.disagreements] == [["Rival"]]
 
 
 def test_research_status_never_lowers_reviewed():
@@ -227,17 +227,17 @@ def test_parse_entry_defaults_when_the_reply_has_none():
 
 
 def _country(brand_type, country=None):
-    fields = [_field("Brand Type", brand_type, source="summary", trust="default")]
+    fields = [_field("Category", brand_type, source="summary", trust="default")]
     if country:
-        fields.append(_field("Country", country))
+        fields.append(_field("Region", country))
     obj = {"source_id": "a1", "kind": "brand", "brands": [_brand(fields=fields)]}
     entity = parse_reply_line(obj, IDS).entities[0]
-    return [(f.value, f.source, f.trust) for f in entity.fields if f.column == "Country"]
+    return [(f.value, f.source, f.trust) for f in entity.fields if f.column == "Region"]
 
 
 def test_a_competitor_without_a_country_is_india_inferred():
-    assert _country(["Competitor"]) == [("India", "summary", "inferred")]
-    assert _country(["Competitor"], "US") == [("US", "caption", "stated")]
+    assert _country(["Rival"]) == [("Narnia", "summary", "inferred")]
+    assert _country(["Rival"], "US") == [("US", "caption", "stated")]
     assert _country(["Inspo"]) == []
 
 
@@ -245,7 +245,7 @@ def test_the_model_cannot_write_discovery_source():
     obj = {
         "source_id": "a1",
         "kind": "brand",
-        "brands": [_brand(fields=[_field("Discovery Source", ["Google"])])],
+        "brands": [_brand(fields=[_field("Source", ["Google"])])],
     }
     reply = parse_reply_line(obj, IDS)
     assert reply.entities[0].fields == ()
@@ -255,29 +255,29 @@ def _competitor_fields():
     obj = {
         "source_id": "a1",
         "kind": "brand",
-        "brands": [_brand(fields=[_field("Brand Type", ["Competitor"], trust="default")])],
+        "brands": [_brand(fields=[_field("Category", ["Rival"], trust="default")])],
     }
     fields = parse_reply_line(obj, IDS).entities[0].fields
-    kept, _ = validate_options(fields, {"Brand Type": {"Competitor"}, "Country": {"India"}})
+    kept, _ = validate_options(fields, {"Category": {"Rival"}, "Region": {"Narnia"}})
     return kept
 
 
 def test_a_derived_country_lands_on_a_new_row_or_a_competitor_row():
-    assert plan_cells(None, _competitor_fields()).writes["Country"].value == "India"
-    row = _row(filled={"Brand Type"}, brand_type=["Competitor", "Inspo"])
-    assert plan_cells(row, _competitor_fields()).writes["Country"].value == "India"
+    assert plan_cells(None, _competitor_fields()).writes["Region"].value == "Narnia"
+    row = _row(filled={"Category"}, brand_type=["Rival", "Inspo"])
+    assert plan_cells(row, _competitor_fields()).writes["Region"].value == "Narnia"
     empty = _row()
-    assert plan_cells(empty, _competitor_fields()).writes["Country"].value == "India"
+    assert plan_cells(empty, _competitor_fields()).writes["Region"].value == "Narnia"
 
 
 def test_a_derived_country_never_lands_on_a_user_row_that_is_not_a_competitor():
-    row = _row(filled={"Brand Type"}, brand_type=["Inspo"])
+    row = _row(filled={"Category"}, brand_type=["Inspo"])
     plan = plan_cells(row, _competitor_fields())
-    assert "Country" not in plan.writes
-    assert [f.column for f in plan.disagreements] == ["Brand Type"]
+    assert "Region" not in plan.writes
+    assert [f.column for f in plan.disagreements] == ["Category"]
 
 
 def test_a_stated_country_still_lands_on_a_non_competitor_row():
-    row = _row(filled={"Brand Type"}, brand_type=["Inspo"])
-    fields = (FieldValue("Country", "India", "caption", "stated"),)
-    assert plan_cells(row, fields).writes["Country"].value == "India"
+    row = _row(filled={"Category"}, brand_type=["Inspo"])
+    fields = (FieldValue("Region", "Narnia", "caption", "stated"),)
+    assert plan_cells(row, fields).writes["Region"].value == "Narnia"

@@ -41,45 +41,45 @@ def test_load_run_records_missing_dir_is_empty(tmp_path):
 
 
 def test_handoff_marks_a_cell_edited_since_isa():
-    records = [_record("p1", "Mime", "City", "Delhi"), _record("p1", "Mime", "Country", "India")]
-    live = {"p1": {"City": "Jaipur", "Country": "India"}}
+    records = [_record("p1", "Mime", "City", "Delhi"), _record("p1", "Mime", "Region", "Narnia")]
+    live = {"p1": {"City": "Jaipur", "Region": "Narnia"}}
     text = render_handoff(records, live, EMPTY_QUEUE, live_options={}, none_ids=set())
     assert "City · changed since ISA" in text
-    assert "Country · India · caption · stated" in text
+    assert "Region · Narnia · caption · stated" in text
     assert "Delhi" not in text
 
 
 def test_handoff_omits_cells_isa_never_wrote():
     records = [_record("p1", "Mime", "City", "Delhi")]
-    live = {"p1": {"City": "Delhi", "Quick Notes": "my note", "Country": "India"}}
+    live = {"p1": {"City": "Delhi", "Quick Notes": "my note", "Region": "Narnia"}}
     text = render_handoff(records, live, EMPTY_QUEUE, live_options={}, none_ids=set())
     assert "Quick Notes" not in text and "my note" not in text
-    assert "Country" not in text
+    assert "Region" not in text
 
 
 def test_queue_lists_competitors_before_inspo():
     records = [
-        _record("p1", "Aaa Inspo", "Brand Type", ["Inspo"]),
-        _record("p2", "Zzz Rival", "Brand Type", ["Competitor"], trust="default"),
+        _record("p1", "Aaa Inspo", "Category", ["Inspo"]),
+        _record("p2", "Zzz Rival", "Category", ["Rival"], trust="default"),
     ]
-    live = {"p1": {"Brand Type": ["Inspo"]}, "p2": {"Brand Type": ["Competitor"]}}
+    live = {"p1": {"Category": ["Inspo"]}, "p2": {"Category": ["Rival"]}}
     text = render_handoff(records, live, EMPTY_QUEUE, live_options={}, none_ids=set())
     shop = text.split("### Rows needing the shop pass")[1].split("###")[0]
     assert shop.index("Zzz Rival") < shop.index("Aaa Inspo")
-    defaults = text.split("### Competitor marks set by default")[1].split("###")[0]
+    defaults = text.split("### Rival marks set by default")[1].split("###")[0]
     assert "Zzz Rival" in defaults and "Aaa Inspo" not in defaults
 
 
 def test_handoff_lists_missing_options_disagreements_reviewed_and_none():
     queue = {
-        "missing_options": [{"source_id": "S1", "column": "Technique", "value": "Embroidery"}],
-        "disagreements": [{"source_id": "S2", "row": "Mime", "column": "Country", "value": "UK"}],
+        "missing_options": [{"source_id": "S1", "column": "Method", "value": "Embroidery"}],
+        "disagreements": [{"source_id": "S2", "row": "Mime", "column": "Region", "value": "UK"}],
         "on_reviewed": [{"source_id": "S3", "row": "Zorvex"}],
         "none": [{"source_id": "S4", "reason": "a meme"}],
     }
     text = render_handoff([], {}, queue, live_options={}, none_ids={"S4"})
-    assert "Technique · Embroidery · S1" in text
-    assert "Mime · Country · UK · S2" in text
+    assert "Method · Embroidery · S1" in text
+    assert "Mime · Region · UK · S2" in text
     assert "Zorvex · S3" in text
     assert "S4 · a meme" in text
 
@@ -90,16 +90,16 @@ def _shop_section(text):
 
 def test_shop_pass_skips_lesson_rows_and_rows_with_a_shop():
     records = [
-        _record("p1", "Rival", "Brand Type", ["Competitor"]),
-        _record("p2", "Paracord holder — tutorial", "Brand Type", ["Learning"]),
-        _record("p3", "Has Shop", "Brand Type", ["Inspo"]),
-        _record("p4", "Teaching Brand", "Brand Type", ["Inspo", "Learning"]),
+        _record("p1", "Rival", "Category", ["Rival"]),
+        _record("p2", "Paracord holder — tutorial", "Category", ["Lesson"]),
+        _record("p3", "Has Shop", "Category", ["Inspo"]),
+        _record("p4", "Teaching Brand", "Category", ["Inspo", "Lesson"]),
     ]
     live = {
-        "p1": {"Brand Type": ["Competitor"]},
-        "p2": {"Brand Type": ["Learning"]},
-        "p3": {"Brand Type": ["Inspo"], "Shop/Website": "hasshop.com"},
-        "p4": {"Brand Type": ["Inspo", "Learning"]},
+        "p1": {"Category": ["Rival"]},
+        "p2": {"Category": ["Lesson"]},
+        "p3": {"Category": ["Inspo"], "Website": "hasshop.com"},
+        "p4": {"Category": ["Inspo", "Lesson"]},
     }
     shop = _shop_section(
         render_handoff(records, live, EMPTY_QUEUE, live_options={}, none_ids=set())
@@ -113,33 +113,33 @@ def test_disagreements_the_live_cell_already_holds_are_dropped():
     live = {
         "p1": {
             "Name": "Mime",
-            "Saved Coz": ["Design Inspo", "Marketing"],
+            "Reason": ["Design Inspo", "Marketing"],
             "Instagram URL": "https://www.instagram.com/mime/?g=5",
-            "Shop/Website": "https://mime.com/?utm_source=ig",
-            "Country": "EU",
-            "Brand Type": ["Inspo"],
+            "Website": "https://mime.com/?utm_source=ig",
+            "Region": "EU",
+            "Category": ["Inspo"],
         }
     }
     queue = {
         **EMPTY_QUEUE,
         "disagreements": [
-            {"source_id": "S1", "row": "Mime", "column": "Saved Coz", "value": ["Marketing"]},
+            {"source_id": "S1", "row": "Mime", "column": "Reason", "value": ["Marketing"]},
             {
                 "source_id": "S2",
                 "row": "Mime",
                 "column": "Instagram URL",
                 "value": "https://www.instagram.com/mime",
             },
-            {"source_id": "S3", "row": "Mime", "column": "Shop/Website", "value": "www.mime.com"},
-            {"source_id": "S4", "row": "Mime", "column": "Country", "value": "India"},
-            {"source_id": "S5", "row": "Mime", "column": "Brand Type", "value": ["Competitor"]},
+            {"source_id": "S3", "row": "Mime", "column": "Website", "value": "www.mime.com"},
+            {"source_id": "S4", "row": "Mime", "column": "Region", "value": "Narnia"},
+            {"source_id": "S5", "row": "Mime", "column": "Category", "value": ["Rival"]},
         ],
     }
     text = render_handoff(records, live, queue, live_options={}, none_ids=set())
     section = text.split("### Values that disagree")[1].split("###")[0]
     assert "S1" not in section and "S2" not in section and "S3" not in section
-    assert "Mime · Country · India · S4" in section
-    assert "Mime · Brand Type · Competitor · S5" in section
+    assert "Mime · Region · Narnia · S4" in section
+    assert "Mime · Category · Rival · S5" in section
 
 
 def test_empty_sections_say_none():
@@ -147,24 +147,24 @@ def test_empty_sections_say_none():
     assert text.count("none") >= 5
 
 
-def test_live_values_from_pages_reads_each_type():
+def test_live_values_from_pages_reads_each_type(leads):
     page = {
         "id": "p1",
         "properties": {
             "Name": {"type": "title", "title": [{"plain_text": "Mime"}]},
             "City": {"type": "rich_text", "rich_text": [{"plain_text": "Delhi"}]},
-            "Country": {"type": "select", "select": {"name": "India"}},
-            "Brand Type": {"type": "multi_select", "multi_select": [{"name": "Inspo"}]},
+            "Region": {"type": "select", "select": {"name": "Narnia"}},
+            "Category": {"type": "multi_select", "multi_select": [{"name": "Inspo"}]},
             "Instagram URL": {"type": "url", "url": "https://instagram.com/mime"},
-            "Shop/Website": {"type": "url", "url": None},
+            "Website": {"type": "url", "url": None},
         },
     }
-    values = live_values_from_pages([page], "Name")
+    values = live_values_from_pages([page], "Name", leads)
     assert values["p1"] == {
         "Name": "Mime",
         "City": "Delhi",
-        "Country": "India",
-        "Brand Type": ["Inspo"],
+        "Region": "Narnia",
+        "Category": ["Inspo"],
         "Instagram URL": "https://instagram.com/mime",
     }
 
@@ -193,7 +193,7 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
                 **EMPTY_QUEUE,
                 "none": [{"source_id": "S1", "reason": "a"}, {"source_id": "S2", "reason": "b"}],
                 "missing_options": [
-                    {"source_id": "S1", "column": "Technique", "value": "Embroidery"}
+                    {"source_id": "S1", "column": "Method", "value": "Embroidery"}
                 ],
             }
         ),
@@ -201,11 +201,11 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
     )
     monkeypatch.setattr(
         "insta_save.destinations.biz_research_log.handoff.read_live_values",
-        lambda e: ({"p1": {"City": "Delhi"}}, {"Technique": {"Embroidery"}}),
+        lambda e, config=None: ({"p1": {"City": "Delhi"}}, {"Method": {"Embroidery"}}),
     )
     monkeypatch.setattr(
         "insta_save.destinations.biz_research_log.handoff.idb.query_routed_intel",
-        lambda e: [
+        lambda e, config=None: [
             {"source_id": "S2", "distribute_notes": "intel: none — b"},
             {"source_id": "S9", "distribute_notes": None},
         ],
@@ -221,7 +221,7 @@ def test_load_queue_merges_every_run_without_repeats(tmp_path):
     second = {
         **EMPTY_QUEUE,
         "none": [{"source_id": "S1", "reason": "a meme"}],
-        "missing_options": [{"source_id": "S2", "column": "Technique", "value": "Embroidery"}],
+        "missing_options": [{"source_id": "S2", "column": "Method", "value": "Embroidery"}],
     }
     (tmp_path / "a.json").write_text(json.dumps(first), encoding="utf-8")
     (tmp_path / "b.json").write_text(json.dumps(second), encoding="utf-8")
@@ -242,23 +242,23 @@ def test_a_missing_option_now_live_is_dropped():
     queue = {
         **EMPTY_QUEUE,
         "missing_options": [
-            {"source_id": "S1", "column": "Technique", "value": "Embroidery"},
-            {"source_id": "S2", "column": "Technique", "value": "Quilting"},
+            {"source_id": "S1", "column": "Method", "value": "Embroidery"},
+            {"source_id": "S2", "column": "Method", "value": "Quilting"},
         ],
     }
-    text = render_handoff([], {}, queue, live_options={"Technique": {"Embroidery"}}, none_ids=set())
+    text = render_handoff([], {}, queue, live_options={"Method": {"Embroidery"}}, none_ids=set())
     section = _between(text, "### Options the IDB lacks")
     assert "Quilting · S2" in section and "Embroidery" not in section
 
 
 def test_a_default_competitor_mark_the_user_changed_is_dropped():
     records = [
-        _record("p1", "Still Rival", "Brand Type", ["Competitor"], trust="default"),
-        _record("p2", "Now Inspo", "Brand Type", ["Competitor"], trust="default"),
+        _record("p1", "Still Rival", "Category", ["Rival"], trust="default"),
+        _record("p2", "Now Inspo", "Category", ["Rival"], trust="default"),
     ]
-    live = {"p1": {"Brand Type": ["Competitor"]}, "p2": {"Brand Type": ["Inspo"]}}
+    live = {"p1": {"Category": ["Rival"]}, "p2": {"Category": ["Inspo"]}}
     text = render_handoff(records, live, EMPTY_QUEUE, live_options={}, none_ids=set())
-    section = _between(text, "### Competitor marks set by default")
+    section = _between(text, "### Rival marks set by default")
     assert "Still Rival" in section and "Now Inspo" not in section
 
 
@@ -280,10 +280,10 @@ def test_on_reviewed_shows_only_the_latest_apply(tmp_path):
     assert load_queue(tmp_path)["on_reviewed"] == [{"source_id": "S2", "row": "New"}]
 
 
-def test_live_options_reads_select_and_multi_select_option_sets():
+def test_live_options_reads_select_and_multi_select_option_sets(leads):
     props = {
-        "Country": {"type": "select", "select": {"options": [{"name": "India"}]}},
-        "Technique": {"type": "multi_select", "multi_select": {"options": [{"name": "Lino"}]}},
+        "Region": {"type": "select", "select": {"options": [{"name": "Narnia"}]}},
+        "Method": {"type": "multi_select", "multi_select": {"options": [{"name": "Lino"}]}},
         "City": {"type": "rich_text", "rich_text": {}},
     }
-    assert live_options(props) == {"Country": {"India"}, "Technique": {"Lino"}}
+    assert live_options(props, leads) == {"Region": {"Narnia"}, "Method": {"Lino"}}

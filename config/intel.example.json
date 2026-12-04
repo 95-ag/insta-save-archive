@@ -1,0 +1,22 @@
+{
+  "target": "Biz Research Log",
+  "business": "one line on what your business makes or sells, so the model can judge what is relevant",
+  "columns": {
+    "Name": "title",
+    "Kind": "select",
+    "Sells": "rich_text",
+    "Price": "rich_text",
+    "Saved because": "multi_select",
+    "Instagram URL": "url",
+    "Website": "url",
+    "Research Status": "select"
+  },
+  "kind_column": "Kind",
+  "type_column": "Kind",
+  "website_column": "Website",
+  "url_column": "Instagram URL",
+  "constant_cells": {},
+  "derived_cells": [],
+  "teach_rule": null,
+  "priority_values": []
+}

@@ -6,14 +6,16 @@ import pytest
 
 from insta_save.destinations.biz_research_log.match import IdbRow, normalise_domain, normalise_handle
 from insta_save.destinations.biz_research_log import stage as intel
+from insta_save.destinations.biz_research_log.cells import FieldValue
+from insta_save.destinations.biz_research_log.config import IntelConfig
 
 LINK_A = "https://www.instagram.com/reel/AAA/"
 LINK_B = "https://www.instagram.com/reel/BBB/"
 OPTIONS = {
-    "Brand Type": {"Competitor", "Inspo", "Learning", "Supplier"},
-    "Country": {"India", "US"},
-    "Technique": {"Lino Block", "Sewn"},
-    "Discovery Source": {"IG Reels", "Pinterest"},
+    "Category": {"Rival", "Inspo", "Lesson", "Vendor"},
+    "Region": {"Narnia", "US"},
+    "Method": {"Lino Block", "Sewn"},
+    "Source": {"Feed", "Pinterest"},
 }
 
 
@@ -30,9 +32,7 @@ def env(tmp_path):
 
 
 class FakeIdb:
-    """An in-memory Intelligence Database standing in for the adapter module."""
-
-    TARGET = "Intelligence Database"
+    """An in-memory research database standing in for the adapter module."""
 
     def __init__(self):
         self.rows = {}  # page_id -> {"name", "cells", "links", "isa_made", "status"}
@@ -64,24 +64,24 @@ class FakeIdb:
             page_id=page_id,
             name=row["name"],
             handle=normalise_handle(cells.get("Instagram URL")),
-            domain=normalise_domain(cells.get("Shop/Website")),
-            brand_type=tuple(cells.get("Brand Type", [])),
+            domain=normalise_domain(cells.get("Website")),
+            brand_type=tuple(cells.get("Category", [])),
             research_status=row["status"],
             filled=frozenset(filled),
             isa_made=row["isa_made"],
             body_links=frozenset(set() if self.verify_blind else row["links"]),
         )
 
-    def read_idb(self, env):
+    def read_idb(self, env, config=None):
         return [self._idb_row(p) for p in self.rows], OPTIONS
 
-    def read_idb_row(self, env, page_id):
+    def read_idb_row(self, env, page_id, config=None):
         return self._idb_row(page_id)
 
-    def query_routed_intel(self, env):
+    def query_routed_intel(self, env, config=None):
         return [dict(i, intel=list(self.relations.get(i["page_id"], []))) for i in self.items]
 
-    def property_payload(self, column, value):
+    def property_payload(self, column, value, config=None):
         return {"column": column, "value": value}
 
     def create_idb_row(self, env, *, properties, children):
@@ -287,14 +287,14 @@ def test_fill_leaves_a_reply_with_no_usable_entity_unanswered(env, idb):
 
 
 def test_fill_preview_lists_possible_matches_and_missing_options(env, idb):
-    idb.add_row("ZORVEX®", cells={"Brand Type": ["Inspo"]})
+    idb.add_row("ZORVEX®", cells={"Category": ["Inspo"]})
     idb.items = [_item("A", LINK_A)]
     intel.prepare(env)
-    reply = json.dumps(_brand_reply("A", "Zorvex", fields=[_field("Technique", ["Embroidery"])]))
+    reply = json.dumps(_brand_reply("A", "Zorvex", fields=[_field("Method", ["Embroidery"])]))
     intel.fill(env, model="m", template=_template(), call=lambda p, m: reply, sleep=lambda s: None)
     preview = json.loads((intel.staging_dir(env) / "preview.json").read_text())
     assert [p["source_id"] for p in preview["possible"]] == ["A"]
-    assert ["Technique", "Embroidery"] in preview["missing_options"]
+    assert ["Method", "Embroidery"] in preview["missing_options"]
 
 
 def test_fill_preview_puts_two_spellings_of_one_handle_on_one_new_row(env, idb):
@@ -320,8 +320,8 @@ def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
         "Kalinto",
         cells={
             "Instagram URL": "https://www.instagram.com/kalinto/",
-            "Country": "India",
-            "Brand Type": ["Inspo"],
+            "Region": "Narnia",
+            "Category": ["Inspo"],
         },
         status=None,
     )
@@ -330,16 +330,16 @@ def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
         "Kalinto",
         handle="@kalinto",
         fields=[
-            _field("Country", "US"),
-            _field("Brand Type", ["Competitor"]),
-            _field("Technique", ["Lino Block"]),
+            _field("Region", "US"),
+            _field("Category", ["Rival"]),
+            _field("Method", ["Lino Block"]),
         ],
     )
     _stage(env, idb, [reply], [_item("A", LINK_A)])
     counts = _apply(env)
     cells = idb.rows[row]["cells"]
-    assert cells["Country"] == "India" and cells["Brand Type"] == ["Inspo"]
-    assert cells["Technique"] == ["Lino Block"]
+    assert cells["Region"] == "Narnia" and cells["Category"] == ["Inspo"]
+    assert cells["Method"] == ["Lino Block"]
     assert counts["updated"] == 1 and counts["distributed"] == 1 and counts["created"] == 0
     assert idb.rows[row]["status"] == "Imported"
 
@@ -398,7 +398,7 @@ def test_apply_two_lessons_are_distributed_when_both_land(env, idb):
     _stage(env, idb, [reply], [_item("A", LINK_A)])
     counts = _apply(env)
     assert counts["created"] == 2 and counts["distributed"] == 1
-    assert all("Learning" in r["cells"]["Brand Type"] for r in idb.rows.values())
+    assert all("Lesson" in r["cells"]["Category"] for r in idb.rows.values())
 
 
 def test_apply_kind_none_stays_routed_with_note(env, idb):
@@ -410,14 +410,14 @@ def test_apply_kind_none_stays_routed_with_note(env, idb):
 
 
 def test_apply_possible_match_creates_new_by_default(env, idb):
-    idb.add_row("ZORVEX®", cells={"Brand Type": ["Inspo"]})
+    idb.add_row("ZORVEX®", cells={"Category": ["Inspo"]})
     _stage(env, idb, [_brand_reply("A", "Zorvex")], [_item("A", LINK_A)])
     counts = _apply(env)
     assert counts["created"] == 1 and counts["updated"] == 0
 
 
 def test_apply_possible_match_merges_when_accepted(env, idb):
-    pop = idb.add_row("ZORVEX®", cells={"Brand Type": ["Inspo"]})
+    pop = idb.add_row("ZORVEX®", cells={"Category": ["Inspo"]})
     _stage(env, idb, [_brand_reply("A", "Zorvex")], [_item("A", LINK_A)])
     counts = _apply(env, accept_possible={"A"})
     assert counts["created"] == 0 and counts["updated"] == 1 and LINK_A in idb.rows[pop]["links"]
@@ -425,16 +425,16 @@ def test_apply_possible_match_merges_when_accepted(env, idb):
 
 def test_apply_appends_run_record_per_written_value(env, idb):
     reply = _brand_reply(
-        "A", "New Label", fields=[_field("Country", "India"), _field("Technique", ["Sewn"])]
+        "A", "New Label", fields=[_field("Region", "Narnia"), _field("Method", ["Sewn"])]
     )
     _stage(env, idb, [reply], [_item("A", LINK_A)])
     _apply(env)
     [run_file] = list((Path(env.data_dir) / "idb" / "runs").glob("*.jsonl"))
     records = [json.loads(line) for line in run_file.read_text().splitlines()]
     assert {(r["column"], r["source"], r["trust"]) for r in records} == {
-        ("Country", "caption", "stated"),
-        ("Technique", "caption", "stated"),
-        ("Discovery Source", "title", "stated"),
+        ("Region", "caption", "stated"),
+        ("Method", "caption", "stated"),
+        ("Source", "title", "stated"),
     }
     assert {r["row_name"] for r in records} == {"New Label"} and all(
         r["written_at"] for r in records
@@ -442,12 +442,12 @@ def test_apply_appends_run_record_per_written_value(env, idb):
 
 
 def test_apply_adds_learning_to_a_filled_brand_type_only_on_an_isa_row(env, idb):
-    cells = {"Instagram URL": "https://www.instagram.com/tamsu/", "Brand Type": ["Inspo"]}
+    cells = {"Instagram URL": "https://www.instagram.com/tamsu/", "Category": ["Inspo"]}
     made = idb.add_row("tamsu", cells=dict(cells), isa_made=True)
     reply = _brand_reply("A", "Tamsu Weaves", handle="tamsu")
     _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
     _apply(env)
-    assert idb.rows[made]["cells"]["Brand Type"] == ["Inspo", "Learning"]
+    assert idb.rows[made]["cells"]["Category"] == ["Inspo", "Lesson"]
 
 
 def test_apply_sets_discovery_source_only_on_a_row_it_creates(env, idb):
@@ -456,17 +456,17 @@ def test_apply_sets_discovery_source_only_on_a_row_it_creates(env, idb):
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
     _apply(env)
     [made] = [row for page_id, row in idb.rows.items() if page_id != user]
-    assert made["cells"]["Discovery Source"] == ["IG Reels"]
-    assert "Discovery Source" not in idb.rows[user]["cells"]
+    assert made["cells"]["Source"] == ["Feed"]
+    assert "Source" not in idb.rows[user]["cells"]
 
 
 def test_apply_never_adds_learning_to_the_owners_row(env, idb):
-    cells = {"Instagram URL": "https://www.instagram.com/tamsu/", "Brand Type": ["Inspo"]}
+    cells = {"Instagram URL": "https://www.instagram.com/tamsu/", "Category": ["Inspo"]}
     user = idb.add_row("Tamsu Weaves", cells=cells, isa_made=False)
     reply = _brand_reply("A", "Tamsu Weaves", handle="tamsu", steps=["Carve.", "Print."])
     _stage(env, idb, [reply], [_item("A", LINK_A, tags=["tutorial"])])
     _apply(env)
-    assert idb.rows[user]["cells"]["Brand Type"] == ["Inspo"]
+    assert idb.rows[user]["cells"]["Category"] == ["Inspo"]
 
 
 def test_apply_titles_a_new_brand_row_by_its_handle(env, idb):
@@ -642,9 +642,7 @@ def test_apply_reuses_a_holder_the_model_now_names_differently(env, idb):
 
 
 def test_apply_reuses_the_one_learning_holder_for_a_renamed_lesson(env, idb):
-    holder = idb.add_row(
-        "Block printing — basics", cells={"Brand Type": ["Learning"]}, links={LINK_A}
-    )
+    holder = idb.add_row("Block printing — basics", cells={"Category": ["Lesson"]}, links={LINK_A})
     reply = {
         "source_id": "A",
         "kind": "lesson",
@@ -689,26 +687,26 @@ def test_apply_writes_the_queue_even_when_a_save_raises(env, idb, monkeypatch):
 
 @pytest.mark.parametrize("live", [None, {"Pinterest"}], ids=["column absent", "option absent"])
 def test_apply_drops_discovery_source_when_the_idb_lacks_it(env, idb, monkeypatch, live):
-    options = {c: v for c, v in OPTIONS.items() if c != "Discovery Source"}
+    options = {c: v for c, v in OPTIONS.items() if c != "Source"}
     if live is not None:
-        options["Discovery Source"] = live
+        options["Source"] = live
     monkeypatch.setattr(
-        idb, "read_idb", lambda env_: ([idb._idb_row(p) for p in idb.rows], options)
+        idb, "read_idb", lambda env_, config=None: ([idb._idb_row(p) for p in idb.rows], options)
     )
     _stage(env, idb, [_brand_reply("A", "New Label")], [_item("A", LINK_A)])
     counts = _apply(env)
     assert counts["created"] == 1 and counts["distributed"] == 1
     [row] = idb.rows.values()
-    assert "Discovery Source" not in row["cells"]
+    assert "Source" not in row["cells"]
     [queue_file] = (Path(env.data_dir) / "idb" / "queue").glob("*.json")
     missing = json.loads(queue_file.read_text(encoding="utf-8"))["missing_options"]
-    assert {"source_id": "A", "column": "Discovery Source", "value": "IG Reels"} in missing
+    assert {"source_id": "A", "column": "Source", "value": "Feed"} in missing
 
 
 def test_fill_preview_reports_a_missing_discovery_option_for_a_new_row(env, idb, monkeypatch):
-    options = {c: v for c, v in OPTIONS.items() if c != "Discovery Source"}
+    options = {c: v for c, v in OPTIONS.items() if c != "Source"}
     monkeypatch.setattr(
-        idb, "read_idb", lambda env_: ([idb._idb_row(p) for p in idb.rows], options)
+        idb, "read_idb", lambda env_, config=None: ([idb._idb_row(p) for p in idb.rows], options)
     )
     idb.items = [_item("A", LINK_A)]
     intel.prepare(env)
@@ -721,7 +719,7 @@ def test_fill_preview_reports_a_missing_discovery_option_for_a_new_row(env, idb,
         sleep=lambda s: None,
     )
     preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
-    assert ["Discovery Source", "IG Reels"] in preview["missing_options"]
+    assert ["Source", "Feed"] in preview["missing_options"]
 
 
 @pytest.mark.parametrize("items", [[_item("A", LINK_A)], []], ids=["staged", "nothing staged"])
@@ -750,7 +748,7 @@ def test_apply_a_failed_reread_after_the_relation_still_counts_the_save(env, idb
             armed.append(True)
         return real_relate(env_, item_page_id, row_ids)
 
-    def read(env_, page_id):
+    def read(env_, page_id, config=None):
         if armed:
             armed.clear()
             raise RuntimeError("notion: failed to read")
@@ -774,7 +772,7 @@ def test_apply_a_failed_reread_after_a_row_write_fails_only_that_save(env, idb, 
     real_read = idb.read_idb_row
     calls = []
 
-    def read(env_, page_id):
+    def read(env_, page_id, config=None):
         calls.append(page_id)
         if len(calls) == 2:  # the first is _write_entity's verify, the second apply's re-read
             raise RuntimeError("notion: failed to read")
@@ -799,7 +797,7 @@ def test_apply_a_failed_read_never_creates_a_second_row_for_the_same_brand(
     real_read = idb.read_idb_row
     calls = []
 
-    def read(env_, page_id):
+    def read(env_, page_id, config=None):
         calls.append(page_id)
         if len(calls) == failing_call:
             raise RuntimeError("notion: failed to read")
@@ -816,3 +814,17 @@ def test_apply_a_failed_read_never_creates_a_second_row_for_the_same_brand(
     assert len(idb.rows) == 1
     assert counts["created"] == 1 and counts["updated"] == 1
     assert counts["failed"] == 1 and idb.notion.distributed == ["pg-B"]
+
+
+def _live(brand_type):
+    return IdbRow(
+        "r", "Acme", None, None, brand_type, None, frozenset({"Name"}), True, frozenset({"l"})
+    )
+
+
+def test_a_select_type_column_written_as_text_verifies_against_the_live_value():
+    config = IntelConfig(kind_column=None)
+    writes = {"Kind": FieldValue("Kind", "Rival", "caption", "stated")}
+    assert intel._verified(_live(("Rival",)), "l", writes, config)
+    assert not intel._verified(_live(()), "l", writes, config)
+    assert not intel._verified(_live(("Peer",)), "l", writes, config)

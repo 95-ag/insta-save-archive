@@ -542,6 +542,7 @@ def _print_intel_preview(staging: Path) -> None:
 def dispatch_intel(args) -> None:
     from insta_save.destinations.biz_research_log import notion as notion_intel
     from insta_save.helpers.observability import flush_logs
+    from insta_save.destinations.biz_research_log.config import load_intel_config
     from insta_save.destinations.biz_research_log.handoff import build_handoff
     from insta_save.destinations.biz_research_log import stage as intel
 
@@ -553,6 +554,7 @@ def dispatch_intel(args) -> None:
         )
     ensure_schema(env)
     run_cfg = _guard(_load_run)
+    intel_cfg = _guard(load_intel_config)
     log_path = setup_logging("intel")
     print(f"Logging to {_rel(log_path)}")
     try:
@@ -594,7 +596,10 @@ def dispatch_intel(args) -> None:
                 return
             version = f"{run_cfg.intel.model}/{env.intel_version}"
             counts = intel.apply(
-                env, version=version, accept_possible=_split_ids(args.accept_possible) or set()
+                env,
+                version=version,
+                accept_possible=_split_ids(args.accept_possible) or set(),
+                config=intel_cfg,
             )
             print(
                 f"Intel: {counts['created']} row(s) created, {counts['updated']} updated, "
@@ -606,10 +611,10 @@ def dispatch_intel(args) -> None:
                     f"  ⚠ {counts['failed']} save(s) failed and stay Routed — see the log, "
                     f"then re-run: isa run --stage intel --apply"
                 )
-            print(f"Handoff for Cowork: {_rel(build_handoff(env))}")
+            print(f"Handoff for Cowork: {_rel(build_handoff(env, intel_cfg))}")
             return
 
-        counts = intel.prepare(env, only=_split_ids(args.source_id))
+        counts = intel.prepare(env, only=_split_ids(args.source_id), config=intel_cfg)
         if counts["staged"] == 0:
             print(
                 f"Nothing left to file ({counts['done']} already done, "
@@ -620,6 +625,7 @@ def dispatch_intel(args) -> None:
             env,
             model=run_cfg.intel.model,
             template=load_prompt("intel_v1.3.txt"),
+            config=intel_cfg,
         )
         d = intel.staging_dir(env)
         print(

@@ -21,14 +21,15 @@ from insta_save.backends.base import parse_results_jsonl
 from insta_save.helpers.model_call import call_checked
 from insta_save.destinations.biz_research_log.blocks import FROM_SAVES, from_saves_heading, save_entry
 from insta_save.destinations.biz_research_log.cells import (
-    DISCOVERY,
     Entity,
     SaveReply,
+    constant_fields,
     parse_reply_line,
     plan_cells,
     research_status_write,
     validate_options,
 )
+from insta_save.destinations.biz_research_log.config import IntelConfig, resolve
 from insta_save.destinations.biz_research_log.match import (
     IdbRow,
     brand_keys,
@@ -39,7 +40,6 @@ from insta_save.destinations.biz_research_log.match import (
 
 log = logging.getLogger(__name__)
 
-TARGET = idb.TARGET
 NONE_NOTE = "intel: none"
 _REVIEWED = ("Enriched", "Reviewed")
 _SUMMARY_LABEL = "summary (English distillation of this post, by an earlier stage):"
@@ -79,18 +79,19 @@ def _row_from_json(data: dict) -> IdbRow:
     )
 
 
-def prepare(env, *, only: set[str] | None = None) -> dict:
+def prepare(env, *, only: set[str] | None = None, config: IntelConfig | None = None) -> dict:
     """Resolve each routed save to done, or stage it for the model.
 
     Only a save already related to a row that holds its link is done: apply relates a row after
     reading it back, so the relation is the proof. A link on an unrelated row is an interrupted
     apply, and it is staged so apply can re-verify that row instead of trusting it."""
+    config = resolve(config)
     _clear_staging(env)
-    rows, options = idb.read_idb(env)
+    rows, options = idb.read_idb(env, config)
     rows_by_id = {row.page_id: row for row in rows}
     counts = {"staged": 0, "done": 0, "skipped_none": 0}
     staged = []
-    for item in idb.query_routed_intel(env):
+    for item in idb.query_routed_intel(env, config):
         if only is not None and item["source_id"] not in only:
             continue
         if (item["distribute_notes"] or "").startswith(NONE_NOTE):
@@ -153,11 +154,19 @@ def _usable(reply: SaveReply | None) -> bool:
     return reply is not None and (reply.kind == "none" or bool(reply.entities))
 
 
-def _resolve(source_id, entity: Entity, rows, new_names, accept_possible) -> tuple[str, str | None]:
+def _lesson_value(config: IntelConfig) -> str | None:
+    return config.teach_rule.value if config.teach_rule else None
+
+
+def _resolve(
+    source_id, entity: Entity, rows, new_names, accept_possible, config: IntelConfig
+) -> tuple[str, str | None]:
     """("row", page_id), or ("new", key) where key names a row this run already made."""
     if entity.kind == "lesson":
         return "new", None
-    match = match_brand(entity.name, entity.handle, entity.shop_url, rows, new_names)
+    match = match_brand(
+        entity.name, entity.handle, entity.shop_url, rows, new_names, _lesson_value(config)
+    )
     if match.kind == "row":
         return "row", match.page_id
     if match.kind == "possible" and source_id in accept_possible:
@@ -173,13 +182,13 @@ def _register(new_names: dict[str, str], entity: Entity, key: str, *, replace=Tr
             new_names[brand_key] = key
 
 
-def _discovery(options) -> tuple[tuple, list[tuple[str, str]]]:
-    """Discovery Source for a row ISA creates — checked against the live options like any cell,
-    so an IDB without the column or the option gets no write and the gap is reported."""
-    return validate_options((DISCOVERY,), options)
+def _constants(options, config: IntelConfig) -> tuple[tuple, list[tuple[str, str]]]:
+    """The constant cells for a row ISA creates — checked against the live options like any cell,
+    so a database without the column or the option gets no write and the gap is reported."""
+    return validate_options(constant_fields(config), options, config)
 
 
-def _preview(rows, options, replies: list[SaveReply]) -> dict:
+def _preview(rows, options, replies: list[SaveReply], config: IntelConfig) -> dict:
     rows_by_id = {row.page_id: row for row in rows}
     out = {
         "new_brand": [],
@@ -196,29 +205,36 @@ def _preview(rows, options, replies: list[SaveReply]) -> dict:
             out["none"].append({"source_id": reply.source_id, "reason": reply.reason})
             continue
         for entity in reply.entities:
-            kept, missing = validate_options(entity.fields, options)
+            kept, missing = validate_options(entity.fields, options, config)
             out["missing_options"].update(missing)
             row = None
             if entity.kind == "lesson":
                 out["lessons"].append({"source_id": reply.source_id, "title": entity.name})
-                out["missing_options"].update(_discovery(options)[1])
+                out["missing_options"].update(_constants(options, config)[1])
             else:
-                match = match_brand(entity.name, entity.handle, entity.shop_url, rows, new_names)
+                match = match_brand(
+                    entity.name,
+                    entity.handle,
+                    entity.shop_url,
+                    rows,
+                    new_names,
+                    _lesson_value(config),
+                )
                 entry = {"source_id": reply.source_id, "name": entity.name}
                 if match.kind == "row":
                     row = rows_by_id[match.page_id]
                     out["matched"].append({**entry, "row": row.name})
                 elif match.kind == "possible":
                     out["possible"].append({**entry, "row": rows_by_id[match.page_id].name})
-                    out["missing_options"].update(_discovery(options)[1])
+                    out["missing_options"].update(_constants(options, config)[1])
                     _register(new_names, entity, f"new:{len(new_names)}", replace=False)
                 else:
                     out["new_brand"].append({**entry, "merged": match.page_id is not None})
                     if match.page_id is None:
-                        out["missing_options"].update(_discovery(options)[1])
+                        out["missing_options"].update(_constants(options, config)[1])
                         _register(new_names, entity, f"new:{len(new_names)}")
             if row is not None:
-                for field in plan_cells(row, kept).disagreements:
+                for field in plan_cells(row, kept, config).disagreements:
                     out["disagreements"].append(
                         {
                             "source_id": reply.source_id,
@@ -231,9 +247,19 @@ def _preview(rows, options, replies: list[SaveReply]) -> dict:
     return out
 
 
-def fill(env, *, model, template, call=None, sleep=time.sleep, chunk_size=8) -> dict:
+def fill(
+    env,
+    *,
+    model,
+    template,
+    call=None,
+    sleep=time.sleep,
+    chunk_size=8,
+    config: IntelConfig | None = None,
+) -> dict:
     """One checked model call per chunk. Stages the raw reply objects and a preview; writes nothing
     to the IDB."""
+    config = resolve(config)
     call = call or claude_p.consolidate
     d = staging_dir(env)
     batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
@@ -252,7 +278,7 @@ def fill(env, *, model, template, call=None, sleep=time.sleep, chunk_size=8) -> 
             objects, bad = parse_results_jsonl(reply)
             for raw in bad:
                 log.warning("intel.fill: unparseable reply line: %s", raw[:160])
-            usable = [(obj, parse_reply_line(obj, known, tags)) for obj in objects]
+            usable = [(obj, parse_reply_line(obj, known, tags, config)) for obj in objects]
             usable = [(obj, reply_) for obj, reply_ in usable if _usable(reply_)]
             if not usable:
                 raise ValueError("the reply holds no usable save")
@@ -284,7 +310,7 @@ def fill(env, *, model, template, call=None, sleep=time.sleep, chunk_size=8) -> 
         json.dumps(raw_objects, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     (d / "preview.json").write_text(
-        json.dumps(_preview(rows, options, parsed), ensure_ascii=False, indent=2),
+        json.dumps(_preview(rows, options, parsed, config), ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     kinds = [reply.kind for reply in parsed]
@@ -316,37 +342,45 @@ def _append_brand_body(env, row_id: str, bullet: dict) -> None:
         idb.append_idb_body(env, row_id, [bullet], after=last_anchor)
 
 
-def _cell_properties(plan, status) -> dict:
-    props = {column: idb.property_payload(column, f.value) for column, f in plan.writes.items()}
+def _cell_properties(plan, status, config: IntelConfig | None = None) -> dict:
+    config = resolve(config)
+    props = {
+        column: idb.property_payload(column, f.value, config) for column, f in plan.writes.items()
+    }
     if status:
-        props["Research Status"] = idb.property_payload("Research Status", status)
+        props["Research Status"] = idb.property_payload("Research Status", status, config)
     return props
 
 
-def _verified(live: IdbRow, link: str, writes: dict) -> bool:
+def _verified(live: IdbRow, link: str, writes: dict, config: IntelConfig) -> bool:
     if link not in live.body_links:
         return False
     for column, field in writes.items():
-        if column == "Brand Type":
-            if not set(field.value) <= set(live.brand_type):
+        if column == config.type_column:
+            values = field.value if isinstance(field.value, list) else [field.value]
+            if not set(values) <= set(live.brand_type):
                 return False
         elif column not in live.filled:
             return False
     return True
 
 
-def _holder(entity: Entity, holders: list[IdbRow], lessons_in_reply: int) -> str | None:
+def _holder(
+    entity: Entity, holders: list[IdbRow], lessons_in_reply: int, config: IntelConfig
+) -> str | None:
     """A row that already holds this save's link: left by an earlier apply that stopped before the
     relation, so it is finished, not duplicated. Such a row is unrelated, so it reads as not ISA's
     and a brand match to it is only `possible` — the link it holds is what makes it this save's."""
     if entity.kind == "brand":
-        match = match_brand(entity.name, entity.handle, entity.shop_url, holders, {})
+        match = match_brand(
+            entity.name, entity.handle, entity.shop_url, holders, {}, _lesson_value(config)
+        )
         return match.page_id if match.kind in ("row", "possible") else None
     wanted = normalise_name(entity.name)
     for row in holders:
         if wanted and normalise_name(row.name) == wanted:
             return row.page_id
-    learning = [row for row in holders if row.brand_type == ("Learning",)]
+    learning = [row for row in holders if row.brand_type == (_lesson_value(config),)]
     if lessons_in_reply == 1 and len(learning) == 1:
         return learning[0].page_id
     return None
@@ -369,23 +403,25 @@ class RowNotVerified(RuntimeError):
         self.row_id, self.outcome = row_id, outcome
 
 
-def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[str, str, list]:
+def _write_entity(
+    env, item, entity: Entity, row_id, options, queue, config: IntelConfig
+) -> tuple[str, str, list]:
     """Write one row's body, cells and status, and read it back. Returns (row_id, "created" |
     "updated", records); raises RowNotVerified when the read-back fails or disagrees. The caller
     relates the save only once every row of it verified."""
-    kept, missing = validate_options(entity.fields, options)
+    kept, missing = validate_options(entity.fields, options, config)
     if row_id is None:
-        discovery, discovery_missing = _discovery(options)
-        kept, missing = (*kept, *discovery), [*missing, *discovery_missing]
+        constants, constants_missing = _constants(options, config)
+        kept, missing = (*kept, *constants), [*missing, *constants_missing]
     queue["missing_options"].extend(
         {"source_id": item["source_id"], "column": c, "value": v} for c, v in missing
     )
     link, title = item["ig_link"], item.get("title") or item["source_id"]
     if row_id is None:
-        plan = plan_cells(None, kept)
+        plan = plan_cells(None, kept, config)
         props = {
-            "Name": idb.property_payload("Name", _row_title(entity)),
-            **_cell_properties(plan, research_status_write(None)),
+            "Name": idb.property_payload("Name", _row_title(entity), config),
+            **_cell_properties(plan, research_status_write(None), config),
         }
         if entity.kind == "lesson":
             children = [save_entry(entity, title, link)]
@@ -397,11 +433,11 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
         row_id = idb.create_idb_row(env, properties=props, children=children)
         outcome = "created"
     else:
-        live = idb.read_idb_row(env, row_id)
+        live = idb.read_idb_row(env, row_id, config)
         if link not in live.body_links:
             _append_brand_body(env, row_id, save_entry(entity, title, link))
-        plan = plan_cells(live, kept)
-        props = _cell_properties(plan, research_status_write(live))
+        plan = plan_cells(live, kept, config)
+        props = _cell_properties(plan, research_status_write(live), config)
         if props:
             idb.update_idb_cells(env, row_id, props)
         for field in plan.disagreements:
@@ -417,7 +453,7 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
             queue["on_reviewed"].append({"source_id": item["source_id"], "row": live.name})
         outcome = "updated"
     try:
-        live = idb.read_idb_row(env, row_id)
+        live = idb.read_idb_row(env, row_id, config)
     except RuntimeError as exc:
         raise RowNotVerified(str(exc), row_id, outcome) from exc
     stamp = datetime.now(timezone.utc).isoformat()
@@ -434,7 +470,7 @@ def _write_entity(env, item, entity: Entity, row_id, options, queue) -> tuple[st
         }
         for column, field in plan.writes.items()
     ]
-    if not _verified(live, link, plan.writes):
+    if not _verified(live, link, plan.writes, config):
         raise RowNotVerified(
             f"row {row_id} did not read back with {link} and its written cells", row_id, outcome
         )
@@ -448,17 +484,24 @@ def _relate_and_finish(env, item, row_ids: list[str], version: str) -> None:
     shared.write_distributed(env, item["page_id"], version)
 
 
-def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) -> dict:
+def apply(
+    env,
+    *,
+    version,
+    accept_possible: set[str] | frozenset = frozenset(),
+    config: IntelConfig | None = None,
+) -> dict:
     """Per save: body -> cells -> status -> read back each row -> relate all -> Distributed."""
+    config = resolve(config)
     replies_file = staging_dir(env) / "replies.json"
     if not replies_file.exists():
         raise RuntimeError("nothing staged — run isa run --stage intel first")
     raw = json.loads(replies_file.read_text(encoding="utf-8"))
     known = {obj.get("source_id") for obj in raw}
-    items = {item["source_id"]: item for item in idb.query_routed_intel(env)}
+    items = {item["source_id"]: item for item in idb.query_routed_intel(env, config)}
     tags = {source_id: item.get("tags") or [] for source_id, item in items.items()}
-    replies = [r for r in (parse_reply_line(obj, known, tags) for obj in raw) if _usable(r)]
-    rows, options = idb.read_idb(env)
+    replies = [r for r in (parse_reply_line(obj, known, tags, config) for obj in raw) if _usable(r)]
+    rows, options = idb.read_idb(env, config)
     new_names: dict[str, str] = {}
     counts = {"created": 0, "updated": 0, "distributed": 0, "none": 0, "failed": 0}
     queue = {"missing_options": [], "disagreements": [], "on_reviewed": [], "none": []}
@@ -470,7 +513,7 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
 
     def reread(row_id: str) -> None:
         nonlocal rows
-        live = idb.read_idb_row(env, row_id)
+        live = idb.read_idb_row(env, row_id, config)
         rows = [row for row in rows if row.page_id != row_id] + [live]
 
     try:
@@ -489,11 +532,15 @@ def apply(env, *, version, accept_possible: set[str] | frozenset = frozenset()) 
             holders = [row for row in rows if item["ig_link"] in row.body_links]
             lessons = sum(entity.kind == "lesson" for entity in reply.entities)
             for entity in reply.entities:
-                key = _holder(entity, holders, lessons)
+                key = _holder(entity, holders, lessons, config)
                 if key is None:
-                    _, key = _resolve(reply.source_id, entity, rows, new_names, accept_possible)
+                    _, key = _resolve(
+                        reply.source_id, entity, rows, new_names, accept_possible, config
+                    )
                 try:
-                    row_id, outcome, records = _write_entity(env, item, entity, key, options, queue)
+                    row_id, outcome, records = _write_entity(
+                        env, item, entity, key, options, queue, config
+                    )
                 except RowNotVerified as exc:
                     counts[exc.outcome] += 1
                     if exc.outcome == "created" and entity.kind == "brand":

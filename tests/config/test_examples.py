@@ -9,6 +9,7 @@ load-tested. Copying it to `config/routes.json` raised
 import pytest
 
 from insta_save.config.collections import load_collections
+from insta_save.destinations.biz_research_log.config import load_intel_config
 from insta_save.destinations.recipes.config import load_recipes
 from insta_save.routing.config import load_routes
 from insta_save.config.run import load_run_config
@@ -16,6 +17,7 @@ from insta_save.config.tags import load_vocab
 
 CASES = [
     ("config/collections.example.json", load_collections),
+    ("config/intel.example.json", load_intel_config),
     ("config/recipes.example.json", load_recipes),
     ("config/routes.example.json", load_routes),
     ("config/run.example.json", load_run_config),

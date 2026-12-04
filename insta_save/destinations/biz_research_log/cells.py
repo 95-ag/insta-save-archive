@@ -1,4 +1,4 @@
-"""Intel reply parsing and the rules for which Intelligence Database cells ISA may write.
+"""Intel reply parsing and the rules for which research-database cells ISA may write.
 
 Pure logic, no Notion client. A malformed field costs that field, never the save.
 """
@@ -6,34 +6,16 @@ Pure logic, no Notion client. A malformed field costs that field, never the save
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from insta_save.destinations.biz_research_log.config import (
+    IntelConfig,
+    TeachRule,
+    resolve,
+)
 from insta_save.destinations.biz_research_log.match import IdbRow
 
-WRITABLE: dict[str, str] = {
-    "Name": "title",
-    "Brand Type": "multi_select",
-    "Saved Coz": "multi_select",
-    "Instagram URL": "url",
-    "Shop/Website": "url",
-    "Country": "select",
-    "City": "rich_text",
-    "Technique": "multi_select",
-    "Product Categories": "multi_select",
-    "Research Status": "select",
-    "Discovery Source": "multi_select",
-}
-
-# Name comes from the entity, Research Status from `research_status_write` and Discovery Source from
-# `DISCOVERY` — never the model.
-_MODEL_COLUMNS = frozenset(WRITABLE) - {"Name", "Research Status", "Discovery Source"}
 _SOURCES = frozenset({"caption", "transcript", "ocr", "summary", "title"})
 _TRUSTS = frozenset({"stated", "inferred", "default"})
 _OPTION_TYPES = frozenset({"select", "multi_select"})
-_LEARNING = "Learning"
-# A brand row is Learning only when its save teaches: by format, or by stating a method at length.
-# The model's own Learning on a brand is ignored — "shows its process" put it on promos and on
-# brands that state no step, and it drifted from run to run.
-_TEACHING_TYPES = frozenset({"tutorial", "tips-hacks"})
-_MIN_TAUGHT_STEPS = 3
 
 
 @dataclass(frozen=True)
@@ -74,17 +56,30 @@ class CellPlan:
     disagreements: list[FieldValue]
 
 
-# Every row ISA makes comes from an Instagram save; the owner files those as "IG Reels".
-DISCOVERY = FieldValue("Discovery Source", ["IG Reels"], "title", "stated")
+def model_columns(config: IntelConfig) -> frozenset[str]:
+    """Name comes from the entity, Research Status from `research_status_write`, the constant cells
+    from `constant_fields` and the kind column from the entity's kind — never the model."""
+    reserved = {"Name", "Research Status", *config.constant_cells}
+    if config.kind_column:
+        reserved.add(config.kind_column)
+    return frozenset(config.columns) - reserved
+
+
+def constant_fields(config: IntelConfig) -> tuple[FieldValue, ...]:
+    """The cells ISA sets the same on every row it creates."""
+    return tuple(
+        FieldValue(column, list(value) if isinstance(value, list) else value, "title", "stated")
+        for column, value in config.constant_cells.items()
+    )
 
 
 def _text(value) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _clean_value(column: str, value):
+def _clean_value(column: str, value, config: IntelConfig):
     """The value in the shape its column type takes, or None when it cannot be used."""
-    column_type = WRITABLE[column]
+    column_type = config.columns[column]
     if column_type == "multi_select":
         items = [value] if isinstance(value, str) else value
         if not isinstance(items, list):
@@ -94,12 +89,12 @@ def _clean_value(column: str, value):
     return _text(value)
 
 
-def _parse_field(raw, dropped: list[str]) -> FieldValue | None:
+def _parse_field(raw, dropped: list[str], config: IntelConfig) -> FieldValue | None:
     column = raw.get("column") if isinstance(raw, dict) else None
-    if column not in _MODEL_COLUMNS:
+    if column not in model_columns(config):
         dropped.append(f"column {column!r} is not writable")
         return None
-    value = _clean_value(column, raw.get("value"))
+    value = _clean_value(column, raw.get("value"), config)
     if value is None:
         dropped.append(f"{column}: malformed value")
         return None
@@ -109,54 +104,65 @@ def _parse_field(raw, dropped: list[str]) -> FieldValue | None:
     return FieldValue(column, value, raw["source"], raw["trust"])
 
 
-def _parse_fields(raw_fields, dropped: list[str]) -> list[FieldValue]:
+def _parse_fields(raw_fields, dropped: list[str], config: IntelConfig) -> list[FieldValue]:
     if not isinstance(raw_fields, list):
         return []
-    parsed = (_parse_field(raw, dropped) for raw in raw_fields)
+    parsed = (_parse_field(raw, dropped, config) for raw in raw_fields)
     return [field for field in parsed if field is not None]
 
 
-def _with_learning(fields: list[FieldValue], source: str, trust: str) -> list[FieldValue]:
-    """Brand Type always names Learning when the entity carries steps; an existing value keeps
-    its own source and trust."""
+def _with_learning(
+    fields: list[FieldValue], source: str, trust: str, rule: TeachRule
+) -> list[FieldValue]:
+    """The rule's column always names the rule's value when the entity carries steps; an existing
+    value keeps its own source and trust."""
     for index, field in enumerate(fields):
-        if field.column == "Brand Type":
-            if _LEARNING not in field.value:
+        if field.column == rule.column:
+            if rule.value not in field.value:
                 fields[index] = FieldValue(
-                    "Brand Type", [*field.value, _LEARNING], field.source, field.trust
+                    rule.column, [*field.value, rule.value], field.source, field.trust
                 )
             return fields
-    return [*fields, FieldValue("Brand Type", [_LEARNING], source, trust)]
+    return [*fields, FieldValue(rule.column, [rule.value], source, trust)]
 
 
-def brand_teaches(tags, steps) -> bool:
+def brand_teaches(tags, steps, rule: TeachRule) -> bool:
+    """A brand row teaches only when its save does: by format, or by stating a method at length.
+    The model's own value on a brand is ignored — "shows its process" put it on promos and on
+    brands that state no step, and it drifted from run to run."""
     tags = set(tags or ())
-    if tags & _TEACHING_TYPES:
+    if tags & set(rule.content_types):
         return True
-    return len(steps) >= _MIN_TAUGHT_STEPS and "promo" not in tags
+    return len(steps) >= rule.min_steps and "promo" not in tags
 
 
-def _without_learning(fields: list[FieldValue]) -> list[FieldValue]:
+def _without_learning(fields: list[FieldValue], rule: TeachRule) -> list[FieldValue]:
     out = []
     for field in fields:
-        if field.column == "Brand Type":
-            kept = [value for value in field.value if value != _LEARNING]
+        if field.column == rule.column:
+            kept = [value for value in field.value if value != rule.value]
             if not kept:
                 continue
-            field = FieldValue("Brand Type", kept, field.source, field.trust)
+            field = FieldValue(rule.column, kept, field.source, field.trust)
         out.append(field)
     return out
 
 
-def _with_competitor_country(fields: list[FieldValue]) -> list[FieldValue]:
-    """A Competitor is in India or sells into it by the Brand Type rule, so its empty Country is
-    India, judged as the Brand Type was; `plan_cells` keeps it only on a Competitor row."""
-    brand_type = next((f for f in fields if f.column == "Brand Type"), None)
-    if brand_type is None or "Competitor" not in brand_type.value:
+def _with_derived(fields: list[FieldValue], config: IntelConfig) -> list[FieldValue]:
+    """A derived cell is filled from the type column when the save states nothing for it, judged
+    as the type was; `plan_cells` keeps it only on a row of that type."""
+    type_field = next((f for f in fields if f.column == config.type_column), None)
+    if type_field is None:
         return fields
-    if any(f.column == "Country" for f in fields):
-        return fields
-    return [*fields, FieldValue("Country", "India", brand_type.source, "inferred", derived=True)]
+    out = list(fields)
+    for cell in config.derived_cells:
+        if cell.when_value in type_field.value and all(f.column != cell.then_column for f in out):
+            out.append(
+                FieldValue(
+                    cell.then_column, cell.then_value, type_field.source, cell.trust, derived=True
+                )
+            )
+    return out
 
 
 def _steps(raw) -> tuple[str, ...]:
@@ -187,16 +193,19 @@ def _entry(raw) -> dict:
     }
 
 
-def _parse_brand(raw, dropped: list[str], tags=()) -> Entity | None:
+def _parse_brand(raw, dropped: list[str], tags, config: IntelConfig) -> Entity | None:
     name = _text(raw.get("name")) if isinstance(raw, dict) else None
     if name is None:
         dropped.append("brand without a name")
         return None
-    fields = _without_learning(_parse_fields(raw.get("fields"), dropped))
+    fields = _parse_fields(raw.get("fields"), dropped, config)
     steps = _steps(raw.get("process_steps"))
-    if brand_teaches(tags, steps):
-        fields = _with_learning(fields, "title", "inferred")
-    fields = _with_competitor_country(fields)
+    rule = config.teach_rule
+    if rule:
+        fields = _without_learning(fields, rule)
+        if brand_teaches(tags, steps, rule):
+            fields = _with_learning(fields, "title", "inferred", rule)
+    fields = _with_derived(fields, config)
     return Entity(
         "brand",
         name,
@@ -208,19 +217,24 @@ def _parse_brand(raw, dropped: list[str], tags=()) -> Entity | None:
     )
 
 
-def _parse_lesson(raw, dropped: list[str]) -> Entity | None:
+def _parse_lesson(raw, dropped: list[str], config: IntelConfig) -> Entity | None:
     title = _text(raw.get("title")) if isinstance(raw, dict) else None
     if title is None:
         dropped.append("lesson without a title")
         return None
-    # No evidence sets Learning on a lesson row — the row kind does, so trust is `default`.
-    fields = _with_learning(_parse_fields(raw.get("fields"), dropped), "title", "default")
+    fields = _parse_fields(raw.get("fields"), dropped, config)
+    if config.teach_rule:
+        # No evidence sets the rule's value on a lesson row — the row kind does, so trust is `default`.
+        fields = _with_learning(fields, "title", "default", config.teach_rule)
     steps = _steps(raw.get("steps"))
     return Entity("lesson", title, None, None, tuple(fields), steps, **_entry(raw))
 
 
-def parse_reply_line(obj: dict, known_ids, tags_by_id: dict | None = None) -> SaveReply | None:
-    """`tags_by_id` carries each save's tags, which decide whether a brand row is Learning."""
+def parse_reply_line(
+    obj: dict, known_ids, tags_by_id: dict | None = None, config: IntelConfig | None = None
+) -> SaveReply | None:
+    """`tags_by_id` carries each save's tags, which decide whether a brand row teaches."""
+    config = resolve(config)
     source_id = obj.get("source_id") if isinstance(obj, dict) else None
     kind = obj.get("kind") if isinstance(obj, dict) else None
     if source_id not in known_ids or kind not in ("brand", "lesson", "none"):
@@ -233,9 +247,9 @@ def parse_reply_line(obj: dict, known_ids, tags_by_id: dict | None = None) -> Sa
         raw_entities = obj.get(key)
         for raw in raw_entities if isinstance(raw_entities, list) else []:
             if kind == "brand":
-                entity = _parse_brand(raw, dropped, tags)
+                entity = _parse_brand(raw, dropped, tags, config)
             else:
-                entity = _parse_lesson(raw, dropped)
+                entity = _parse_lesson(raw, dropped, config)
             if entity is not None:
                 entities.append(entity)
         if not entities:
@@ -244,13 +258,16 @@ def parse_reply_line(obj: dict, known_ids, tags_by_id: dict | None = None) -> Sa
 
 
 def validate_options(
-    fields: tuple[FieldValue, ...], options: dict[str, set[str]]
+    fields: tuple[FieldValue, ...],
+    options: dict[str, set[str]],
+    config: IntelConfig | None = None,
 ) -> tuple[tuple[FieldValue, ...], list[tuple[str, str]]]:
     """Drop values with no live option; a select column with no live list keeps nothing."""
+    config = resolve(config)
     kept: list[FieldValue] = []
     missing: list[tuple[str, str]] = []
     for field in fields:
-        if WRITABLE[field.column] not in _OPTION_TYPES:
+        if config.columns[field.column] not in _OPTION_TYPES:
             kept.append(field)
             continue
         live = options.get(field.column, set())
@@ -263,35 +280,47 @@ def validate_options(
     return tuple(kept), missing
 
 
-def _plan_brand_type(row: IdbRow, field: FieldValue, plan: CellPlan) -> None:
-    """Only a row ISA made gains Learning in a filled Brand Type; on the owner's row it is listed."""
+def _plan_type(row: IdbRow, field: FieldValue, plan: CellPlan, rule: TeachRule) -> None:
+    """Only a row ISA made gains the rule's value in a filled type column; on the owner's row it is
+    listed."""
     proposed = field.value
-    if row.isa_made and _LEARNING in proposed and _LEARNING not in row.brand_type:
-        plan.writes["Brand Type"] = FieldValue(
-            "Brand Type", [*row.brand_type, _LEARNING], field.source, field.trust
+    if row.isa_made and rule.value in proposed and rule.value not in row.brand_type:
+        plan.writes[rule.column] = FieldValue(
+            rule.column, [*row.brand_type, rule.value], field.source, field.trust
         )
-    added = (_LEARNING,) if row.isa_made else ()
+    added = (rule.value,) if row.isa_made else ()
     others = [value for value in proposed if value not in (*row.brand_type, *added)]
     if others:
-        plan.disagreements.append(FieldValue("Brand Type", others, field.source, field.trust))
+        plan.disagreements.append(FieldValue(rule.column, others, field.source, field.trust))
 
 
-def _is_competitor(row: IdbRow, fields: tuple[FieldValue, ...]) -> bool:
-    """A filled Brand Type is the row's; an empty one takes the save's."""
-    if "Brand Type" in row.filled:
-        return "Competitor" in row.brand_type
-    return any(f.column == "Brand Type" and "Competitor" in f.value for f in fields)
+def _derivation_holds(
+    row: IdbRow, fields: tuple[FieldValue, ...], config: IntelConfig, field: FieldValue
+) -> bool:
+    """A filled type column is the row's; an empty one takes the save's."""
+    if config.type_column in row.filled:
+        values = row.brand_type
+    else:
+        values = next((f.value for f in fields if f.column == config.type_column), ())
+    return any(
+        cell.then_column == field.column and cell.when_value in values
+        for cell in config.derived_cells
+    )
 
 
-def plan_cells(row: IdbRow | None, fields: tuple[FieldValue, ...]) -> CellPlan:
+def plan_cells(
+    row: IdbRow | None, fields: tuple[FieldValue, ...], config: IntelConfig | None = None
+) -> CellPlan:
+    config = resolve(config)
+    rule = config.teach_rule
     plan = CellPlan(writes={}, disagreements=[])
     for field in fields:
-        if field.derived and row is not None and not _is_competitor(row, fields):
+        if field.derived and row is not None and not _derivation_holds(row, fields, config, field):
             continue
         if row is None or field.column not in row.filled:
             plan.writes.setdefault(field.column, field)
-        elif field.column == "Brand Type":
-            _plan_brand_type(row, field, plan)
+        elif rule and field.column == rule.column:
+            _plan_type(row, field, plan, rule)
         else:
             plan.disagreements.append(field)
     return plan

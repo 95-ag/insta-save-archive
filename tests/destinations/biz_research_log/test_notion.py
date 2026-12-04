@@ -6,6 +6,7 @@ import pytest
 from insta_save.adapters import notion
 from insta_save.destinations import shared
 from insta_save.destinations.biz_research_log import notion as notion_intel
+from insta_save.destinations.biz_research_log.config import IntelConfig
 
 
 class _Env:
@@ -16,12 +17,12 @@ class _Env:
 
 IDB_PROPS = {
     "Brand Name": {"id": "title-id", "type": "title", "title": {}},
-    "Brand Type": {
+    "Category": {
         "id": "bt",
         "type": "multi_select",
-        "multi_select": {"options": [{"name": "Competitor"}, {"name": "Inspo"}]},
+        "multi_select": {"options": [{"name": "Rival"}, {"name": "Inspo"}]},
     },
-    "Country": {"id": "co", "type": "select", "select": {"options": [{"name": "India"}]}},
+    "Region": {"id": "co", "type": "select", "select": {"options": [{"name": "Narnia"}]}},
 }
 
 
@@ -112,10 +113,10 @@ def _text(value):
 def _idb_page(page_id="r1", **over):
     props = {
         "Name": {"title": _text("Kalinto")},
-        "Brand Type": {"multi_select": []},
-        "Country": {"select": None},
+        "Category": {"multi_select": []},
+        "Region": {"select": None},
         "Instagram URL": {"url": None},
-        "Shop/Website": {"url": None},
+        "Website": {"url": None},
         "City": {"rich_text": []},
         "Insta Saves": {"relation": []},
     }
@@ -126,8 +127,8 @@ def _idb_page(page_id="r1", **over):
 def _read_ready(client):
     client.ds["ds-idb"]["properties"] = {
         "Name": {"id": "title-id", "type": "title", "title": {}},
-        "Brand Type": IDB_PROPS["Brand Type"],
-        "Country": IDB_PROPS["Country"],
+        "Category": IDB_PROPS["Category"],
+        "Region": IDB_PROPS["Region"],
         "Insta Saves": {"id": "rel", "type": "relation", "relation": {"data_source_id": "ds-db"}},
     }
 
@@ -192,7 +193,7 @@ def test_read_idb_marks_filled_cells(monkeypatch):
         _idb_page(
             "r1",
             props={
-                "Brand Type": {"multi_select": [{"name": "Inspo"}]},
+                "Category": {"multi_select": [{"name": "Inspo"}]},
                 "Instagram URL": {"url": "https://www.instagram.com/kalinto/?x=1"},
             },
         ),
@@ -201,10 +202,19 @@ def test_read_idb_marks_filled_cells(monkeypatch):
     _patch(monkeypatch, client)
     rows, options = notion_intel.read_idb(_Env())
     filled = rows[0]
-    assert filled.filled == {"Name", "Brand Type", "Instagram URL"}
+    assert filled.filled == {"Name", "Category", "Instagram URL"}
     assert filled.handle == "kalinto" and filled.brand_type == ("Inspo",)
     assert rows[1].filled == {"Name"}
-    assert options["Brand Type"] == {"Competitor", "Inspo"} and options["Country"] == {"India"}
+    assert options["Category"] == {"Rival", "Inspo"} and options["Region"] == {"Narnia"}
+
+
+def test_read_idb_reads_a_select_type_column_as_a_one_value_type(monkeypatch):
+    client = _Fake()
+    _read_ready(client)
+    client.query_results = [_idb_page("r1", props={"Kind": {"select": {"name": "Rival"}}})]
+    _patch(monkeypatch, client)
+    rows, _ = notion_intel.read_idb(_Env(), IntelConfig(kind_column=None))
+    assert rows[0].brand_type == ("Rival",) and "Kind" in rows[0].filled
 
 
 def test_read_idb_collects_body_instagram_links(monkeypatch):
@@ -284,15 +294,13 @@ def test_query_routed_intel_carries_notes_and_relation(monkeypatch):
     assert row["source_id"] == "ABC" and row["distribute_notes"] == "intel: none — x"
     assert row["collections"] == ["Brands"] and row["intel"] == ["r1"]
     flt = [c for c in client.calls if c[0] == "query"][0][2]["filter"]
-    assert {"property": "route_target", "select": {"equals": "Intelligence Database"}} in flt["and"]
+    assert {"property": "route_target", "select": {"equals": "Leads"}} in flt["and"]
 
 
 def test_property_payload_shapes():
     assert notion_intel.property_payload("Name", "X")["title"][0]["text"]["content"] == "X"
-    assert notion_intel.property_payload("Country", "India") == {"select": {"name": "India"}}
-    assert notion_intel.property_payload("Technique", ["Sewn"]) == {
-        "multi_select": [{"name": "Sewn"}]
-    }
+    assert notion_intel.property_payload("Region", "Narnia") == {"select": {"name": "Narnia"}}
+    assert notion_intel.property_payload("Method", ["Sewn"]) == {"multi_select": [{"name": "Sewn"}]}
     assert notion_intel.property_payload("Instagram URL", "https://i") == {"url": "https://i"}
     assert (
         notion_intel.property_payload("City", "Pune")["rich_text"][0]["text"]["content"] == "Pune"
