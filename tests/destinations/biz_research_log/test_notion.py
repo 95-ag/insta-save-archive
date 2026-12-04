@@ -15,6 +15,16 @@ class _Env:
     notion_intel_database_id = "idb"
 
 
+@pytest.fixture(autouse=True)
+def _discovered_relations(monkeypatch):
+    monkeypatch.setattr(notion_intel, "relation_property", lambda env, target, default: "Research")
+    monkeypatch.setattr(
+        notion_intel,
+        "archive_relations",
+        lambda env: {"knowledge_base": "Topic Pages", "recipes": "Dishes"},
+    )
+
+
 IDB_PROPS = {
     "Brand Name": {"id": "title-id", "type": "title", "title": {}},
     "Category": {
@@ -182,7 +192,7 @@ def test_apply_intel_schema_reports_both_relation_names_from_the_live_schema(mon
     result = notion_intel.apply_intel_schema(
         _Env(), {"rename_title": False, "add_status": False, "add_relation": True}, tmp_path
     )
-    assert result["archive_relation"] == "Intelligence"
+    assert result["archive_relation"] == "Biz Research Log"
     assert result["idb_relation"] == "Insta Saves"
 
 
@@ -268,12 +278,12 @@ def test_write_intel_none_keeps_status(monkeypatch):
 
 def test_set_intel_relation_is_idempotent(monkeypatch):
     client = _Fake()
-    client.pages_by_id["item"] = {"properties": {"Intelligence": {"relation": [{"id": "r1"}]}}}
+    client.pages_by_id["item"] = {"properties": {"Research": {"relation": [{"id": "r1"}]}}}
     _patch(monkeypatch, client)
     assert notion_intel.set_intel_relation(_Env(), "item", ["r1"]) is False
     assert notion_intel.set_intel_relation(_Env(), "item", ["r1", "r2", "r3"]) is True
     [(_, _, props)] = [c for c in client.calls if c[0] == "page_update"]
-    assert props == {"Intelligence": {"relation": [{"id": "r1"}, {"id": "r2"}, {"id": "r3"}]}}
+    assert props == {"Research": {"relation": [{"id": "r1"}, {"id": "r2"}, {"id": "r3"}]}}
 
 
 def test_query_routed_intel_carries_notes_and_relation(monkeypatch):
@@ -285,7 +295,7 @@ def test_query_routed_intel_carries_notes_and_relation(monkeypatch):
                 "source_id": {"rich_text": [{"plain_text": "ABC"}]},
                 "distribute_notes": {"rich_text": _text("intel: none — x")},
                 "collection": {"multi_select": [{"name": "Brands"}]},
-                "Intelligence": {"relation": [{"id": "r1"}]},
+                "Research": {"relation": [{"id": "r1"}]},
             },
         }
     ]
@@ -345,3 +355,19 @@ def test_read_idb_row_turns_a_notion_error_into_a_runtime_error(monkeypatch):
     _patch(monkeypatch, client)
     with pytest.raises(RuntimeError, match="r1"):
         notion_intel.read_idb_row(_Env(), "r1")
+
+
+def test_set_intel_relation_writes_the_relation_found_by_target(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        notion_intel,
+        "relation_property",
+        lambda env, target, default: seen.append((target, default)) or "Research",
+    )
+    client = _Fake()
+    client.pages_by_id["item"] = {"properties": {"Research": {"relation": []}}}
+    _patch(monkeypatch, client)
+    assert notion_intel.set_intel_relation(_Env(), "item", ["r1"]) is True
+    [(_, _, props)] = [c for c in client.calls if c[0] == "page_update"]
+    assert props == {"Research": {"relation": [{"id": "r1"}]}}
+    assert seen == [("idb", "Biz Research Log")]

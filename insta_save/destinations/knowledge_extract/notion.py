@@ -7,9 +7,19 @@ from notion_client import Client
 
 from insta_save.adapters.notion import _get_data_source_id, _page_title, _select
 from insta_save.config.env import EnvConfig, validate_notion
-from insta_save.destinations.shared import _DISTRIBUTE_WRITE_ERRORS, _distribute_row
+from insta_save.destinations.shared import (
+    _DISTRIBUTE_WRITE_ERRORS,
+    DEFAULT_KNOWLEDGE_RELATION,
+    _distribute_row,
+    archive_relations,
+    relation_property,
+)
 
 log = logging.getLogger(__name__)
+
+
+def _relation(env: EnvConfig) -> str:
+    return relation_property(env, env.notion_knowledge_database_id, DEFAULT_KNOWLEDGE_RELATION)
 
 
 def get_knowledge_page(env: EnvConfig, name: str) -> str:
@@ -60,12 +70,15 @@ def set_knowledge_relation(env: EnvConfig, page_id: str, target_page_id: str) ->
     validate_notion(env)
     client = Client(auth=env.notion_token)
     try:
-        current = client.pages.retrieve(page_id=page_id)["properties"].get(
-            "Knowledge Base", {}).get("relation", [])
+        relation = _relation(env)
+        props = client.pages.retrieve(page_id=page_id)["properties"]
+        current = props.get(relation, {}).get("relation", [])
         if any(r["id"] == target_page_id for r in current):
             return False
-        client.pages.update(page_id=page_id, properties={
-            "Knowledge Base": {"relation": current + [{"id": target_page_id}]}})
+        client.pages.update(
+            page_id=page_id,
+            properties={relation: {"relation": current + [{"id": target_page_id}]}},
+        )
         return True
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(f"notion: failed to relate {page_id} -> {target_page_id}: {e}") from e
@@ -80,17 +93,18 @@ def remove_knowledge_relation(env: EnvConfig, page_id: str, target_page_id: str)
     validate_notion(env)
     client = Client(auth=env.notion_token)
     try:
-        prop = client.pages.retrieve(page_id=page_id)["properties"].get("Knowledge Base", {})
+        relation = _relation(env)
+        prop = client.pages.retrieve(page_id=page_id)["properties"].get(relation, {})
         if prop.get("has_more"):
             raise RuntimeError(
-                f"notion: {page_id}'s Knowledge Base relation is truncated by Notion (more "
+                f"notion: {page_id}'s {relation} relation is truncated by Notion (more "
                 f"than one page of links) — remove its link to {target_page_id} in Notion "
                 "manually")
         current = prop.get("relation", [])
         if not any(r["id"] == target_page_id for r in current):
             return False
         kept = [{"id": r["id"]} for r in current if r["id"] != target_page_id]
-        client.pages.update(page_id=page_id, properties={"Knowledge Base": {"relation": kept}})
+        client.pages.update(page_id=page_id, properties={relation: {"relation": kept}})
         return True
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(f"notion: failed to unlink {page_id} -> {target_page_id}: {e}") from e
@@ -160,9 +174,10 @@ def query_items_on_page(env: EnvConfig, target: str, page_id: str) -> list:
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)
+    relations = archive_relations(env)
     flt = {
         "or": [
-            {"property": "Knowledge Base", "relation": {"contains": page_id}},
+            {"property": relations["knowledge_base"], "relation": {"contains": page_id}},
             *(
                 {
                     "and": [
@@ -185,7 +200,7 @@ def query_items_on_page(env: EnvConfig, target: str, page_id: str) -> list:
                 if page["id"] in seen:
                     continue
                 seen.add(page["id"])
-                row = _distribute_row(page)
+                row = _distribute_row(page, relations)
                 status = page.get("properties", {}).get("status", {}).get("select") or {}
                 row["status"] = status.get("name")
                 rows.append(row)

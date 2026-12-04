@@ -28,12 +28,15 @@ from insta_save.destinations.shared import (
     _chunked,
     _distribute_row,
     append_children,
+    archive_relations,
     get_blocks_deep,
+    relation_name as relation_to,
+    relation_property,
 )
 
 log = logging.getLogger(__name__)
 
-ARCHIVE_RELATION = "Intelligence"
+DEFAULT_ARCHIVE_RELATION = "Biz Research Log"
 STATUS_OPTIONS = ("Imported", "Enriched", "Reviewed")
 _OPTION_TYPES = ("select", "multi_select")
 _CREATE_CHUNK = 100  # Notion caps children per pages.create call
@@ -55,30 +58,19 @@ def _title_property(props: dict) -> tuple[str, str]:
     raise RuntimeError("notion: the Intelligence Database has no title property")
 
 
-def _relation_to(props: dict, data_source_id: str) -> str | None:
-    for name, prop in props.items():
-        if (
-            prop.get("type") == "relation"
-            and prop["relation"].get("data_source_id") == data_source_id
-        ):
-            return name
-    return None
-
-
 def plan_intel_schema(env) -> dict:
     """What the one-off setup would change. Reads only."""
     _require_idb(env)
     client = Client(auth=env.notion_token)
-    idb = client.data_sources.retrieve(
-        data_source_id=_get_data_source_id(client, env.notion_intel_database_id)
-    )["properties"]
+    idb_ds = _get_data_source_id(client, env.notion_intel_database_id)
+    idb = client.data_sources.retrieve(data_source_id=idb_ds)["properties"]
     archive = client.data_sources.retrieve(
         data_source_id=_get_data_source_id(client, env.notion_database_id)
     )["properties"]
     return {
         "rename_title": _title_property(idb)[0] != "Name",
         "add_status": "Research Status" not in idb,
-        "add_relation": ARCHIVE_RELATION not in archive,
+        "add_relation": relation_to(archive, idb_ds) is None,
     }
 
 
@@ -112,7 +104,7 @@ def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
             client.data_sources.update(
                 data_source_id=archive_ds,
                 properties={
-                    ARCHIVE_RELATION: {
+                    DEFAULT_ARCHIVE_RELATION: {
                         "relation": {
                             "data_source_id": idb_ds,
                             "type": "dual_property",
@@ -131,8 +123,8 @@ def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
         "status_options": [
             o["name"] for o in idb.get("Research Status", {}).get("select", {}).get("options", [])
         ],
-        "archive_relation": ARCHIVE_RELATION if ARCHIVE_RELATION in archive else None,
-        "idb_relation": _relation_to(idb, archive_ds),
+        "archive_relation": relation_to(archive, idb_ds),
+        "idb_relation": relation_to(idb, archive_ds),
     }
 
 
@@ -216,7 +208,7 @@ def _idb_schema(client: Client, env) -> tuple[str, dict, str | None]:
     idb_ds = _get_data_source_id(client, env.notion_intel_database_id)
     props = client.data_sources.retrieve(data_source_id=idb_ds)["properties"]
     archive_ds = _get_data_source_id(client, env.notion_database_id)
-    return idb_ds, props, _relation_to(props, archive_ds)
+    return idb_ds, props, relation_to(props, archive_ds)
 
 
 def read_idb(env, config: IntelConfig | None = None) -> tuple[list[IdbRow], dict[str, set[str]]]:
@@ -301,15 +293,16 @@ def set_intel_relation(env, item_page_id: str, row_ids: list[str]) -> bool:
     validate_notion(env)
     client = Client(auth=env.notion_token)
     try:
+        relation = relation_property(env, env.notion_intel_database_id, DEFAULT_ARCHIVE_RELATION)
         props = client.pages.retrieve(page_id=item_page_id)["properties"]
-        current = props.get(ARCHIVE_RELATION, {}).get("relation", [])
+        current = props.get(relation, {}).get("relation", [])
         held = {r["id"] for r in current}
         added = [{"id": row_id} for row_id in dict.fromkeys(row_ids) if row_id not in held]
         if not added:
             return False
         client.pages.update(
             page_id=item_page_id,
-            properties={ARCHIVE_RELATION: {"relation": current + added}},
+            properties={relation: {"relation": current + added}},
         )
         return True
     except _DISTRIBUTE_WRITE_ERRORS as e:
@@ -335,6 +328,8 @@ def query_routed_intel(env, config: IntelConfig | None = None) -> list[dict]:
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)
+    relations = archive_relations(env)
+    intel_relation = relation_property(env, env.notion_intel_database_id, DEFAULT_ARCHIVE_RELATION)
     flt = {
         "and": [
             {"property": "status", "select": {"equals": "Routed"}},
@@ -351,7 +346,7 @@ def query_routed_intel(env, config: IntelConfig | None = None) -> list[dict]:
             props = page.get("properties", {})
             items.append(
                 {
-                    **_distribute_row(page),
+                    **_distribute_row(page, relations),
                     "distribute_notes": _plain(
                         props.get("distribute_notes", {}).get("rich_text", [])
                     )
@@ -359,7 +354,7 @@ def query_routed_intel(env, config: IntelConfig | None = None) -> list[dict]:
                     "collections": [
                         c["name"] for c in props.get("collection", {}).get("multi_select", [])
                     ],
-                    "intel": [r["id"] for r in props.get(ARCHIVE_RELATION, {}).get("relation", [])],
+                    "intel": [r["id"] for r in props.get(intel_relation, {}).get("relation", [])],
                 }
             )
         if not resp.get("has_more"):

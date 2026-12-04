@@ -13,6 +13,16 @@ class _Env:
     notion_knowledge_database_id = "kdb"
 
 
+@pytest.fixture(autouse=True)
+def _discovered_relations(monkeypatch):
+    monkeypatch.setattr(ke_notion, "relation_property", lambda env, target, default: "Topic Pages")
+    monkeypatch.setattr(
+        ke_notion,
+        "archive_relations",
+        lambda env: {"knowledge_base": "Topic Pages", "recipes": "Dishes"},
+    )
+
+
 def _patch(monkeypatch, client):
     monkeypatch.setattr(ke_notion, "validate_notion", lambda env: None)
     monkeypatch.setattr(ke_notion, "_get_data_source_id", lambda c, db: f"ds-{db}")
@@ -60,7 +70,7 @@ def _api_error():
 def _relation_pages(relation, updates, *, has_more=False):
     return types.SimpleNamespace(
         retrieve=lambda page_id: {
-            "properties": {"Knowledge Base": {"relation": relation, "has_more": has_more}}
+            "properties": {"Topic Pages": {"relation": relation, "has_more": has_more}}
         },
         update=lambda page_id, properties: updates.append((page_id, properties)),
     )
@@ -136,7 +146,7 @@ def test_get_knowledge_page_fails_loud_when_ambiguous(monkeypatch):
 def test_set_knowledge_relation_is_idempotent(monkeypatch):
     updates = []
     pages = types.SimpleNamespace(
-        retrieve=lambda page_id: {"properties": {"Knowledge Base": {"relation": [{"id": "kp"}]}}},
+        retrieve=lambda page_id: {"properties": {"Topic Pages": {"relation": [{"id": "kp"}]}}},
         update=lambda page_id, properties: updates.append(properties),
     )
     _patch(monkeypatch, types.SimpleNamespace(pages=pages))
@@ -147,12 +157,12 @@ def test_set_knowledge_relation_is_idempotent(monkeypatch):
 def test_set_knowledge_relation_preserves_existing_links(monkeypatch):
     updates = []
     pages = types.SimpleNamespace(
-        retrieve=lambda page_id: {"properties": {"Knowledge Base": {"relation": [{"id": "old"}]}}},
+        retrieve=lambda page_id: {"properties": {"Topic Pages": {"relation": [{"id": "old"}]}}},
         update=lambda page_id, properties: updates.append(properties),
     )
     _patch(monkeypatch, types.SimpleNamespace(pages=pages))
     assert ke_notion.set_knowledge_relation(_Env(), "pg", "kp") is True
-    assert updates == [{"Knowledge Base": {"relation": [{"id": "old"}, {"id": "kp"}]}}]
+    assert updates == [{"Topic Pages": {"relation": [{"id": "old"}, {"id": "kp"}]}}]
 
 
 def test_remove_knowledge_relation_removes_only_the_target(monkeypatch):
@@ -160,7 +170,7 @@ def test_remove_knowledge_relation_removes_only_the_target(monkeypatch):
     relation = [{"id": "other"}, {"id": "kp"}, {"id": "third"}]
     _patch(monkeypatch, types.SimpleNamespace(pages=_relation_pages(relation, updates)))
     assert ke_notion.remove_knowledge_relation(_Env(), "pg", "kp") is True
-    assert updates == [("pg", {"Knowledge Base": {"relation": [{"id": "other"}, {"id": "third"}]}})]
+    assert updates == [("pg", {"Topic Pages": {"relation": [{"id": "other"}, {"id": "third"}]}})]
 
 
 def test_remove_knowledge_relation_writes_nothing_when_absent(monkeypatch):
@@ -188,7 +198,7 @@ def test_remove_knowledge_relation_truncated_message_names_the_item_and_the_manu
         monkeypatch,
         types.SimpleNamespace(pages=_relation_pages([{"id": "kp"}], [], has_more=True)),
     )
-    with pytest.raises(RuntimeError, match=r"pg's Knowledge Base .* link to kp in Notion manually"):
+    with pytest.raises(RuntimeError, match=r"pg's Topic Pages .* link to kp in Notion manually"):
         ke_notion.remove_knowledge_relation(_Env(), "pg", "kp")
 
 
@@ -198,7 +208,7 @@ def test_remove_knowledge_relation_wraps_write_errors(monkeypatch, error):
         raise error
 
     pages = types.SimpleNamespace(
-        retrieve=lambda page_id: {"properties": {"Knowledge Base": {"relation": [{"id": "kp"}]}}},
+        retrieve=lambda page_id: {"properties": {"Topic Pages": {"relation": [{"id": "kp"}]}}},
         update=_update,
     )
     _patch(monkeypatch, types.SimpleNamespace(pages=pages))
@@ -273,7 +283,7 @@ def test_query_items_on_page_dedupes(monkeypatch):
     rows = ke_notion.query_items_on_page(_Env(), "Painting", "kp")
     assert [(r["page_id"], r["status"]) for r in rows] == [("a", "Routed"), ("b", "Distributed")]
     flt = calls[0]["filter"]
-    assert {"property": "Knowledge Base", "relation": {"contains": "kp"}} in flt["or"]
+    assert {"property": "Topic Pages", "relation": {"contains": "kp"}} in flt["or"]
     branches = [b for b in flt["or"] if "and" in b]
     assert sorted(b["and"][1]["select"]["equals"] for b in branches) == ["Distributed", "Routed"]
     assert all(b["and"][0]["select"]["equals"] == "Painting" for b in branches)
@@ -290,3 +300,20 @@ def test_get_page_boundary_joins_the_test_and_what_the_page_owns(monkeypatch):
 def test_get_page_boundary_is_none_when_the_page_has_none(monkeypatch):
     _patch(monkeypatch, _boundary_client({"Boundary": _rich(""), "Boundary owns": _rich("")}))
     assert ke_notion.get_page_boundary(_Env(), "p1") is None
+
+
+def test_set_knowledge_relation_writes_the_relation_found_by_target(monkeypatch):
+    seen, updates = [], []
+    monkeypatch.setattr(
+        ke_notion,
+        "relation_property",
+        lambda env, target, default: seen.append((target, default)) or "Topic Pages",
+    )
+    pages = types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": {"Topic Pages": {"relation": []}}},
+        update=lambda page_id, properties: updates.append(properties),
+    )
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    assert ke_notion.set_knowledge_relation(_Env(), "pg", "kp") is True
+    assert updates == [{"Topic Pages": {"relation": [{"id": "kp"}]}}]
+    assert seen == [("kdb", "Knowledge Extract")]

@@ -1,6 +1,8 @@
 """Notion calls every destination shares: reading Routed items, marking an item done, appending and
 reading blocks, and the entry blocks a destination writes."""
 
+import logging
+
 import httpx
 from notion_client import Client
 from notion_client.errors import APIResponseError, HTTPResponseError, RequestTimeoutError
@@ -9,7 +11,60 @@ from insta_save.adapters.notion import _get_data_source_id, _rich_text, _select
 from insta_save.config.env import EnvConfig, validate_notion
 
 
-def _distribute_row(page: dict) -> dict:
+log = logging.getLogger(__name__)
+
+_relation_cache: dict[tuple[str, str], str] = {}
+
+
+def relation_name(props: dict, data_source_id: str) -> str | None:
+    """The property in `props` that is a relation to `data_source_id`, if any."""
+    for name, prop in props.items():
+        if (
+            prop.get("type") == "relation"
+            and prop["relation"].get("data_source_id") == data_source_id
+        ):
+            return name
+    return None
+
+
+def relation_property(env: EnvConfig, target_database_id: str | None, default: str) -> str:
+    """The archive property whose relation points at `target_database_id`, else `default`.
+
+    A destination's relation is named by whoever set it up, so it is found by what it points
+    at. The schema is read once per archive/target pair for the life of the process."""
+    if not target_database_id:
+        return default
+    key = (env.notion_database_id, target_database_id)
+    if key not in _relation_cache:
+        try:
+            client = Client(auth=env.notion_token)
+            archive_ds = _get_data_source_id(client, env.notion_database_id)
+            archive = client.data_sources.retrieve(data_source_id=archive_ds)["properties"]
+            target_ds = _get_data_source_id(client, target_database_id)
+        except (RuntimeError, *_DISTRIBUTE_WRITE_ERRORS) as e:
+            # A stage that never touches this target (an unshared recipe database, say) must not
+            # fail on it; the default is not cached, so a later call retries the discovery.
+            log.warning("notion: could not look up the relation to %s: %s", target_database_id, e)
+            return default
+        _relation_cache[key] = relation_name(archive, target_ds) or default
+    return _relation_cache[key]
+
+
+DEFAULT_KNOWLEDGE_RELATION = "Knowledge Extract"
+DEFAULT_RECIPES_RELATION = "Recipes"
+
+
+def archive_relations(env: EnvConfig) -> dict[str, str]:
+    """The archive properties holding the item's Knowledge Extract and Recipes relations."""
+    return {
+        "knowledge_base": relation_property(
+            env, env.notion_knowledge_database_id, DEFAULT_KNOWLEDGE_RELATION
+        ),
+        "recipes": relation_property(env, env.notion_recipe_database_id, DEFAULT_RECIPES_RELATION),
+    }
+
+
+def _distribute_row(page: dict, relations: dict[str, str]) -> dict:
     props = page.get("properties", {})
 
     def _text(name):
@@ -24,19 +79,22 @@ def _distribute_row(page: dict) -> dict:
         "summary": _text("summary"),
         "tags": [t["name"] for t in props.get("tags", {}).get("multi_select", [])],
         "ig_link": props.get("ig_link", {}).get("url"),
-        "knowledge_base": [r["id"] for r in props.get("Knowledge Base", {}).get("relation", [])],
-        "recipes": [r["id"] for r in props.get("Recipes", {}).get("relation", [])],
+        **{
+            key: [r["id"] for r in props.get(name, {}).get("relation", [])]
+            for key, name in relations.items()
+        },
     }
 
 
 def query_routed_for_target(env: EnvConfig, target: str) -> list:
     """Routed items whose route_target is `target`, carrying everything distribute needs.
 
-    One query, no per-item reads. The item side of the Knowledge Base relation holds at
+    One query, no per-item reads. The item side of the Knowledge Extract relation holds at
     most one page, so the 25-item relation cap (which bites on the page side) never applies."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)
+    relations = archive_relations(env)
     flt = {"and": [{"property": "status", "select": {"equals": "Routed"}},
                    {"property": "route_target", "select": {"equals": target}}]}
     items, cursor = [], None
@@ -45,7 +103,7 @@ def query_routed_for_target(env: EnvConfig, target: str) -> list:
         if cursor:
             kwargs["start_cursor"] = cursor
         resp = client.data_sources.query(ds_id, **kwargs)
-        items.extend(_distribute_row(p) for p in resp.get("results", []))
+        items.extend(_distribute_row(p, relations) for p in resp.get("results", []))
         if not resp.get("has_more"):
             break
         cursor = resp.get("next_cursor")

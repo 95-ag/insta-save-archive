@@ -156,3 +156,21 @@ def test_a_contested_bare_name_with_no_unprefixed_row_is_dropped(monkeypatch):
     out = recipe_notion.query_grocery_rows(env)
     assert "basil" not in out
     assert out["spices - basil"] == "g0" and out["fresh - basil"] == "g1"
+
+
+def test_set_recipe_relation_writes_the_relation_found_by_target(monkeypatch):
+    seen, updates = [], []
+    monkeypatch.setattr(
+        recipe_notion,
+        "relation_property",
+        lambda env, target, default: seen.append((target, default)) or "Dishes",
+    )
+    pages = types.SimpleNamespace(
+        retrieve=lambda page_id: {"properties": {"Dishes": {"relation": [{"id": "old"}]}}},
+        update=lambda page_id, properties: updates.append(properties),
+    )
+    env = types.SimpleNamespace(notion_token="t", notion_recipe_database_id="rdb")
+    _patch(monkeypatch, types.SimpleNamespace(pages=pages))
+    assert recipe_notion.set_recipe_relation(env, "pg", "r1") is True
+    assert updates == [{"Dishes": {"relation": [{"id": "old"}, {"id": "r1"}]}}]
+    assert seen == [("rdb", "Recipes")]

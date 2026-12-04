@@ -13,6 +13,18 @@ class _Env:
     notion_knowledge_database_id = "kdb"
 
 
+RELATIONS = {"knowledge_base": "Topic Pages", "recipes": "Dishes"}
+
+
+_real_archive_relations = shared.archive_relations
+
+
+@pytest.fixture(autouse=True)
+def _fresh_relation_cache(monkeypatch):
+    monkeypatch.setattr(shared, "_relation_cache", {})
+    monkeypatch.setattr(shared, "archive_relations", lambda env: RELATIONS)
+
+
 def _patch(monkeypatch, client):
     monkeypatch.setattr(shared, "validate_notion", lambda env: None)
     monkeypatch.setattr(shared, "_get_data_source_id", lambda c, db: f"ds-{db}")
@@ -28,7 +40,7 @@ def _routed_page():
             "summary": {"rich_text": [{"plain_text": "does a thing"}]},
             "tags": {"multi_select": [{"name": "fitness-workouts"}]},
             "ig_link": {"url": "https://ig/x"},
-            "Knowledge Base": {"relation": [{"id": "kp"}]},
+            "Topic Pages": {"relation": [{"id": "kp"}]},
         },
     }
 
@@ -198,11 +210,11 @@ def test_distribute_row_exposes_the_recipes_relation():
             "summary": {"rich_text": []},
             "tags": {"multi_select": []},
             "ig_link": {"url": None},
-            "Knowledge Base": {"relation": []},
-            "Recipes": {"relation": [{"id": "r1"}, {"id": "r2"}]},
+            "Topic Pages": {"relation": []},
+            "Dishes": {"relation": [{"id": "r1"}, {"id": "r2"}]},
         },
     }
-    assert shared._distribute_row(page)["recipes"] == ["r1", "r2"]
+    assert shared._distribute_row(page, RELATIONS)["recipes"] == ["r1", "r2"]
 
 
 def test_distribute_row_recipes_is_empty_when_the_property_is_absent():
@@ -215,7 +227,109 @@ def test_distribute_row_recipes_is_empty_when_the_property_is_absent():
             "summary": {"rich_text": []},
             "tags": {"multi_select": []},
             "ig_link": {"url": None},
-            "Knowledge Base": {"relation": []},
+            "Topic Pages": {"relation": []},
         },
     }
-    assert shared._distribute_row(page)["recipes"] == []
+    assert shared._distribute_row(page, RELATIONS)["recipes"] == []
+
+
+class _SchemaClient:
+    """Serves `props` as the archive schema and records which data sources were read."""
+
+    def __init__(self, props):
+        self.props = props
+        self.reads = []
+        self.data_sources = types.SimpleNamespace(retrieve=self._retrieve)
+
+    def _retrieve(self, data_source_id):
+        self.reads.append(data_source_id)
+        return {"properties": self.props}
+
+
+def _schema_client(monkeypatch, archive_props):
+    client = _SchemaClient(archive_props)
+    _patch(monkeypatch, client)
+    return client
+
+
+def test_relation_property_finds_a_relation_under_any_name(monkeypatch):
+    props = {
+        "Other": {"type": "relation", "relation": {"data_source_id": "ds-else"}},
+        "Whatever I Called It": {"type": "relation", "relation": {"data_source_id": "ds-kdb"}},
+    }
+    _schema_client(monkeypatch, props)
+    assert shared.relation_property(_Env(), "kdb", "Knowledge Extract") == "Whatever I Called It"
+
+
+def test_relation_property_returns_the_default_when_nothing_points_there(monkeypatch):
+    props = {"Other": {"type": "relation", "relation": {"data_source_id": "ds-else"}}}
+    _schema_client(monkeypatch, props)
+    assert shared.relation_property(_Env(), "kdb", "Knowledge Extract") == "Knowledge Extract"
+
+
+def test_relation_property_returns_the_default_without_a_target(monkeypatch):
+    client = _schema_client(monkeypatch, {})
+    assert shared.relation_property(_Env(), None, "Recipes") == "Recipes"
+    assert client.reads == []
+
+
+def test_relation_property_reads_the_schema_once_per_process(monkeypatch):
+    props = {"Mine": {"type": "relation", "relation": {"data_source_id": "ds-kdb"}}}
+    client = _schema_client(monkeypatch, props)
+    for _ in range(3):
+        assert shared.relation_property(_Env(), "kdb", "Knowledge Extract") == "Mine"
+    assert client.reads == ["ds-db"]
+
+
+def test_relation_property_does_not_serve_another_archives_answer(monkeypatch):
+    schemas = {
+        "ds-a": {"Mine A": {"type": "relation", "relation": {"data_source_id": "ds-kdb"}}},
+        "ds-b": {"Mine B": {"type": "relation", "relation": {"data_source_id": "ds-kdb"}}},
+    }
+    client = types.SimpleNamespace(
+        data_sources=types.SimpleNamespace(
+            retrieve=lambda data_source_id: {"properties": schemas[data_source_id]}
+        )
+    )
+    _patch(monkeypatch, client)
+    monkeypatch.setattr(
+        shared, "_get_data_source_id", lambda c, db: {"a": "ds-a", "b": "ds-b"}.get(db, f"ds-{db}")
+    )
+    env_a = types.SimpleNamespace(notion_token="t", notion_database_id="a")
+    env_b = types.SimpleNamespace(notion_token="t", notion_database_id="b")
+    assert shared.relation_property(env_a, "kdb", "Knowledge Extract") == "Mine A"
+    assert shared.relation_property(env_b, "kdb", "Knowledge Extract") == "Mine B"
+
+
+def _env_with_unreadable_recipes(monkeypatch):
+    def data_source_id(client, database_id):
+        if database_id == "rdb":
+            raise RuntimeError("Notion API error for database rdb")
+        return f"ds-{database_id}"
+
+    props = {"Topic Pages": {"type": "relation", "relation": {"data_source_id": "ds-kdb"}}}
+    _schema_client(monkeypatch, props)
+    monkeypatch.setattr(shared, "_get_data_source_id", data_source_id)
+    return types.SimpleNamespace(
+        notion_token="t",
+        notion_database_id="db",
+        notion_knowledge_database_id="kdb",
+        notion_recipe_database_id="rdb",
+    )
+
+
+def test_relation_property_falls_back_to_the_default_when_the_target_is_unreadable(monkeypatch):
+    env = _env_with_unreadable_recipes(monkeypatch)
+    assert shared.relation_property(env, "rdb", "Recipes") == "Recipes"
+    assert ("db", "rdb") not in shared._relation_cache
+
+
+def test_a_knowledge_extract_read_survives_an_unreadable_recipes_target(monkeypatch):
+    env = _env_with_unreadable_recipes(monkeypatch)
+    monkeypatch.setattr(shared, "archive_relations", _real_archive_relations)
+    page = _routed_page()
+    page["properties"]["Topic Pages"] = {"relation": [{"id": "kp"}]}
+    client = shared.Client()
+    client.data_sources.query = lambda ds, **kw: {"results": [page], "has_more": False}
+    [item] = shared.query_routed_for_target(env, "Some Page")
+    assert item["knowledge_base"] == ["kp"] and item["recipes"] == []

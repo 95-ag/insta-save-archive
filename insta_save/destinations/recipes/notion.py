@@ -13,7 +13,11 @@ from insta_save.adapters.notion import (
     _title,
 )
 from insta_save.config.env import EnvConfig, validate_notion
-from insta_save.destinations.shared import _DISTRIBUTE_WRITE_ERRORS
+from insta_save.destinations.shared import (
+    _DISTRIBUTE_WRITE_ERRORS,
+    DEFAULT_RECIPES_RELATION,
+    relation_property,
+)
 
 
 def write_misrouted(env: EnvConfig, page_id: str, reason: str | None, version: str) -> None:
@@ -176,12 +180,13 @@ def set_recipe_relation(env: EnvConfig, page_id: str, recipe_row_id: str) -> boo
     validate_notion(env)
     client = Client(auth=env.notion_token)
     try:
+        relation = relation_property(env, env.notion_recipe_database_id, DEFAULT_RECIPES_RELATION)
         props = client.pages.retrieve(page_id=page_id)["properties"]
-        current = props.get("Recipes", {}).get("relation", [])
+        current = props.get(relation, {}).get("relation", [])
         if any(r["id"] == recipe_row_id for r in current):
             return False
         linked = current + [{"id": recipe_row_id}]
-        client.pages.update(page_id=page_id, properties={"Recipes": {"relation": linked}})
+        client.pages.update(page_id=page_id, properties={relation: {"relation": linked}})
         return True
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(f"notion: failed to relate {page_id} -> {recipe_row_id}: {e}") from e
