@@ -15,7 +15,7 @@ Turn your Instagram saves into a searchable, organized Notion database — each 
 **Reference**
 - [How it works](#how-it-works) — the pipeline and status flow
 - [Setup](#setup) · [Configuration](#configuration) · [Running](#running) · [Backends](#backends)
-- [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends) · [Distribute](#distribute-optional) · [Recipe](#recipe-optional) · [Intelligence Database](#intelligence-database-optional)
+- [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends) · [Tier 2 — destinations](#tier-2--destinations-optional) · [Distribute](#distribute-optional) · [Recipe](#recipe-optional) · [Intelligence Database](#intelligence-database-optional)
 - [Failures, guardrails, backup](#failures-guardrails-backup) · [Reprocessing](#reprocessing) · [Troubleshooting](#troubleshooting)
 - [Requirements](#requirements) · [Repo layout](#repo-layout)
 
@@ -287,7 +287,7 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --source-id <id>      # route: route this one item (e.g. a collection-less item); intel: limit to these ids, comma-separated
           --build-key           # route only: freeze the boundary-check answer key from live Notion (read-only)
           --evaluate            # route only: score the boundary check against the answer key (writes only a report)
-          --setup               # intel only: one-off Intelligence Database schema setup
+          --setup               # intel: one-off Intelligence Database schema setup (distribute, recipe: contract, Tasks 16-17)
           --accept-possible <ids>  # intel --apply: merge these saves' possible matches into your rows
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
           --boundary-check      # route only: check each item against the pages' Boundary (--dry-run saves the moves, the live run replays them)
@@ -350,6 +350,200 @@ In **Cowork**, one kickoff message per lane drives the loop; if the session dies
 Notion status resumes exactly where it left off. `claude-p`/`local`/`api` do steps 1–3 automatically.
 One call drains the group's text lane, then its vision lane when the backend can see images;
 `--lane` limits it to one. The session backends take one lane per call (`text` when `--lane` is omitted).
+
+## Tier 2 — destinations (optional)
+
+Everything above fills your archive database with tagged saves. Tier 2 goes one step further and
+**files each save somewhere you will look**: `route` labels every `Tagged` item with a destination,
+and three attended stages turn a routed item into content there.
+
+| Destination | CLI stage | Files a save as | Database env var |
+|---|---|---|---|
+| **Knowledge Extract** | `distribute` | an entry on a topic page | `NOTION_TOPICS_DATABASE_ID` |
+| **Recipes** | `recipe` | one row per recipe | `NOTION_RECIPE_DATABASE_ID` (+ `NOTION_GROCERY_DATABASE_ID`, optional) |
+| **Biz Research Log** | `intel` | a row per brand or lesson | `NOTION_RESEARCH_DATABASE_ID` |
+
+You can adopt any one of them, or all three; none needs another. The stages are attended only — they
+never run as part of `isa run --mode first-time|incremental`. A plain run stages its proposal and writes
+no content, and `--apply` (and `--setup`) ask for confirmation first; `--yes` skips the prompt, and a
+non-interactive run without it refuses. A plain `distribute` or `recipe` run does still mark items
+already filed as `Distributed`; `intel` marks them only in `--apply`.
+The database names above are the defaults the examples use. A database's title is yours to choose in
+Notion; what must match is the route target — the page title for Knowledge Extract, and `target` in
+`recipes.json` / `intel.json` for the other two.
+
+### Routing
+
+Copy `config/routes.example.json` to `config/routes.json` and give it one rule into each destination
+you use. A rule maps a tag (or primary topic, collection or group) to a **route target** — the name of
+a Knowledge Extract page, of the recipe database, or of the research database:
+
+```json
+{
+  "by_tag": [
+    ["pottery", "Ceramics"],
+    ["recipe", "Recipes"],
+    ["competitor", "Biz Research Log"]
+  ]
+}
+```
+
+Then `isa run --stage route`. How rules are matched, `--reroute` and the boundary check are under
+[`routes.json`](#routesjson--optional-routing-committed-example). The `route_target` property and the
+`Routed` / `Distributed` / `Misrouted` statuses are added to the archive when the route stage or a
+destination stage first runs.
+
+### Setting up a destination
+
+The steps are the same for all three:
+
+1. In Notion, create the destination database (for Knowledge Extract, the topic pages database).
+   The generic name above is only a suggestion.
+2. Open its **Connections** menu and add the same integration you gave the archive database.
+3. Copy its 32-character id from the URL into `.env` under the variable in the table.
+4. Run `isa run --stage <stage> --setup`. It adds what is missing — the destination's columns where it
+   has any, and the two-way relation to the archive database — and reports what is live.
+   - It shows its plan and asks before writing; `--yes` skips the prompt, and a non-interactive run
+     refuses without it.
+   - A relation you already made by hand is found by the database it points at and left alone.
+   - Repeating it changes nothing once everything exists.
+5. Add the destination's config file if it has one (below), then run the stage.
+
+*Contract, not yet implemented:* today only `intel` has `--setup` (what it does is under Biz Research
+Log). `distribute` gains it in Task 16 and `recipe` in Task 17, behaving as step 4 describes.
+
+**Option values.** A select or multi-select value that is not among the column's live options is not
+added by ISA in `intel`: it is dropped from the row and reported in the staging queue. Add the options
+you want to those columns in Notion before the first run. The `recipe` stage does not check live
+options; it writes the values it has, and what Notion does with an unknown option is not something ISA
+handles.
+
+### Knowledge Extract (`isa run --stage distribute`)
+
+Files each routed save into a topic page as one **entry** — a bold lead, a link back to the post, and
+labelled points under it — or a one-line pointer when the save is too thin for an entry. It adds after
+your own writing and removes only what it wrote itself. Full behaviour: [Distribute](#distribute-optional).
+
+**Notion setup.** Create a database whose rows are your topic pages (one page per route target, titled
+exactly as the target is named in `routes.json`), share it, set `NOTION_TOPICS_DATABASE_ID`, then run
+`isa run --stage distribute --setup`.
+
+*Contract, not yet implemented (Task 16):* setup creates the relation from the archive to the pages
+(default name `Knowledge Extract`) when the archive has none pointing at that database. It also creates
+the `stage+action` multi-select on the topic pages database, with an `inbox` option, when it is
+missing — an apply that places an item adds `inbox` to it.
+
+**Pages.** A page may follow the optional template: the first `heading_1`
+is the content anchor, and everything above it (table of contents, a `Quick Access` block) is left
+untouched. `Quick Access`, if you have one, sits above that first heading_1 as a smaller heading
+(H2 or H3). Distribute refuses a page whose first heading_1 is Quick Access, and `--rebuild` refuses a
+page with a Quick Access heading below the first heading_1.
+
+*Contract, not yet implemented (Task 16):* a page can also be **blank** — no template, no table of
+contents, no Quick Access — and entries are then appended to the end of the page.
+
+**Your text is guarded.** Distribute refuses to run without `data/kb-user-blocks.json` (or the file
+named by `KB_USER_BLOCKS`). With no text of yours merged into entries, create it holding exactly:
+
+```bash
+mkdir -p data && echo '{}' > data/kb-user-blocks.json
+```
+
+**Config.** `config/run.json` → `distribute` (`backend`, `model`, `refuse_pages`, `widen_tables`; see
+[`run.json`](#runjson--how-a-run-behaves-committed-example-runexamplejson)). `refuse_pages` lists pages
+that hold only your own material, so nothing is filed into them.
+
+**Commands.**
+
+```bash
+isa run --stage distribute --target "<page name>"             # stage a proposal + diff, no page write
+isa run --stage distribute --target "<page name>" --apply     # confirm, then write
+isa run --stage distribute --target "<page name>" --rebuild   # remove ISA's entries, keep your text
+isa run --stage distribute --target "<page name>" --tables    # run only the table pass
+```
+
+**Advanced — the boundary check.** Give pages `Boundary`, `Boundary owns` and `Boundary redirects`
+text properties describing what each page is for, and `isa run --stage route --boundary-check` asks a
+model whether the page the tags picked really owns each item. It is a dry run first, then a replay of
+the saved moves. Details under [`routes.json`](#routesjson--optional-routing-committed-example).
+Without those properties, routing is by `routes.json` alone.
+
+### Recipes (`isa run --stage recipe`)
+
+Creates one new row per recipe in a recipe database: a title, a body with ingredients, numbered steps
+and any tips, the post link in `Video Link`, and the axis columns below. Full behaviour:
+[Recipe](#recipe-optional).
+
+Today the stage fills `Cuisine`, `Taste`, `Course` and `Nutrition` (multi-select) and `Effort` (select)
+from built-in value lists. The generic row — title, `Cuisine`, `Video Link` and nothing else unless
+you configure it — is the contract (Task 17, below).
+
+**Notion setup.** Create a database named `Recipes`, share it, set `NOTION_RECIPE_DATABASE_ID`, then
+run `isa run --stage recipe --setup`. To have ingredient lines linked to a grocery list, also create a
+`Groceries` database, share it and set `NOTION_GROCERY_DATABASE_ID`.
+
+*Contract, not yet implemented (Task 17):* setup adds the missing axis and link columns and the
+`Recipes` relation to the archive. With `NOTION_GROCERY_DATABASE_ID` set, setup also creates the
+`Ingredients` relation from the recipe database to the grocery database when it is missing; matched
+ingredient lines are written to it.
+
+**Config.** `config/recipes.json`, from `config/recipes.example.json`: `target` (the route target you
+gave the recipe database), `families` (an optional object mapping each dish family to a one-line
+definition, used to title rows `Family - Variant`) and `tag_axes` (a deterministic map from an archive
+tag to extra columns). Today `Cuisine`, `Taste`, `Course`, `Nutrition` and `Effort` are always asked of
+the model and written from the built-in lists.
+
+*Contract, not yet implemented (Task 17):* these keys are added.
+- `axes` names the multi-select columns the model fills, each with its allowed values, or `null` to
+  read the values live from the database's options (default `{"Cuisine": null}`).
+- `effort` lists the allowed `Effort` values (a select column); when absent, `Effort` is not written
+  or asked.
+- `link_column` names the url column that holds the post link (default `Video Link`).
+- Anything you leave out of the config is then not written and not asked of the model.
+
+**Commands.**
+
+```bash
+isa run --stage recipe            # stage rows under tmp/recipe/, writes nothing
+isa run --stage recipe --apply    # confirm, then create the rows
+```
+
+### Biz Research Log (`isa run --stage intel`)
+
+For saves about a business you follow or learn from: one row per **brand** the save is about and one
+per **lesson** it teaches, filled only with what the save itself states. Later saves of the same brand
+pile onto its row, and only empty cells are written. Full behaviour:
+[Intelligence Database](#intelligence-database-optional).
+
+**Notion setup.** Create a database named `Biz Research Log`, share it, set `NOTION_RESEARCH_DATABASE_ID`,
+then run `isa run --stage intel --setup`. Today it renames the title column to `Name`, creates
+`Research Status` with its options `Imported`, `Enriched` and `Reviewed` when that column is absent,
+and creates the relation to the archive when there is none.
+
+*Contract, not yet implemented (Task 18):* setup also adds every other configured column that is
+missing — by default `Kind` (Brand / Lesson), `Sells`, `Price`, `Saved because`, `Instagram URL` and
+`Website` — gives `Kind` its `Brand` and `Lesson` options, and names the archive relation
+`Biz Research Log`.
+
+**Config.** `config/intel.json`, from `config/intel.example.json`. The one key you must fill is
+`business`: a line saying what your business makes or sells, which the model uses to judge what is
+relevant. Everything else defaults to the generic set: `target`, `columns`, constant cells,
+derived-cell and teach rules.
+
+*Contract, not yet implemented (Task 18):* the shipped prompt is built around `business` and refuses
+to render without it. Today `business` is read but the shipped prompt does not use it.
+
+To change the prompt, copy `prompts/intel_v1.3.txt` into `config/prompts/` and edit it (see
+[Configuration](#configuration)).
+
+**Commands.**
+
+```bash
+isa run --stage intel                       # stage under tmp/intel/, writes nothing to the log
+isa run --stage intel --apply               # confirm, then write
+isa run --stage intel --source-id a,b,c     # limit to given source ids
+isa run --stage intel --apply --accept-possible a,b
+```
 
 ## Recipe (optional)
 
@@ -428,7 +622,7 @@ every row ISA creates — never on yours) and the `Insta Saves` relation, plus a
 row body. A Competitor with no stated country gets `Country` = India (trust `inferred`), on a new row or one
 whose `Brand Type` holds Competitor. Only **empty** cells are written; the one exception is adding `Learning`
 to a filled `Brand Type`, and only on a row ISA made. A select value with no live option is dropped and
-reported — ISA never adds an option. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
+reported; this holds for the model's values and the constant cells. `Research Status` is written as `Imported` without that check, and `recipe` does not check live options at all. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
 
 `--apply` writes each row's body, cells and status and re-reads it; only when **every** row of a save verified
 does it relate the save to all of them in one write and mark it `Distributed`. A save with a row that failed stays
