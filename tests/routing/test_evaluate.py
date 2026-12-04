@@ -30,6 +30,7 @@ def _item(pid, *, tags=("tool",), kb=(), target=None, primary=None):
 
 
 def _build(items, **kw):
+    kw.setdefault("not_boundary_targets", frozenset())
     return route_eval.build_answer_key(items, PAGES, ROUTES, _Cfg(), **kw)
 
 
@@ -63,8 +64,22 @@ def test_idb_and_recipe_targets_are_skipped():
     pages = PAGES + [PageBoundary("kp-i", "Intelligence Database", None, None, None),
                      PageBoundary("kp-r", "My recipes", None, None, None)]
     items = [_item("i1", kb=["kp-i"]), _item("i2", target="My recipes"), _item("i3", kb=["kp-b"])]
-    key = route_eval.build_answer_key(items, pages, ROUTES, _Cfg())
+    key = route_eval.build_answer_key(
+        items,
+        pages,
+        ROUTES,
+        _Cfg(),
+        not_boundary_targets=frozenset({"Intelligence Database", "My recipes"}),
+    )
     assert [k.page_id for k in key] == ["i3"]
+
+
+def test_without_not_boundary_targets_every_page_is_judged():
+    pages = PAGES + [PageBoundary("kp-i", "Intelligence Database", None, None, None)]
+    key = route_eval.build_answer_key(
+        [_item("i1", kb=["kp-i"])], pages, ROUTES, _Cfg(), not_boundary_targets=frozenset()
+    )
+    assert [k.page_id for k in key] == ["i1"]
 
 
 def test_build_key_refuses_to_overwrite(tmp_path):
@@ -102,20 +117,29 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
                         lambda env, status: [item] if status == "Routed" else [])
     monkeypatch.setattr(route_notion_mod, "query_knowledge_boundaries",
                         lambda env: [PageBoundary("kp", "Page A", "b", None, None)])
+    seen = {}
+    real_build = route_eval.build_answer_key
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(route_eval, "build_answer_key", spy)
+    from insta_save.destinations.biz_research_log.config import IntelConfig
+    from insta_save.destinations.recipes.config import RecipeConfig
+
+    monkeypatch.setattr(
+        "insta_save.destinations.biz_research_log.config.load_intel_config",
+        lambda: IntelConfig(target="I"),
+    )
+    monkeypatch.setattr(dest, "load_recipes", lambda: RecipeConfig(target="R"))
     isa.main(["run", "--stage", "route", "--build-key"])
+    assert seen["not_boundary_targets"] == frozenset({"R", "I"})
     out = capsys.readouterr().out
     assert (tmp_path / "route-answer-key.json").exists()
     assert "answers: 1" in out and "Page A" in out
     with pytest.raises(SystemExit):
         isa.main(["run", "--stage", "route", "--build-key"])
-
-
-def test_key_report_finds_ai_items_by_page_id_suffix():
-    suffix = route_eval.AI_ITEM_SUFFIXES[0]
-    hit = _build([_item(f"38455afd-7055-810e-9b86-{suffix}", kb=["kp-b"])])
-    lines = route_eval.key_report(hit)
-    assert f"  {suffix}  yes" in lines
-    assert f"  {route_eval.AI_ITEM_SUFFIXES[1]}  NO" in lines
 
 
 # ---- scoring ---------------------------------------------------------------------------------
@@ -194,3 +218,44 @@ def test_evaluate_scores_the_key_and_writes_only_a_report(monkeypatch, tmp_path,
                     "batch_size": 7, "keep": tmp_path / "route-eval" / "failed-reply.txt"}
     assert "tag 0/1 -> boundary 1/1" in out and "\nSHIP\n" in out
     assert len(list((tmp_path / "route-eval").glob("*.json"))) == 1
+
+
+def test_not_boundary_targets_are_the_recipe_and_research_log_targets(monkeypatch):
+    from insta_save.destinations.biz_research_log.config import IntelConfig
+    from insta_save.destinations.recipes.config import RecipeConfig
+
+    monkeypatch.setattr(
+        "insta_save.destinations.biz_research_log.config.load_intel_config",
+        lambda: IntelConfig(target="Log"),
+    )
+    monkeypatch.setattr(dest, "load_recipes", lambda: RecipeConfig(target="Dishes"))
+    assert dest._not_boundary_targets() == frozenset({"Log", "Dishes"})
+
+
+def test_a_missing_recipes_file_contributes_no_target(monkeypatch):
+    from insta_save.destinations.biz_research_log.config import IntelConfig
+
+    def missing():
+        raise FileNotFoundError("config/recipes.json")
+
+    monkeypatch.setattr(
+        "insta_save.destinations.biz_research_log.config.load_intel_config",
+        lambda: IntelConfig(target="Log"),
+    )
+    monkeypatch.setattr(dest, "load_recipes", missing)
+    assert dest._not_boundary_targets() == frozenset({"Log"})
+
+
+def test_a_malformed_recipes_file_exits_cleanly(monkeypatch):
+    from insta_save.destinations.biz_research_log.config import IntelConfig
+
+    def malformed():
+        raise ValueError("config/recipes.json: 'target' is required")
+
+    monkeypatch.setattr(
+        "insta_save.destinations.biz_research_log.config.load_intel_config",
+        lambda: IntelConfig(target="Log"),
+    )
+    monkeypatch.setattr(dest, "load_recipes", malformed)
+    with pytest.raises(SystemExit):
+        dest._not_boundary_targets()

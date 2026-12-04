@@ -115,6 +115,23 @@ def _boundary_change_lines(changes: list[dict]) -> list[str]:
     ]
 
 
+def _not_boundary_targets() -> frozenset[str]:
+    """Pages owned by the recipe and research-log stages, which boundary routing never judges."""
+    from insta_save.destinations.biz_research_log.config import load_intel_config
+
+    def recipes_or_none():
+        try:
+            return load_recipes()
+        except FileNotFoundError:
+            return None
+
+    targets = {_guard(load_intel_config).target}
+    recipes = _guard(recipes_or_none)
+    if recipes is not None:
+        targets.add(recipes.target)
+    return frozenset(targets)
+
+
 def _build_route_key(env, collections_cfg) -> list[str]:
     """Build and freeze the route answer key from live Notion; returns the lines to print."""
     from insta_save.adapters.notion import query_by_status
@@ -126,7 +143,13 @@ def _build_route_key(env, collections_cfg) -> list[str]:
         raise SystemExit(f"{path} exists — the answer key is frozen; delete it to rebuild")
     items = query_by_status(env, "Routed") + query_by_status(env, "Distributed")
     pages = query_knowledge_boundaries(env)
-    key = route_eval.build_answer_key(items, pages, load_routes(), collections_cfg)
+    key = route_eval.build_answer_key(
+        items,
+        pages,
+        load_routes(),
+        collections_cfg,
+        not_boundary_targets=_not_boundary_targets(),
+    )
     route_eval.write_answer_key(path, key)
     return [
         f"wrote {_rel(str(path))} ({len(key)} items from {len(items)} read)",
