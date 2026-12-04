@@ -7,7 +7,7 @@ json` with the prompt on STDIN (enrich prompts exceed argv limits), parses the e
 Spike-confirmed (2026-06-18): envelope text key is `result`; no fences in practice; claude -p
 reads slide images by file path so the vision lane works with the same IMAGES:-path prompt
 contract as claude-code -> VISION_CAPABLE=True. fill is lane-agnostic (prompt.txt carries the
-image paths). claude -p always runs from a clean cwd (no project CLAUDE.md); vision batches pass --add-dir for the slide-image dirs so the Read tool can access them without loading project context."""
+image paths). Every call runs with no tools, or Read only for vision (see _run_claude_p). claude -p always runs from a clean cwd (no project CLAUDE.md); vision batches pass --add-dir for the slide-image dirs so the Read tool can access them without loading project context."""
 import json
 import logging
 import os
@@ -61,18 +61,37 @@ def _run_claude_p(prompt: str, model: str, add_dirs=None, *, output="json") -> s
     keeping prompt-cache behaviour unchanged. `add_dirs` grants the Read tool access to
     extra directories WITHOUT loading project context — vision batches pass the
     slide-image dirs (Claude Code confines file reads to its workspace, so the image dirs
-    must be explicitly allowed). Raises RuntimeError on non-zero exit or error envelope."""
+    must be explicitly allowed). The prompt carries untrusted Instagram text, so the call is
+    locked to text: `--restricted` ignores the user's settings (their `auto` mode never
+    applies) and drops Bash/WebFetch, `--strict-mcp-config` drops every connector, and
+    `--tools` leaves nothing (text) or only Read (vision, confined to `add_dirs`).
+    Raises RuntimeError on non-zero exit or error envelope."""
     if output not in ("json", "text"):
         raise ValueError(f"_run_claude_p: unknown output mode {output!r}")
     override = _INLINE_OVERRIDE if output == "json" else _TEXT_OVERRIDE
-    cmd = ["claude", "-p", "--model", _cli_model(model), "--output-format", "json"]
+    cmd = [
+        "claude",
+        "-p",
+        "--model",
+        _cli_model(model),
+        "--output-format",
+        "json",
+        "--restricted",
+        "--strict-mcp-config",
+        "--tools",
+        "Read" if add_dirs else "",
+    ]
     for d in add_dirs or []:
         cmd += ["--add-dir", d]
     cwd = _clean_cwd()
     try:
         proc = subprocess.run(
-            cmd, input=prompt + override, capture_output=True, text=True,
-            timeout=_TIMEOUT_S, cwd=cwd,
+            cmd,
+            input=prompt + override,
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_S,
+            cwd=cwd,
         )
     finally:
         shutil.rmtree(cwd, ignore_errors=True)  # don't leave the scratch cwd behind

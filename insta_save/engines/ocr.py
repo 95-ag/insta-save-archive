@@ -298,6 +298,7 @@ def extract_ocr_frames(
                 "--output", video_path,
                 "--quiet",
                 "--no-warnings",
+                "--",
                 ig_link,
             ],
             capture_output=True,

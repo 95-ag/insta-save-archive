@@ -273,7 +273,7 @@ def extract_metadata_ytdlp(url: str, cookies_txt: str) -> dict:
     try:
         result = subprocess.run(
             [yt_dlp, "-j", "--no-warnings", "--ignore-no-formats-error",
-             "--cookies", cookies_txt, url],
+             "--cookies", cookies_txt, "--", url],
             capture_output=True, text=True, timeout=60,
         )
     except subprocess.TimeoutExpired:

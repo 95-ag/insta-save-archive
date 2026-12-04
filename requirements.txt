@@ -11,7 +11,7 @@ python-dotenv==1.2.2
 rich>=13.0
 
 # Phase 2 — transcript extraction
-yt-dlp==2026.3.17
+yt-dlp==2026.7.4
 faster-whisper==1.2.1
 
 # Phase 2 — OCR

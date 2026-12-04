@@ -17,6 +17,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, BrowserContext, Playwright, TimeoutError as PlaywrightTimeout
 
+from insta_save.adapters.instagram.cookies import write_private
 from insta_save.config.env import EnvConfig
 
 INSTAGRAM_HOME = "https://www.instagram.com/"
@@ -129,7 +130,7 @@ def _load_cookies(context: BrowserContext, cookies_file: Path) -> bool:
 
 def _save_cookies(context: BrowserContext, cookies_file: Path) -> None:
     cookies = context.cookies()
-    cookies_file.write_text(json.dumps(cookies, indent=2))
+    write_private(cookies_file, json.dumps(cookies, indent=2))
     log.info("session: saved %d cookies to %s", len(cookies), cookies_file)
 
 

@@ -1,7 +1,19 @@
 """JSON session cookies → Netscape format (yt-dlp's --cookies requires Netscape)."""
 
 import json
+import os
 from pathlib import Path
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write `text` owner-only. fchmod narrows a file that already exists at a wider mode,
+    which os.open's mode argument alone would leave untouched."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(text)
 
 
 def json_cookies_to_netscape(json_path, out_path) -> str:
@@ -19,6 +31,5 @@ def json_cookies_to_netscape(json_path, out_path) -> str:
             str(expires), c["name"], c["value"],
         ]))
     out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines), encoding="utf-8")
+    write_private(out, "\n".join(lines))
     return str(out)

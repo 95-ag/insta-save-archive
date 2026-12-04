@@ -4,6 +4,8 @@ node_modules/
 
 # secrets
 .env
+.env.*
+!.env.example
 session_cookies.json
 
 # staging only — safe to wipe (transcription audio, OCR frames, per-run stage files)

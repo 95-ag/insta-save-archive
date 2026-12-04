@@ -62,7 +62,7 @@ def extract_transcript(ig_link: str, shortcode: str, tmp_dir: str, cookies_json:
         yt = str(Path(sys.executable).parent / "yt-dlp")
         result = subprocess.run(
             [yt, "--cookies", cookies_txt, "--extract-audio", "--audio-format", "mp3",
-             "--output", audio_path, "--quiet", "--no-warnings", ig_link],
+             "--output", audio_path, "--quiet", "--no-warnings", "--", ig_link],
             capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
         )
         if result.returncode != 0:
