@@ -4,8 +4,8 @@ memory, and build the Notion blocks they place. Nothing here touches Notion."""
 import copy
 import json
 
-from insta_save import kb_guard
-from insta_save.kb_tree import (
+from insta_save.destinations.knowledge_extract import guard
+from insta_save.destinations.knowledge_extract.tree import (
     _HEADING_LEVELS,
     Node,
     _own_link_keys,
@@ -119,7 +119,7 @@ def _load_json(text: str) -> dict:
 
 
 def _ids(tree: list) -> dict:
-    return {n.id: n for n in kb_guard._walk(tree) if n.id}
+    return {n.id: n for n in guard._walk(tree) if n.id}
 
 
 def _check_target(value, known: set, field: str) -> None:
@@ -282,7 +282,7 @@ def _container(tree: list, node: Node):
     """The sibling list that holds `node`, by identity."""
     if any(n is node for n in tree):
         return tree
-    for parent in kb_guard._walk(tree):
+    for parent in guard._walk(tree):
         if any(n is node for n in parent.children):
             return parent.children
     return None
@@ -303,7 +303,7 @@ def _slot(tree: list, under: Node | None, after: Node | None) -> tuple:
         siblings = under.children
     if after is not None:
         # A model often names a nested child (a point under an entry): file after the entry.
-        anchor = next((n for n in siblings if any(m is after for m in kb_guard._walk([n]))), None)
+        anchor = next((n for n in siblings if any(m is after for m in guard._walk([n]))), None)
         if anchor is None:
             raise ValueError("'after' is not among the siblings of 'under'")
         return siblings, _position(siblings, anchor) + 1
@@ -431,12 +431,12 @@ def apply_tables(tree: list, tables: dict, items: dict) -> list:
 
 def _node_text(node: Node) -> str:
     if node.type == "table_row":
-        return " ".join(kb_guard._row_cells(node))
+        return " ".join(guard._row_cells(node))
     return plain_text(node)
 
 
 def _subtree_text(node: Node) -> str:
-    return "\n".join(_node_text(n) for n in kb_guard._walk([node]))
+    return "\n".join(_node_text(n) for n in guard._walk([node]))
 
 
 def _source(item: dict) -> str:
@@ -450,17 +450,17 @@ def _item_by_key(items: dict, key: str) -> dict | None:
 def ops_violations(before: list, after: list, *, widen_tables: set, items: dict) -> list:
     """Every reason `after` may not replace `before`: a user block touched, an entry's fact
     lost when it was converted, or a number or URL in new content that its item never states."""
-    problems = kb_guard.user_block_violations(before, after, widen_tables=widen_tables)
-    old, new = kb_guard._index(before), kb_guard._index(after)
+    problems = guard.user_block_violations(before, after, widen_tables=widen_tables)
+    old, new = guard._index(before), guard._index(after)
     removed = set(old) - set(new)
-    fresh = [n for n in kb_guard._walk(after) if n.id is None]
+    fresh = [n for n in guard._walk(after) if n.id is None]
     new_texts = [_node_text(n) for n in fresh]
     for node_id in sorted(removed):
         node, parent_id, _ = old[node_id]
         if node.provenance != "isa" or parent_id in removed:
             continue
         # "Watch" is the glue word of a reel link, not a fact an entry could lose.
-        lost = kb_guard.fact_loss(node, new_texts) - {"Watch"}
+        lost = guard.fact_loss(node, new_texts) - {"Watch"}
         if lost:
             problems.append(
                 f"entry {node_id} ({node.type}) lost facts when converted: {sorted(lost)}"
@@ -478,7 +478,7 @@ def ops_violations(before: list, after: list, *, widen_tables: set, items: dict)
         if item is None:
             continue
         known = "\n".join(accepted.get(k, "") for k in keys)
-        invented = kb_guard.ungrounded(_subtree_text(node), _source(item) + known)
+        invented = guard.ungrounded(_subtree_text(node), _source(item) + known)
         if invented:
             problems.append(
                 f"new {node.type} for item {item['source_id']} states ungrounded {sorted(invented)}"
@@ -492,7 +492,7 @@ def ops_violations(before: list, after: list, *, widen_tables: set, items: dict)
             link_key(h) for h in item_links(before_node)
         }
         item = next((i for i in (_item_by_key(items, k) for k in added) if i), None)
-        if item and (invented := kb_guard.ungrounded(tail, _source(item))):
+        if item and (invented := guard.ungrounded(tail, _source(item))):
             problems.append(f"merge into {node_id} states ungrounded {sorted(invented)}")
     problems += [
         f"new heading {text!r} has nothing under it" for text in _empty_new_headings(after)

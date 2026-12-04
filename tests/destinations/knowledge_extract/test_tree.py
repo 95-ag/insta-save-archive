@@ -1,7 +1,7 @@
 import pytest
 
-from insta_save import kb_tree
-from insta_save.kb_tree import Node, build_tree, item_links, normalise, plain_text, render
+from insta_save.destinations.knowledge_extract import tree
+from insta_save.destinations.knowledge_extract.tree import Node, build_tree, item_links, normalise, plain_text, render
 
 
 def _span(text, *, url=None, bold=False):
@@ -132,19 +132,19 @@ def test_content_region_starts_at_first_heading_1():
             _block("paragraph", [_span("x")], bid="p"),
         ]
     )
-    assert [n.id for n in kb_tree.content_region(nodes)] == ["h", "p"]
+    assert [n.id for n in tree.content_region(nodes)] == ["h", "p"]
 
 
 def test_content_region_refuses_quick_access_h1():
     nodes = build_tree([_block("heading_1", [_span("🔗 Quick Access")])])
     with pytest.raises(RuntimeError, match="Quick Access"):
-        kb_tree.content_region(nodes)
+        tree.content_region(nodes)
 
 
 def test_tree_survives_a_json_round_trip_with_provenance():
     import json
 
-    from insta_save.kb_tree import tree_from_json, tree_to_json
+    from insta_save.destinations.knowledge_extract.tree import tree_from_json, tree_to_json
 
     block = {
         "id": "a",

@@ -8,7 +8,7 @@ import pytest
 
 from insta_save.backends.base import TerminalBackendError
 from insta_save.routing.config import Routes
-from insta_save.stages import distribute as dist
+from insta_save.destinations.knowledge_extract import stage as dist
 
 TAGS = {"fitness-workouts", "mobility-posture"}
 CTYPES = ["tutorial", "tips-hacks", "explainer"]
@@ -161,8 +161,8 @@ ROUTES = Routes(
 
 # ---- prepare and fill on the block tree ------------------------------------------------------
 
-from insta_save import kb_ops, kb_tree  # noqa: E402
-from insta_save.kb_tree import build_tree, classify, tree_from_json, tree_to_json  # noqa: E402
+from insta_save.destinations.knowledge_extract import ops as kb_ops, tree as kb_tree  # noqa: E402
+from insta_save.destinations.knowledge_extract.tree import build_tree, classify, tree_from_json, tree_to_json  # noqa: E402
 
 REEL_A = "https://www.instagram.com/reel/AAA/"
 REEL_B = "https://www.instagram.com/reel/BBB/"

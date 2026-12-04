@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from insta_save import kb_ops
-from insta_save.kb_tree import Node, build_tree, classify, plain_text, render
+from insta_save.destinations.knowledge_extract import ops as kb_ops
+from insta_save.destinations.knowledge_extract.tree import Node, build_tree, classify, plain_text, render
 
 REEL = "https://www.instagram.com/reel/AAA/"
 POST = "https://www.instagram.com/p/BBB/"

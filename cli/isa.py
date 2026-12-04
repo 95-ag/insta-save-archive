@@ -658,7 +658,7 @@ def dispatch_run(args) -> None:
     if args.stage == "distribute":
         from insta_save.backends import base
         from insta_save.helpers.observability import flush_logs
-        from insta_save.stages import distribute
+        from insta_save.destinations.knowledge_extract import stage as distribute
 
         # Validate before loading anything — a bad invocation must not touch real config.
         if args.rebuild and args.apply:

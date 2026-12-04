@@ -1349,12 +1349,12 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
     monkeypatch.setattr(base, "get_backend", lambda name: types.SimpleNamespace(
         batch_budgets=lambda run_cfg: types.SimpleNamespace(max_items=10, char_budget=1000)))
     monkeypatch.setattr(isa, "Path", _FakeTemplatePath)
-    monkeypatch.setattr("insta_save.stages.distribute.preview",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.preview",
                         preview or (lambda env, **kw: _empty_distribute_preview()))
     monkeypatch.setattr("insta_save.helpers.tui.confirm_action", confirm or _make_confirm(["apply"]))
-    monkeypatch.setattr("insta_save.stages.distribute.rebuild_preview",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.rebuild_preview",
                         rebuild_preview or (lambda env, **kw: _default_rebuild_preview()))
-    monkeypatch.setattr("insta_save.stages.distribute.rebuild",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.rebuild",
                         rebuild or (lambda env, **kw: _default_rebuild_counts()))
     isa.main(argv)
 
@@ -1371,8 +1371,8 @@ def _stub_stage(monkeypatch, seen, *, pending=3):
         seen["fill"] = kw
         return {"calls": 1, "placed": 3, "skipped": 0, "tables": 0, "failed_chunks": 0}
 
-    monkeypatch.setattr("insta_save.stages.distribute.prepare", _prepare)
-    monkeypatch.setattr("insta_save.stages.distribute.fill", _fill)
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare", _prepare)
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.fill", _fill)
 
 
 _APPLY_COUNTS = {"placed": 1, "skipped": 0, "unverified": 0, "unaccounted": 0, "inbox_added": True}
@@ -1380,7 +1380,7 @@ _APPLY_COUNTS = {"placed": 1, "skipped": 0, "unverified": 0, "unaccounted": 0, "
 
 def _stub_distribute_apply(monkeypatch, calls, counts=None):
     monkeypatch.setattr(
-        "insta_save.stages.distribute.apply",
+        "insta_save.destinations.knowledge_extract.stage.apply",
         lambda env, **kw: calls.append(1) or (counts or _APPLY_COUNTS),
     )
 
@@ -1398,7 +1398,7 @@ def test_distribute_requires_a_target(monkeypatch, tmp_path):
 def test_distribute_prepare_then_fill_stages_without_applying(monkeypatch, tmp_path, capsys):
     seen = {}
     _stub_stage(monkeypatch, seen)
-    monkeypatch.setattr("insta_save.stages.distribute.apply",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.apply",
                         lambda env, **kw: pytest.fail("apply must not run without --apply"))
     _FakeTemplatePath.seen_paths.clear()
     _run_distribute_cli(monkeypatch, tmp_path, STAGE)
@@ -1429,7 +1429,7 @@ def test_distribute_tables_and_rebuild_refused_together(monkeypatch, tmp_path):
 
 
 def test_distribute_apply_skips_prepare(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr("insta_save.stages.distribute.prepare",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare",
                         lambda env, **kw: pytest.fail("prepare must not run with --apply"))
     calls = []
     _stub_distribute_apply(monkeypatch, calls, {**_APPLY_COUNTS, "placed": 2, "skipped": 1})
@@ -1448,8 +1448,8 @@ def test_distribute_apply_reports_unverified_and_unaccounted(monkeypatch, tmp_pa
 
 
 def test_distribute_reports_nothing_left(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr("insta_save.stages.distribute.prepare", lambda env, **kw: 0)
-    monkeypatch.setattr("insta_save.stages.distribute.fill",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare", lambda env, **kw: 0)
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.fill",
                         lambda env, **kw: pytest.fail("fill must not run on an empty batch"))
     _run_distribute_cli(monkeypatch, tmp_path, STAGE)
     assert "Nothing left to distribute" in capsys.readouterr().out
@@ -1471,14 +1471,14 @@ def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
     from insta_save.backends import base
     monkeypatch.setattr(base, "get_backend", lambda name: types.SimpleNamespace(
         batch_budgets=lambda run_cfg: types.SimpleNamespace(max_items=10, char_budget=1000)))
-    monkeypatch.setattr("insta_save.stages.distribute.prepare",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare",
                         lambda env, **kw: order.append("prepare") or 0)
     isa.main(STAGE)
     assert order == ["schema", "prepare"]
 
 
 def test_distribute_prepare_runtime_error_becomes_system_exit(monkeypatch, tmp_path):
-    monkeypatch.setattr("insta_save.stages.distribute.prepare",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare",
                         lambda env, **kw: (_ for _ in ()).throw(
                             RuntimeError("distribute.prepare: the page's first heading_1 "
                                         "is the template section")))
@@ -1487,7 +1487,7 @@ def test_distribute_prepare_runtime_error_becomes_system_exit(monkeypatch, tmp_p
 
 
 def test_distribute_apply_refuses_on_violations(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr("insta_save.stages.distribute.apply",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.apply",
                         lambda env, **kw: pytest.fail("apply must not run on a violation"))
     with pytest.raises(SystemExit, match=r"2 violation\(s\).*proposal.json"):
         _run_distribute_cli(
@@ -1501,7 +1501,7 @@ def test_distribute_apply_refuses_on_violations(monkeypatch, tmp_path, capsys):
 
 
 def test_distribute_apply_runtime_error_becomes_system_exit(monkeypatch, tmp_path):
-    monkeypatch.setattr("insta_save.stages.distribute.apply",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.apply",
                         lambda env, **kw: (_ for _ in ()).throw(
                             RuntimeError("distribute.apply: 'Page B' changed since prepare")))
     with pytest.raises(SystemExit, match="changed since prepare"):
@@ -1510,8 +1510,8 @@ def test_distribute_apply_runtime_error_becomes_system_exit(monkeypatch, tmp_pat
 
 def test_distribute_fill_terminal_backend_error_stops_cleanly(monkeypatch, tmp_path, capsys):
     from insta_save.backends.base import TerminalBackendError
-    monkeypatch.setattr("insta_save.stages.distribute.prepare", lambda env, **kw: 3)
-    monkeypatch.setattr("insta_save.stages.distribute.fill",
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare", lambda env, **kw: 3)
+    monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.fill",
                         lambda env, **kw: (_ for _ in ()).throw(
                             TerminalBackendError("claude-p: access token has expired")))
     _run_distribute_cli(monkeypatch, tmp_path, STAGE)

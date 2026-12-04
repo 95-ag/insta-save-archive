@@ -16,7 +16,8 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from insta_save import kb_guard, kb_ops, kb_tree
+from insta_save.destinations.knowledge_extract import guard, tree
+from insta_save.destinations.knowledge_extract import ops as kb_ops
 from insta_save.adapters.notion import (
     add_page_action,
     append_children,
@@ -34,8 +35,8 @@ from insta_save.adapters.notion import (
 )
 from insta_save.backends import claude_p
 from insta_save.helpers.model_call import call_checked
-from insta_save.kb_guard import load_user_blocks
-from insta_save.kb_tree import build_tree, classify, content_region, tree_from_json, tree_to_json
+from insta_save.destinations.knowledge_extract.guard import load_user_blocks
+from insta_save.destinations.knowledge_extract.tree import build_tree, classify, content_region, tree_from_json, tree_to_json
 
 log = logging.getLogger(__name__)
 
@@ -196,9 +197,9 @@ def _page_lines(nodes, depth, out) -> None:
                 row_mark += " (no merge)"
                 if row.provenance == "user":
                     row_mark += " (yours)"
-                out.append(f"{indent}  {row_mark} {kb_tree._render_cells(row)}")
+                out.append(f"{indent}  {row_mark} {tree._render_cells(row)}")
             continue
-        out.append(f"{indent}{mark} {kb_tree.render([replace(node, children=[])])}")
+        out.append(f"{indent}{mark} {tree.render([replace(node, children=[])])}")
         _page_lines(node.children, depth + 1, out)
 
 
@@ -217,7 +218,7 @@ def _tree_numbering_hint(nodes) -> str:
     numbers = []
     for node in nodes:
         if node.type == "heading_1":
-            text = kb_tree.plain_text(node).strip()
+            text = tree.plain_text(node).strip()
             leading = text.split()[0].split(".")[0] if text else ""
             if leading.isdigit():
                 numbers.append(int(leading))
@@ -464,9 +465,9 @@ def fill(
         ),
         encoding="utf-8",
     )
-    (d / "review.txt").write_text(kb_tree.render(running), encoding="utf-8")
+    (d / "review.txt").write_text(tree.render(running), encoding="utf-8")
     (d / "diff.txt").write_text(
-        _unified(kb_tree.render(current), kb_tree.render(running)), encoding="utf-8"
+        _unified(tree.render(current), tree.render(running)), encoding="utf-8"
     )
     return {
         "calls": calls,
@@ -580,7 +581,7 @@ def preview(env, *, target) -> ApplyPreview:
         skipped=skipped,
         unplaced=unplaced,
         tables=len(proposal["tables"]["tables"]) + len(proposal["tables"]["widen"]),
-        diff_text=_unified(kb_tree.render(staged.current), kb_tree.render(staged.proposed)),
+        diff_text=_unified(tree.render(staged.current), tree.render(staged.proposed)),
         violations=kb_ops.ops_violations(
             staged.current, staged.proposed, widen_tables=staged.widen, items=staged.items
         ),
@@ -589,7 +590,7 @@ def preview(env, *, target) -> ApplyPreview:
 
 def _top_level_removals(current, proposed) -> list:
     """Ids of the blocks the proposal removes, not counting those that go with a removed parent."""
-    before, after = kb_guard._index(current), kb_guard._index(proposed)
+    before, after = guard._index(current), guard._index(proposed)
     gone = set(before) - set(after)
     return [i for i in before if i in gone and before[i][1] not in gone]
 
@@ -642,16 +643,16 @@ def _append_new(env, parent_id, siblings) -> None:
 
 def _update_merged(env, current, proposed) -> None:
     """Rewrite the rich text of every existing block a merge extended."""
-    before = kb_guard._index(current)
-    for node in kb_guard._walk(proposed):
-        if node.id in before and kb_tree._merged_text(node.rich_text) != kb_tree._merged_text(
+    before = guard._index(current)
+    for node in guard._walk(proposed):
+        if node.id in before and tree._merged_text(node.rich_text) != tree._merged_text(
             before[node.id][0].rich_text
         ):
             update_rich_text(env, node.id, node.type, kb_ops.write_spans(node.rich_text))
 
 
 def _page_link_keys(nodes) -> set:
-    return {key for node in kb_guard._walk(nodes) for key in kb_tree._own_link_keys(node)}
+    return {key for node in guard._walk(nodes) for key in tree._own_link_keys(node)}
 
 
 def _write_items(env, page_id, staged, live_nodes, version) -> dict:
@@ -667,7 +668,7 @@ def _write_items(env, page_id, staged, live_nodes, version) -> dict:
     for item in staged.batch["items"]:
         sid = item["source_id"]
         if sid in placed_ids:
-            if kb_tree.link_key(item.get("ig_link") or "") in on_page:
+            if tree.link_key(item.get("ig_link") or "") in on_page:
                 set_knowledge_relation(env, item["page_id"], page_id)
                 write_distributed(env, item["page_id"], version)
                 counts["placed"] += 1
@@ -696,7 +697,7 @@ def _unused_template_anchor(region):
     first, second = region[0], region[1]
     if (
         first.type == "heading_1"
-        and not kb_tree.plain_text(first).strip()
+        and not tree.plain_text(first).strip()
         and not first.children
         and second.type == "heading_1"
     ):
@@ -724,20 +725,20 @@ def apply(env, *, target, version) -> dict:
 
     page_id = staged.batch["page_id"]
     removals = _top_level_removals(staged.current, staged.proposed)
-    expected = kb_tree.normalise(staged.proposed)
+    expected = tree.normalise(staged.proposed)
     live = _live_region(env, page_id)
-    if kb_tree.normalise(live) == kb_tree.normalise(staged.current):
+    if tree.normalise(live) == tree.normalise(staged.current):
         writable = copy.deepcopy(staged.proposed)
         _append_new(env, page_id, writable)
         _update_merged(env, staged.current, writable)
         live = _live_region(env, page_id)
-        differs = _first_difference(kb_tree.normalise(_without(live, set(removals))), expected)
+        differs = _first_difference(tree.normalise(_without(live, set(removals))), expected)
         if differs:
             raise RuntimeError(
                 f"distribute.apply: verify failed, the page differs from the proposal at "
                 f"{differs} — nothing was trashed"
             )
-    elif kb_tree.normalise(_without(live, set(removals))) == expected:
+    elif tree.normalise(_without(live, set(removals))) == expected:
         log.info(
             "distribute.apply: %s already carries the proposal — resuming at the trash", target
         )
@@ -748,7 +749,7 @@ def apply(env, *, target, version) -> dict:
 
     unused_anchor = _unused_template_anchor(live)
     gone = set(removals) | ({unused_anchor} if unused_anchor else set())
-    present = set(kb_guard._index(live))
+    present = set(guard._index(live))
     still_there = [i for i in removals if i in present] + (
         [unused_anchor] if unused_anchor in present else []
     )
@@ -816,7 +817,7 @@ def _prefix_spans(spans, chars) -> list:
     """The spans covering the first `chars` characters of their text, the last one cut."""
     kept, used = [], 0
     for span in spans:
-        text = kb_tree._span_text(span)
+        text = tree._span_text(span)
         room = chars - used
         if room <= 0:
             break
@@ -837,19 +838,19 @@ def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
     """What a rebuild removes and keeps, and proof the user's blocks survive it. Raises before
     any write when the region holds the Quick Access section or the removal would touch a user
     block the guard protects."""
-    for node in kb_guard._walk(region):
-        if node.type in _HEADING_TYPES and _QUICK_ACCESS_MARKER in kb_tree.plain_text(node):
+    for node in guard._walk(region):
+        if node.type in _HEADING_TYPES and _QUICK_ACCESS_MARKER in tree.plain_text(node):
             raise RuntimeError(
                 f"distribute.rebuild: block {node.id} is the Quick Access section inside the "
                 "content region — edit it in Notion first"
             )
     roots = list(_isa_roots(region))
-    gone = {n.id for root in roots for n in kb_guard._walk([root])}
-    remaining = {n.id for n in kb_guard._walk(region)} - gone
+    gone = {n.id for root in roots for n in guard._walk([root])}
+    remaining = {n.id for n in guard._walk(region)} - gone
     tails = [
         (n, _prefix_spans(n.rich_text, n.user_prefix))
         for n in _user_nodes(region)
-        if n.user_prefix is not None and len(kb_tree.plain_text(n)) > n.user_prefix
+        if n.user_prefix is not None and len(tree.plain_text(n)) > n.user_prefix
     ]
     # region[0] is the template's content anchor: appends hang off it, so it is never removed.
     headings = [
@@ -859,20 +860,20 @@ def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
         if n.type in _HEADING_TYPES
         and n is not region[0]
         and n.provenance != "isa"
-        and not any(c.provenance == "user" for c in kb_guard._walk(n.children))
-        and kb_guard._emptied_by_isa_removal(n, siblings, remaining)
+        and not any(c.provenance == "user" for c in guard._walk(n.children))
+        and guard._emptied_by_isa_removal(n, siblings, remaining)
     ]
     unrecorded = [
         n
         for n in _user_nodes(region)
-        if n.user_prefix is None and kb_tree._own_link_keys(n) & page_link_keys
+        if n.user_prefix is None and tree._own_link_keys(n) & page_link_keys
     ]
     predicted = _without(region, gone | {h.id for h in headings})
     cut = {n.id: spans for n, spans in tails}
-    for node in kb_guard._walk(predicted):
+    for node in guard._walk(predicted):
         if node.id in cut:
             node.rich_text = cut[node.id]
-    problems = kb_guard.user_block_violations(region, predicted, widen_tables=set())
+    problems = guard.user_block_violations(region, predicted, widen_tables=set())
     if problems:
         raise RuntimeError(
             "distribute.rebuild: it would touch the user's text — " + "; ".join(problems)
@@ -881,9 +882,9 @@ def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
         isa_roots=roots,
         tails=tails,
         headings=headings,
-        kept=sum(1 for n in kb_guard._walk(predicted) if n.provenance == "user"),
+        kept=sum(1 for n in guard._walk(predicted) if n.provenance == "user"),
         unrecorded=unrecorded,
-        unrecorded_keys={k for n in unrecorded for k in kb_tree._own_link_keys(n)},
+        unrecorded_keys={k for n in unrecorded for k in tree._own_link_keys(n)},
     )
 
 
@@ -898,7 +899,7 @@ def _page_items(rows, page_id) -> list:
 
 
 def _link_keys(urls) -> set:
-    return {k for k in (kb_tree.link_key(u or "") for u in urls) if k}
+    return {k for k in (tree.link_key(u or "") for u in urls) if k}
 
 
 def _remembered_links(env, target) -> set:
@@ -932,7 +933,7 @@ def rebuild_preview(env, *, target) -> RebuildPreview:
     return RebuildPreview(
         isa_blocks=len(plan.isa_roots),
         merged_tails=len(plan.tails),
-        headings_emptied=[kb_tree.plain_text(h) for h in plan.headings],
+        headings_emptied=[tree.plain_text(h) for h in plan.headings],
         user_blocks_kept=plan.kept,
         items=[(r["source_id"], r.get("title"), r.get("status")) for r in rows],
         unrecorded_merged=[n.id for n in plan.unrecorded],
@@ -968,7 +969,7 @@ def rebuild(env, *, target) -> dict:
         "kept_distributed": 0,
     }
     for row in rows:
-        if kb_tree.link_key(row.get("ig_link") or "") in plan.unrecorded_keys:
+        if tree.link_key(row.get("ig_link") or "") in plan.unrecorded_keys:
             counts["kept_distributed"] += 1
             continue
         if remove_knowledge_relation(env, row["page_id"], page_id):
@@ -978,7 +979,7 @@ def rebuild(env, *, target) -> dict:
             counts["items_reset"] += 1
 
     fresh = _classified_region(env, target, page_id, urls)
-    if kb_tree.normalise(fresh) != kb_tree.normalise(region):
+    if tree.normalise(fresh) != tree.normalise(region):
         raise RuntimeError(
             f"distribute.rebuild: {target!r} changed during rebuild — items were already reset "
             "and nothing on the page was touched; re-running rebuild is safe"

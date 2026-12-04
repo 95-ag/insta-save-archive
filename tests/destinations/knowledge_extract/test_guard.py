@@ -4,9 +4,9 @@ import logging
 
 import pytest
 
-from insta_save import kb_guard
-from insta_save.kb_guard import GuardEntry, load_user_blocks
-from insta_save.kb_tree import Node, build_tree, classify, text_sha256
+from insta_save.destinations.knowledge_extract import guard
+from insta_save.destinations.knowledge_extract.guard import GuardEntry, load_user_blocks
+from insta_save.destinations.knowledge_extract.tree import Node, build_tree, classify, text_sha256
 
 IG = "https://www.instagram.com/reel/AAA/"
 IG_OTHER = "https://www.instagram.com/reel/ZZZ/"
@@ -243,7 +243,7 @@ def _table(tid, rows, prov="user"):
 
 
 def _violations(before, after, widen=()):
-    return kb_guard.user_block_violations(before, after, widen_tables=set(widen))
+    return guard.user_block_violations(before, after, widen_tables=set(widen))
 
 
 def test_guard_passes_append_after_user_text():
@@ -380,31 +380,31 @@ def test_guard_message_has_no_block_text():
 
 def test_fact_loss_finds_dropped_number():
     old = _n("e", "3 coats of paint", "isa", children=[_n("c", "dry for 24h", "isa")])
-    assert kb_guard.fact_loss(old, ["coats of paint, dry for 24h"]) == {"3"}
+    assert guard.fact_loss(old, ["coats of paint, dry for 24h"]) == {"3"}
 
 
 def test_fact_loss_ignores_what_is_kept_and_sentence_initial_words():
     old = _n("e", "Use Procreate. Then 3 layers", "isa")
-    assert kb_guard.fact_loss(old, ["Use Procreate then 3 layers"]) == set()
-    assert "Then" not in kb_guard.fact_tokens("Use Procreate. Then 3 layers")
+    assert guard.fact_loss(old, ["Use Procreate then 3 layers"]) == set()
+    assert "Then" not in guard.fact_tokens("Use Procreate. Then 3 layers")
 
 
 def test_fact_tokens_cover_numbers_urls_names_and_code():
-    tokens = kb_guard.fact_tokens("Try Midjourney v6 at https://x.ai/a, run `npx foo` for 50%")
+    tokens = guard.fact_tokens("Try Midjourney v6 at https://x.ai/a, run `npx foo` for 50%")
     assert {"6", "50%", "https://x.ai/a", "Midjourney", "`npx foo`"} <= tokens
 
 
 def test_ungrounded_flags_invented_url():
     source = "title summary https://instagram.com/reel/A/ 3 steps"
-    assert kb_guard.ungrounded("see https://made.up/x for 3 steps", source) == {"https://made.up/x"}
-    assert kb_guard.ungrounded("3 steps", source) == set()
+    assert guard.ungrounded("see https://made.up/x for 3 steps", source) == {"https://made.up/x"}
+    assert guard.ungrounded("3 steps", source) == set()
 
 
 def test_a_ratio_restating_two_source_percentages_is_grounded():
     source = "Cream is 30% water: 70% paint; milk is 50% water: 50% paint"
-    assert kb_guard.ungrounded("Mix cream at 30:70 and milk at 50:50", source) == set()
+    assert guard.ungrounded("Mix cream at 30:70 and milk at 50:50", source) == set()
 
 
 def test_a_ratio_with_a_number_the_source_never_states_is_still_flagged():
     source = "Cream is 30% water: 70% paint"
-    assert kb_guard.ungrounded("Mix cream at 30:80", source) == {"30:80"}
+    assert guard.ungrounded("Mix cream at 30:80", source) == {"30:80"}

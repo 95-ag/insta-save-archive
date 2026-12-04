@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from insta_save.kb_tree import _HEADING_LEVELS, Node, _span_href, _span_text, plain_text
+from insta_save.destinations.knowledge_extract.tree import _HEADING_LEVELS, Node, _span_href, _span_text, plain_text
 
 log = logging.getLogger(__name__)
 
