@@ -16,7 +16,7 @@ from insta_save.config.collections import (
 from insta_save.helpers import tui
 from insta_save.orchestrator import run_control
 from insta_save.helpers.observability import StageProgress, stage_section, RULE_TOP, spinner
-from insta_save.snapshots import is_reusable, read_snapshot, write_snapshot
+from insta_save.stages.snapshots import is_reusable, read_snapshot, write_snapshot
 
 # Sentinel values for the inline group picker — plain strings distinct from any real group name.
 EDIT_REST = "__edit_rest__"

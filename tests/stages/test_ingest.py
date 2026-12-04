@@ -3,7 +3,7 @@ from insta_save.config.collections import CollectionsConfig
 
 
 def test_build_reconcile_inputs_from_snapshots(tmp_path):
-    from insta_save.snapshots import write_snapshot
+    from insta_save.stages.snapshots import write_snapshot
     write_snapshot(tmp_path, name="Dev", slug="dev", numeric_id="1",
                    posts=[{"shortcode": "a", "url": "ua"}], complete=True)
     write_snapshot(tmp_path, name="Art", slug="art", numeric_id="2",
@@ -20,7 +20,7 @@ def test_build_reconcile_inputs_from_snapshots(tmp_path):
 
 
 def test_apply_creates_and_retags(monkeypatch):
-    from insta_save.reconcile import reconcile
+    from insta_save.stages.reconcile import reconcile
     desired = {"a": {"Dev"}, "b": {"Dev"}}
     urls = {"a": "ua", "b": "ub"}
     state = {"b": {"page_id": "pb", "collections": set(), "needs_metadata": False}}
@@ -44,7 +44,7 @@ def test_run_ingest_applies_retags_without_browser(monkeypatch, tmp_path):
     cfg = CollectionsConfig(groups=("uncategorized",), collections={
         "Dev": {"group": "uncategorized", "extract": True, "slug": "dev", "numeric_id": "1"}})
 
-    from insta_save.snapshots import write_snapshot
+    from insta_save.stages.snapshots import write_snapshot
 
     class _Env:
         tmp_dir = str(tmp_path)

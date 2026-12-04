@@ -1,8 +1,8 @@
 import json
 
 import pytest
-import insta_save.backup as backup_mod
-from insta_save.backup import backup, restore_check
+import insta_save.helpers.backup as backup_mod
+from insta_save.helpers.backup import backup, restore_check
 
 
 def test_backup_writes_json_snapshot(tmp_path, monkeypatch):

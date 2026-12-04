@@ -1,5 +1,5 @@
 # tests/test_es.py
-from insta_save import enrich_schema as es
+from insta_save.backends import enrich_schema as es
 
 
 def test_valid_item_passes_through():
@@ -49,12 +49,12 @@ def test_tags_for_blank_content_type_contributes_nothing():
 
 
 def test_max_topics_is_six():
-    from insta_save import enrich_schema
+    from insta_save.backends import enrich_schema
     assert es.MAX_TOPICS == 6
 
 
 def test_validate_item_keeps_up_to_six_topics():
-    from insta_save import enrich_schema
+    from insta_save.backends import enrich_schema
     item = {"content_type": "tool", "topics": ["a", "b", "c", "d", "e", "f", "g"]}
     allowed_ct = {"tool"}
     allowed_topics = {"a", "b", "c", "d", "e", "f", "g"}

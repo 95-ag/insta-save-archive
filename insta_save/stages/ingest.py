@@ -11,8 +11,8 @@ from pathlib import Path
 from insta_save.adapters import notion
 from insta_save.adapters.instagram.cookies import json_cookies_to_netscape
 from insta_save.adapters.instagram.extractor import extract_metadata_ytdlp, extract_post, minimal_metadata
-from insta_save.reconcile import reconcile
-from insta_save.snapshots import read_snapshot
+from insta_save.stages.reconcile import reconcile
+from insta_save.stages.snapshots import read_snapshot
 
 log = logging.getLogger(__name__)
 

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from insta_save.enrich_schema import RESULT_FIELDS
+from insta_save.backends.enrich_schema import RESULT_FIELDS
 
 log = logging.getLogger(__name__)
 

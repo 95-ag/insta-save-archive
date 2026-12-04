@@ -1,5 +1,5 @@
 import json
-from insta_save.snapshots import write_snapshot, read_snapshot, is_reusable, snapshot_path
+from insta_save.stages.snapshots import write_snapshot, read_snapshot, is_reusable, snapshot_path
 
 
 def test_write_then_read(tmp_path):

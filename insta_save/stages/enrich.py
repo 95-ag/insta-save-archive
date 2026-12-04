@@ -12,7 +12,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from insta_save import enrich_schema
+from insta_save.backends import enrich_schema
 from insta_save.adapters.notion import (get_page_content, mark_failed,
                                         query_by_status, write_enrichment)
 from insta_save.backends import prompt

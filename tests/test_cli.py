@@ -599,7 +599,7 @@ def test_route_without_reroute_still_uses_route_stage(monkeypatch):
 def _patch_backup_common(monkeypatch, tmp_dir):
     """Patch the common scaffolding for the backup command."""
     import types
-    import insta_save.backup as backup_mod
+    import insta_save.helpers.backup as backup_mod
 
     env = types.SimpleNamespace(tmp_dir=tmp_dir, data_dir=tmp_dir)
     monkeypatch.setattr(isa, "_load_env", lambda: env)
@@ -832,7 +832,7 @@ def test_status_parser_retry_failed_defaults_false():
 
 def test_backup_command_restore_check_no_file(monkeypatch, tmp_path, capsys):
     """isa backup --restore-check with no backup file → prints clear message, no crash."""
-    import insta_save.backup as backup_mod
+    import insta_save.helpers.backup as backup_mod
 
     env, _ = _patch_backup_common(monkeypatch, str(tmp_path))
     # No backup file created — directory doesn't exist

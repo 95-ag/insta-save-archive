@@ -1,4 +1,4 @@
-from insta_save.reconcile import reconcile, DEFAULT_EXCLUDED
+from insta_save.stages.reconcile import reconcile, DEFAULT_EXCLUDED
 
 
 def test_add_is_always_safe_even_when_incomplete():

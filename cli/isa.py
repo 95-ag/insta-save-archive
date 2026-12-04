@@ -19,7 +19,7 @@ from insta_save.helpers.observability import StageProgress, setup_logging
 from insta_save.stages.extract import run_extract_stage
 from insta_save.stages import enrich
 from insta_save.orchestrator.calibrate_gate import run_calibrate_gate
-from insta_save.backup import backup, restore_check
+from insta_save.helpers.backup import backup, restore_check
 from insta_save.backends.base import get_backend, TerminalBackendError
 from insta_save.routing.config import load_routes
 from insta_save.orchestrator import guardrails
