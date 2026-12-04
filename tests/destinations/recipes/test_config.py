@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from insta_save.config.recipes import load_recipes
+from insta_save.destinations.recipes.config import load_recipes
 
 
 def _write(tmp_path, data):

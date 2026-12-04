@@ -1,6 +1,6 @@
 import pytest
 
-from insta_save.recipe_blocks import TIP_SECTIONS, recipe_blocks
+from insta_save.destinations.recipes.blocks import TIP_SECTIONS, recipe_blocks
 
 
 def _text(block):

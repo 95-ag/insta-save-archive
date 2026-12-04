@@ -13,7 +13,7 @@ from insta_save.config.run import load_run_config as _load_run
 from insta_save.config.collections import load_collections as _load_collections
 from insta_save.config.tags import load_vocab, load_vocab_or_empty
 from insta_save.adapters.notion import ensure_schema
-from insta_save.config.recipes import load_recipes
+from insta_save.destinations.recipes.config import load_recipes
 from insta_save.helpers import tui
 from insta_save.helpers.observability import StageProgress, setup_logging
 from insta_save.stages.extract import run_extract_stage
@@ -834,7 +834,7 @@ def dispatch_run(args) -> None:
 
     if args.stage == "recipe":
         from insta_save.helpers.observability import flush_logs
-        from insta_save.stages import recipes
+        from insta_save.destinations.recipes import stage as recipes
 
         env = _guard(_load_env)
         if not env.notion_recipe_database_id:

@@ -1,4 +1,4 @@
-from insta_save.stages import recipes
+from insta_save.destinations.recipes import stage as recipes
 
 FAMILIES = {"FamilyOne": "d", "FamilyTwo": "d"}
 
@@ -291,7 +291,7 @@ import types
 import pytest
 
 from insta_save.adapters import notion
-from insta_save.config.recipes import RecipeConfig
+from insta_save.destinations.recipes.config import RecipeConfig
 
 
 def _h2(text):

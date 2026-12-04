@@ -26,7 +26,7 @@ from insta_save.adapters.notion import (
 )
 from insta_save.backends import claude_p
 from insta_save.backends.base import parse_results_jsonl
-from insta_save.recipe_blocks import TIP_SECTIONS, recipe_blocks
+from insta_save.destinations.recipes.blocks import TIP_SECTIONS, recipe_blocks
 
 log = logging.getLogger(__name__)
 

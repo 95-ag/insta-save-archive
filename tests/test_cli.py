@@ -1801,14 +1801,14 @@ def _recipe_env(recipe_db="rdb"):
 
 
 def _recipe_cfg():
-    from insta_save.config.recipes import RecipeConfig
+    from insta_save.destinations.recipes.config import RecipeConfig
 
     return RecipeConfig(target="TargetDB", families={"FamilyOne": "d"}, tag_axes={})
 
 
 def _stub_recipe(monkeypatch, *, staged=1, recipe_db="rdb", counts=None):
     import cli.isa as isa
-    from insta_save.stages import recipes
+    from insta_save.destinations.recipes import stage as recipes
 
     seen = {"order": [], "apply": 0, "fill": 0}
     monkeypatch.setattr(isa, "_load_env", lambda: _recipe_env(recipe_db))
