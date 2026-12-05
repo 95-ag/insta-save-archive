@@ -1,0 +1,175 @@
+"""Build the parent page's sections and full-page databases for `isa setup`."""
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+from dotenv import dotenv_values
+from notion_client.errors import APIResponseError
+
+from insta_save.setup.files import fill_env_values
+from insta_save.setup.help import HELP_PAGE_TITLE
+
+INTRO_TEXT = (
+    "Insta-Save Archive turns your saved Instagram posts into a searchable Notion database. "
+    "The sections below hold the databases it fills; the Help page says how to run it."
+)
+
+_NOTION_HOSTS = {"notion.so", "www.notion.so", "notion.site"}
+_BARE_ID = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_PATH_ID = re.compile(r"(?:^|[-/])([0-9a-fA-F]{32})$")
+
+
+@dataclass(frozen=True)
+class DatabaseSpec:
+    env_key: str
+    title: str
+
+
+@dataclass(frozen=True)
+class Section:
+    key: str
+    heading: str
+    tier_label: str
+    line: str
+    databases: tuple[DatabaseSpec, ...]
+
+
+ARCHIVE_SECTION = Section(
+    key="archive",
+    heading="Archive",
+    tier_label="(Tier 1)",
+    line="One row per saved Instagram post, with what was read from it.",
+    databases=(DatabaseSpec("NOTION_DATABASE_ID", "Insta Saves"),),
+)
+
+
+def parse_page_id(link_or_id: str) -> str:
+    text = link_or_id.strip()
+    if _BARE_ID.fullmatch(text):
+        return text.replace("-", "").lower()
+    parsed = urlparse(text)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme in ("http", "https") and (
+        host in _NOTION_HOSTS or host.endswith(".notion.site") or host.endswith(".notion.so")
+    ):
+        match = _PATH_ID.search(parsed.path.rstrip("/"))
+        if match:
+            return match.group(1).lower()
+    raise ValueError("that is not a Notion page link or id")
+
+
+def _rich_text(text: str) -> list[dict]:
+    return [{"type": "text", "text": {"content": text}}]
+
+
+def _block(kind: str, text: str) -> dict:
+    return {"object": "block", "type": kind, kind: {"rich_text": _rich_text(text)}}
+
+
+def _children(client, block_id: str) -> list[dict]:
+    blocks: list[dict] = []
+    cursor = None
+    while True:
+        kwargs = {"block_id": block_id, "page_size": 100}
+        if cursor:
+            kwargs["start_cursor"] = cursor
+        response = client.blocks.children.list(**kwargs)
+        blocks += response["results"]
+        if not response.get("has_more"):
+            return blocks
+        cursor = response["next_cursor"]
+
+
+def _plain(block: dict) -> str:
+    return "".join(part.get("plain_text", "") for part in block["heading_1"]["rich_text"])
+
+
+def _is_not_found(error: APIResponseError) -> bool:
+    return error.code in ("object_not_found", "unauthorized", "restricted_resource")
+
+
+def _check_readable(client, env_key: str, database_id: str) -> None:
+    try:
+        client.databases.retrieve(database_id=database_id)
+    except APIResponseError as error:
+        if not _is_not_found(error):
+            raise
+        raise RuntimeError(
+            f"{env_key} is set but Notion cannot read that database; "
+            "check it is shared with the integration"
+        ) from error
+
+
+def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Path) -> dict:
+    """What is missing under the parent: the intro, section headings, and databases without an id."""
+    try:
+        client.pages.retrieve(page_id=parent_id)
+    except APIResponseError as error:
+        if not _is_not_found(error):
+            raise
+        raise RuntimeError(
+            "Notion cannot read that page; connect the integration to this page "
+            "(page menu, Connections) and run setup again"
+        ) from error
+
+    blocks = _children(client, parent_id)
+    has_help = any(
+        block["type"] == "child_page" and block["child_page"]["title"] == HELP_PAGE_TITLE
+        for block in blocks
+    )
+    headings = {_plain(block) for block in blocks if block["type"] == "heading_1"}
+    env = dotenv_values(env_path) if env_path.exists() else {}
+
+    databases = []
+    for section in sections:
+        for spec in section.databases:
+            existing = env.get(spec.env_key)
+            if existing:
+                _check_readable(client, spec.env_key, existing)
+            else:
+                databases.append(spec.env_key)
+    return {
+        "intro": not has_help,
+        "sections": [s.key for s in sections if s.heading not in headings],
+        "databases": databases,
+    }
+
+
+def apply_workspace(
+    client, parent_id: str, plan: dict, sections: list[Section], env_path: Path
+) -> dict[str, str]:
+    """Create what the plan lists, writing each database id to `.env` right after its create."""
+    if plan["intro"]:
+        client.blocks.children.append(
+            block_id=parent_id, children=[_block("paragraph", INTRO_TEXT)]
+        )
+        client.pages.create(
+            parent={"page_id": parent_id},
+            properties={"title": {"title": _rich_text(HELP_PAGE_TITLE)}},
+        )
+
+    created: dict[str, str] = {}
+    for section in sections:
+        if section.key in plan["sections"]:
+            client.blocks.children.append(
+                block_id=parent_id,
+                children=[
+                    _block("heading_1", section.heading),
+                    _block("paragraph", f"{section.line} {section.tier_label}"),
+                ],
+            )
+        for spec in section.databases:
+            if spec.env_key not in plan["databases"]:
+                continue
+            database = client.databases.create(
+                parent={"type": "page_id", "page_id": parent_id},
+                is_inline=False,
+                title=_rich_text(spec.title),
+                initial_data_source={"properties": {"Name": {"title": {}}}},
+            )
+            database_id = database["id"].replace("-", "")
+            fill_env_values(env_path, {spec.env_key: database_id})
+            created[spec.env_key] = database_id
+    return created
