@@ -1880,6 +1880,9 @@ def _stub_recipe(monkeypatch, *, staged=1, recipe_db="rdb", counts=None):
     run_cfg = types.SimpleNamespace(recipe=types.SimpleNamespace(backend="claude-p", model="m"))
     monkeypatch.setattr(dest, "_load_run", lambda: run_cfg)
     monkeypatch.setattr(dest, "ensure_schema", lambda env: seen["order"].append("ensure_schema"))
+    monkeypatch.setattr(
+        dest, "ensure_routing_schema", lambda env: seen["order"].append("ensure_routing_schema")
+    )
     monkeypatch.setattr(dest, "load_recipes", lambda: _recipe_cfg(), raising=False)
     monkeypatch.setattr(dest, "setup_logging", lambda name: "x.log")
 
@@ -1917,7 +1920,98 @@ def test_recipe_stage_calls_ensure_schema_before_preparing(monkeypatch):
 
     seen = _stub_recipe(monkeypatch)
     isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe"]))
-    assert seen["order"][0] == "ensure_schema"
+    assert seen["order"][:3] == ["ensure_schema", "ensure_routing_schema", "prepare"]
+
+
+def _stub_recipe_setup(monkeypatch, plan):
+    from insta_save.destinations.recipes import notion as notion_recipes
+
+    seen = _stub_recipe(monkeypatch)
+    seen["setup"] = 0
+    monkeypatch.setattr(notion_recipes, "plan_setup", lambda env, cfg: plan)
+
+    def _setup(env, cfg):
+        seen["setup"] += 1
+        return plan
+
+    monkeypatch.setattr(notion_recipes, "setup", _setup)
+    return seen
+
+
+_RECIPE_PLAN = {
+    "add_columns": {"Mood": "multi_select"},
+    "add_options": {},
+    "add_recipes_relation": True,
+    "add_ingredients": False,
+}
+
+
+def test_recipe_setup_shows_its_plan_and_writes_after_yes_without_the_routing_ensures(
+    monkeypatch, capsys
+):
+    import cli.isa as isa
+
+    seen = _stub_recipe_setup(monkeypatch, _RECIPE_PLAN)
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup", "--yes"])
+    )
+    assert seen["setup"] == 1
+    assert seen["order"] == []
+    assert "Mood" in capsys.readouterr().out
+
+
+def test_recipe_setup_refuses_a_non_interactive_run_without_yes(monkeypatch):
+    import sys as _sys
+
+    import cli.isa as isa
+
+    seen = _stub_recipe_setup(monkeypatch, _RECIPE_PLAN)
+    monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(SystemExit, match="--yes"):
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup"]))
+    assert seen["setup"] == 0
+
+
+def test_recipe_setup_writes_nothing_when_the_schema_is_complete(monkeypatch, capsys):
+    import cli.isa as isa
+
+    plan = {
+        "add_columns": {},
+        "add_options": {},
+        "add_recipes_relation": False,
+        "add_ingredients": False,
+    }
+    seen = _stub_recipe_setup(monkeypatch, plan)
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup", "--yes"])
+    )
+    assert seen["setup"] == 0
+    assert "Nothing to set up" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag", ["--apply", "--rebuild", "--tables"])
+def test_recipe_setup_refuses_to_combine_with_another_stage_flag(monkeypatch, flag):
+    import cli.isa as isa
+
+    seen = _stub_recipe_setup(monkeypatch, _RECIPE_PLAN)
+    args = isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup", flag])
+    with pytest.raises(SystemExit, match=f"--setup cannot be combined with {flag}"):
+        isa.dispatch_run(args)
+    assert seen["setup"] == 0
+
+
+def test_recipe_setup_turns_a_refusal_into_a_clean_exit(monkeypatch):
+    import cli.isa as isa
+    from insta_save.destinations.recipes import notion as notion_recipes
+
+    _stub_recipe(monkeypatch)
+
+    def _refuse(env, cfg):
+        raise RuntimeError("notion: 'Mood' is a select property")
+
+    monkeypatch.setattr(notion_recipes, "plan_setup", _refuse)
+    with pytest.raises(SystemExit, match="'Mood' is a select property"):
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup"]))
 
 
 def test_recipe_stage_stops_when_nothing_is_staged(monkeypatch, capsys):

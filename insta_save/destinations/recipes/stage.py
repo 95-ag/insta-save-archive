@@ -21,6 +21,7 @@ from insta_save.destinations.recipes.notion import (
     normalise_grocery_name,
     query_grocery_rows,
     query_recipe_rows,
+    select_options,
     set_recipe_relation,
     write_misrouted,
 )
@@ -28,12 +29,6 @@ from insta_save.destinations.shared import get_blocks_deep, query_routed_for_tar
 
 log = logging.getLogger(__name__)
 
-CUISINE = ("Indian", "Korean", "Asian", "Western", "Mediterranean")
-TASTE = ("Savory", "Sweet", "Spicy")
-COURSE = ("Meal", "Side Dish", "Snack", "Dessert", "Drink")
-NUTRITION = ("Healthy", "High-Protein", "Treat")
-EFFORT = ("Quick", "Medium", "Heavy", "Weekend")
-_AXES = {"Cuisine": CUISINE, "Taste": TASTE, "Course": COURSE, "Nutrition": NUTRITION}
 _SHORTCODE = re.compile(r"instagram\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)")
 # Section headings the template writes whether or not the row was ever filled, so they must not
 # count as content: 9 live rows hold 17 blocks of pure scaffolding and no text.
@@ -49,15 +44,41 @@ class RecipeProposal:
     ingredients: list
     steps: list
     tips: dict = field(default_factory=dict)
-    cuisine: list = field(default_factory=list)
-    taste: list = field(default_factory=list)
-    course: list = field(default_factory=list)
-    nutrition: list = field(default_factory=list)
+    axes: dict = field(default_factory=dict)
     effort: str | None = None
 
     @property
     def title(self) -> str:
         return f"{self.family} - {self.variant}" if self.family else self.variant
+
+    def to_staged(self) -> dict:
+        """The proposals.json entry: one lowercased key per axis, the same keys the model's
+        reply uses."""
+        return {
+            "source_id": self.source_id,
+            "family": self.family,
+            "variant": self.variant,
+            "ingredients": self.ingredients,
+            "steps": self.steps,
+            "tips": self.tips,
+            **{name.lower(): values for name, values in self.axes.items()},
+            "effort": self.effort,
+        }
+
+    @classmethod
+    def from_staged(cls, raw: dict, cfg) -> "RecipeProposal":
+        """Read a proposals.json entry against the configured axes; a key the config no longer
+        names is ignored, and an axis the entry lacks is empty."""
+        return cls(
+            source_id=raw["source_id"],
+            family=raw["family"],
+            variant=raw["variant"],
+            ingredients=raw["ingredients"],
+            steps=raw["steps"],
+            tips=raw["tips"],
+            axes={name: raw.get(name.lower(), []) for name in cfg.axes},
+            effort=raw.get("effort"),
+        )
 
 
 @dataclass(frozen=True)
@@ -68,19 +89,22 @@ class Rejection:
     reason: str
 
 
-def _axis(obj, key, prop):
-    values = obj.get(key) or []
+def _axis(obj, prop, allowed):
+    values = obj.get(prop.lower()) or []
     if not isinstance(values, list):
         return None, f"{prop} must be a list"
-    bad = [v for v in values if v not in _AXES[prop]]
+    bad = [v for v in values if v not in allowed]
     if bad:
         return None, f"{prop} has value(s) outside the vocabulary: {bad}"
     return values, None
 
 
-def parse_recipe(obj, *, families, source_id):
+def parse_recipe(obj, *, families, source_id, axes, effort):
     """Total validation: anything out of vocabulary is a Rejection, never a silent correction.
-    An item marked done on an unverified claim is the failure mode this stage must not have."""
+    An item marked done on an unverified claim is the failure mode this stage must not have.
+
+    `axes` maps each column to its allowed values and `effort` is the allowed Effort values, or
+    None when Effort is not in use — a reply carrying one anyway is ignored."""
     if not obj.get("is_recipe"):
         stated = (obj.get("reason") or "").strip()
         return Rejection(source_id, stated or "reported as not a recipe, with no reason given")
@@ -104,15 +128,15 @@ def parse_recipe(obj, *, families, source_id):
     if unknown:
         return Rejection(source_id, f"unknown tip section(s) {sorted(unknown)}")
     tips = {k: v for k, v in tips.items() if v}
-    axes = {}
-    for prop in _AXES:  # the reply key is the property name lowercased
-        values, err = _axis(obj, prop.lower(), prop)
+    chosen = {}
+    for prop, allowed in axes.items():
+        values, err = _axis(obj, prop, allowed)
         if err:
             return Rejection(source_id, err)
-        axes[prop.lower()] = values
-    effort = obj.get("effort")
-    if effort is not None and effort not in EFFORT:
-        return Rejection(source_id, f"Effort {effort!r} is outside {list(EFFORT)}")
+        chosen[prop] = values
+    stated = obj.get("effort") if effort is not None else None
+    if stated is not None and stated not in effort:
+        return Rejection(source_id, f"Effort {stated!r} is outside {list(effort)}")
     return RecipeProposal(
         source_id=source_id,
         family=family,
@@ -120,8 +144,8 @@ def parse_recipe(obj, *, families, source_id):
         ingredients=ingredients,
         steps=steps,
         tips=tips,
-        effort=effort,
-        **axes,
+        axes=chosen,
+        effort=stated,
     )
 
 
@@ -271,21 +295,16 @@ def properties_for(cfg, *, tags, proposal, ig_link) -> dict:
     model states what it read in the content. Both are evidence, so their values are unioned.
     An empty axis is omitted rather than written empty — unset means unknown."""
     tag_layer = cfg.axes_for(tags)
-    model_layer = {
-        "Cuisine": proposal.cuisine,
-        "Taste": proposal.taste,
-        "Course": proposal.course,
-        "Nutrition": proposal.nutrition,
-    }
     props = {}
-    for axis in _AXES:
-        values = list(dict.fromkeys(list(tag_layer.get(axis, [])) + list(model_layer[axis])))
+    for axis in cfg.axes:
+        stated = proposal.axes.get(axis, [])
+        values = list(dict.fromkeys(list(tag_layer.get(axis, [])) + list(stated)))
         if values:
             props[axis] = {"multi_select": [{"name": v} for v in values]}
-    if proposal.effort:
+    if cfg.effort is not None and proposal.effort:
         props["Effort"] = {"select": {"name": proposal.effort}}
     if ig_link:
-        props["Video Link"] = {"url": ig_link}
+        props[cfg.link_column] = {"url": ig_link}
     return props
 
 
@@ -295,7 +314,7 @@ def prepare(env, *, cfg, version) -> int:
     Three outcomes. A row with content means the item is already captured -> Distributed. A row
     with NO content means the item would be marked done against an empty page, so it stays Routed
     and is reported; filling those is a separate, one-off operation."""
-    rows = query_recipe_rows(env)
+    rows = query_recipe_rows(env, cfg.link_column)
     by_code = {}
     for row in rows:
         code = _shortcode(row.get("video_link"))
@@ -361,9 +380,36 @@ def _render_items(items) -> str:
     return "\n\n---\n\n".join(out)
 
 
-def _render_prompt(template, *, cfg, items) -> str:
+def resolve_axes(env, cfg) -> dict:
+    """Each configured axis with its allowed values; a `None` axis reads the live options."""
+    live = [name for name, values in cfg.axes.items() if values is None]
+    options = select_options(env, live) if live else {}
+    return {name: options[name] if values is None else values for name, values in cfg.axes.items()}
+
+
+def _render_axes(axes, effort) -> str:
+    """The property lines of the prompt's `{axes}` slot. The reply key is the column name
+    lowercased, which is what `parse_recipe` reads."""
+    lines = [
+        f"  {name.lower()}: {' | '.join(values)}   (several allowed, or none)"
+        for name, values in axes.items()
+    ]
+    if effort is not None:
+        lines.append(
+            f"  effort: one of {' | '.join(effort)}, or null when the source gives you no basis"
+        )
+    return "\n".join(lines)
+
+
+def _render_prompt(template, *, cfg, items, axes) -> str:
+    """Fill the template's slots. A slot the template lacks is left alone, so an owner copy
+    written before `{axes}` existed renders as it always did."""
     families = "\n".join(f"    - {name}: {desc}" for name, desc in cfg.families.items())
-    return template.replace("{families}", families).replace("{items}", _render_items(items))
+    return (
+        template.replace("{axes}", _render_axes(axes, cfg.effort))
+        .replace("{families}", families)
+        .replace("{items}", _render_items(items))
+    )
 
 
 def fill(env, *, cfg, model, template, call=None, sleep=time.sleep, chunk_size=8) -> dict:
@@ -372,6 +418,7 @@ def fill(env, *, cfg, model, template, call=None, sleep=time.sleep, chunk_size=8
     A rejected item is recorded with its reason rather than dropped: apply marks it Misrouted so
     it leaves Routed with an explanation, instead of being re-read every run."""
     call = call or claude_p.consolidate
+    axes = resolve_axes(env, cfg)
     d = staging_dir(env)
     batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
     items = batch["items"]
@@ -379,7 +426,7 @@ def fill(env, *, cfg, model, template, call=None, sleep=time.sleep, chunk_size=8
     proposals, rejections = [], []
     for start in range(0, len(items), chunk_size):
         chunk = items[start : start + chunk_size]
-        prompt = _render_prompt(template, cfg=cfg, items=chunk)
+        prompt = _render_prompt(template, cfg=cfg, items=chunk, axes=axes)
         reply = call(prompt, model)
         objects, bad = parse_results_jsonl(reply)
         for raw in bad:
@@ -396,25 +443,13 @@ def fill(env, *, cfg, model, template, call=None, sleep=time.sleep, chunk_size=8
             if sid not in by_id:
                 log.warning("recipe.fill: reply names unknown id %r — ignored", sid)
                 continue
-            parsed = parse_recipe(obj, families=cfg.families, source_id=sid)
+            parsed = parse_recipe(
+                obj, families=cfg.families, source_id=sid, axes=axes, effort=cfg.effort
+            )
             if isinstance(parsed, Rejection):
                 rejections.append({"source_id": sid, "reason": parsed.reason})
             else:
-                proposals.append(
-                    {
-                        "source_id": sid,
-                        "family": parsed.family,
-                        "variant": parsed.variant,
-                        "ingredients": parsed.ingredients,
-                        "steps": parsed.steps,
-                        "tips": parsed.tips,
-                        "cuisine": parsed.cuisine,
-                        "taste": parsed.taste,
-                        "course": parsed.course,
-                        "nutrition": parsed.nutrition,
-                        "effort": parsed.effort,
-                    }
-                )
+                proposals.append(parsed.to_staged())
         sleep(1)
     (d / "proposals.json").write_text(
         json.dumps(proposals, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -467,7 +502,7 @@ def apply(env, *, cfg, version) -> dict:
             continue
         written, failed = [], 0
         for raw in group:
-            proposal = RecipeProposal(**raw)
+            proposal = RecipeProposal.from_staged(raw, cfg)
             matched, unmatched = match_ingredients(
                 proposal.ingredients,
                 grocery,

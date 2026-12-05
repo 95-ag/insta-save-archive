@@ -13,11 +13,15 @@ from insta_save.adapters.notion import (
     _title,
 )
 from insta_save.config.env import EnvConfig, validate_notion
+from insta_save.destinations.recipes.config import DEFAULT_LINK_COLUMN
 from insta_save.destinations.shared import (
     _DISTRIBUTE_WRITE_ERRORS,
     DEFAULT_RECIPES_RELATION,
+    relation_name,
     relation_property,
 )
+
+INGREDIENTS_RELATION = "Ingredients"
 
 
 def write_misrouted(env: EnvConfig, page_id: str, reason: str | None, version: str) -> None:
@@ -101,9 +105,10 @@ def grocery_keys(name: str) -> set:
     return base | _plural_variants(plain_bare)
 
 
-def query_recipe_rows(env: EnvConfig) -> list:
+def query_recipe_rows(env: EnvConfig, link_column: str = DEFAULT_LINK_COLUMN) -> list:
     """Every row in the recipe DB, for dedupe and family lookup. Names and URLs only — the page
-    bodies are never read, because nothing in this stage rewrites one."""
+    bodies are never read, because nothing in this stage rewrites one. `link_column` is the url
+    column holding the post link."""
     validate_notion(env)
     if not env.notion_recipe_database_id:
         raise RuntimeError("Missing NOTION_RECIPE_DATABASE_ID — set it to the recipe DB")
@@ -123,7 +128,7 @@ def query_recipe_rows(env: EnvConfig) -> list:
                 "page_id": page["id"],
                 "name": name,
                 "family": name.split(" - ")[0] if " - " in name else None,
-                "video_link": props.get("Video Link", {}).get("url"),
+                "video_link": props.get(link_column, {}).get("url"),
                 "web_link": props.get("Web Link", {}).get("url"),
             }
             rows.append(row)
@@ -205,3 +210,166 @@ def create_recipe_row(env: EnvConfig, *, title, properties, children) -> str:
         return page["id"]
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(f"notion: failed to create recipe row {title!r}: {e}") from e
+
+
+def _require_recipe_database(env: EnvConfig) -> None:
+    validate_notion(env)
+    if not env.notion_recipe_database_id:
+        raise RuntimeError("Missing NOTION_RECIPE_DATABASE_ID — set it to the recipe DB")
+
+
+def _recipe_properties(client: Client, env: EnvConfig) -> dict:
+    ds_id = _get_data_source_id(client, env.notion_recipe_database_id)
+    return client.data_sources.retrieve(data_source_id=ds_id)["properties"]
+
+
+def select_options(env: EnvConfig, columns) -> dict[str, tuple[str, ...]]:
+    """The live option names of each named select or multi-select column, in column order.
+
+    A missing column, one of another type, or one with no options is an error: the stage would
+    otherwise ask the model for a vocabulary that is empty or does not exist."""
+    _require_recipe_database(env)
+    props = _recipe_properties(Client(auth=env.notion_token), env)
+    options = {}
+    for name in columns:
+        prop = props.get(name)
+        if prop is None:
+            raise RuntimeError(
+                f"notion: the recipe database has no {name!r} column — run "
+                "`isa run --stage recipe --setup`, or add it in Notion"
+            )
+        kind = prop.get("type")
+        if kind not in ("select", "multi_select"):
+            raise RuntimeError(
+                f"notion: the recipe database's {name!r} is a {kind} property, "
+                "not a select or multi-select"
+            )
+        names = tuple(option["name"] for option in prop[kind]["options"])
+        if not names:
+            raise RuntimeError(
+                f"notion: the recipe database's {name!r} column has no options — add some in "
+                "Notion, or list the values under 'axes' in config/recipes.json"
+            )
+        options[name] = names
+    return options
+
+
+def _wanted_columns(cfg) -> dict[str, tuple[str, tuple[str, ...] | None]]:
+    """Column name -> (type, configured values) for every column the stage writes."""
+    wanted = {name: ("multi_select", values) for name, values in cfg.axes.items()}
+    if cfg.effort is not None:
+        wanted["Effort"] = ("select", cfg.effort)
+    wanted[cfg.link_column] = ("url", None)
+    return wanted
+
+
+def plan_setup(env: EnvConfig, cfg) -> dict:
+    """What `setup` would add. Reads only.
+
+    `add_columns` maps each missing column to its type, `add_options` each existing column to the
+    configured values it lacks, `add_recipes_relation` is True when no archive property points at
+    the recipe database, and `add_ingredients` when a grocery database is set and the recipe
+    database has no relation to it.
+
+    A same-named property of another type, or a relation pointing elsewhere, is refused: the
+    update would convert or repoint it and lose its values."""
+    _require_recipe_database(env)
+    client = Client(auth=env.notion_token)
+    recipes_ds = _get_data_source_id(client, env.notion_recipe_database_id)
+    recipes = _recipe_properties(client, env)
+    archive = client.data_sources.retrieve(
+        data_source_id=_get_data_source_id(client, env.notion_database_id)
+    )["properties"]
+
+    add_columns, add_options = {}, {}
+    for name, (kind, values) in _wanted_columns(cfg).items():
+        prop = recipes.get(name)
+        if prop is None:
+            add_columns[name] = kind
+        elif prop.get("type") != kind:
+            raise RuntimeError(
+                f"notion: the recipe database's {name!r} is a {prop.get('type')} property, "
+                f"not a {kind} — change it in Notion or rename it, then re-run"
+            )
+        elif values:
+            have = {option["name"] for option in prop[kind]["options"]}
+            lacking = [value for value in values if value not in have]
+            if lacking:
+                add_options[name] = lacking
+
+    add_recipes_relation = relation_name(archive, recipes_ds) is None
+    taken = archive.get(DEFAULT_RECIPES_RELATION)
+    if add_recipes_relation and taken is not None:
+        raise RuntimeError(
+            f"notion: the archive already has a {taken.get('type')} property named "
+            f"{DEFAULT_RECIPES_RELATION!r} that does not point at the recipe database — "
+            "rename or remove it in Notion, then re-run"
+        )
+
+    add_ingredients = False
+    if env.notion_grocery_database_id:
+        grocery_ds = _get_data_source_id(client, env.notion_grocery_database_id)
+        add_ingredients = relation_name(recipes, grocery_ds) is None
+        taken = recipes.get(INGREDIENTS_RELATION)
+        if add_ingredients and taken is not None:
+            raise RuntimeError(
+                f"notion: the recipe database already has a {taken.get('type')} property named "
+                f"{INGREDIENTS_RELATION!r} that does not point at the grocery database — "
+                "rename or remove it in Notion, then re-run"
+            )
+    return {
+        "add_columns": add_columns,
+        "add_options": add_options,
+        "add_recipes_relation": add_recipes_relation,
+        "add_ingredients": add_ingredients,
+    }
+
+
+def _dual_relation(data_source_id: str) -> dict:
+    return {
+        "relation": {
+            "data_source_id": data_source_id,
+            "type": "dual_property",
+            "dual_property": {},
+        }
+    }
+
+
+def setup(env: EnvConfig, cfg) -> dict:
+    """Create what the recipe stage writes and the schema lacks, then report what was added.
+
+    Additive only (planning refuses rather than touch a clashing property); a complete schema
+    sends no write. Notion replaces a select's whole option set on update, so a column gaining
+    options resends its existing options exactly as read."""
+    plan = plan_setup(env, cfg)
+    client = Client(auth=env.notion_token)
+    recipes_ds = _get_data_source_id(client, env.notion_recipe_database_id)
+    wanted = _wanted_columns(cfg)
+    properties = {}
+    for name, kind in plan["add_columns"].items():
+        values = wanted[name][1]
+        if kind == "url":
+            properties[name] = {"url": {}}
+        else:
+            options = [{"name": value} for value in values or ()]
+            properties[name] = {kind: {"options": options}}
+    if plan["add_options"]:
+        live = _recipe_properties(client, env)
+        for name, lacking in plan["add_options"].items():
+            kind = wanted[name][0]
+            existing = live[name][kind]["options"]
+            properties[name] = {kind: {"options": existing + [{"name": v} for v in lacking]}}
+    if plan["add_ingredients"]:
+        grocery_ds = _get_data_source_id(client, env.notion_grocery_database_id)
+        properties[INGREDIENTS_RELATION] = _dual_relation(grocery_ds)
+    try:
+        if properties:
+            client.data_sources.update(data_source_id=recipes_ds, properties=properties)
+        if plan["add_recipes_relation"]:
+            client.data_sources.update(
+                data_source_id=_get_data_source_id(client, env.notion_database_id),
+                properties={DEFAULT_RECIPES_RELATION: _dual_relation(recipes_ds)},
+            )
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: recipe setup failed: {e}") from e
+    return plan

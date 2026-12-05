@@ -500,6 +500,32 @@ def dispatch_distribute(args) -> None:
         raise SystemExit(str(exc))
 
 
+def _recipe_setup(args, env, cfg) -> None:
+    """`recipe --setup`: add the columns and relations the recipe stage writes. It skips the
+    routing schema, so every write it makes is one the user confirmed."""
+    from insta_save.destinations.recipes import notion as notion_recipes
+
+    print(f"Logging to {_rel(setup_logging('recipe'))}")
+    try:
+        plan = notion_recipes.plan_setup(env, cfg)
+        print(f"Setup plan: {plan}")
+        if not any(plan.values()):
+            print("Nothing to set up — the schema is already in place.")
+            return
+        if not _confirmed(
+            args,
+            "isa run --stage recipe --setup",
+            "Change the recipe database and archive schemas as planned?",
+            "Apply the setup",
+            "add the missing columns, options and relations",
+        ):
+            print("Cancelled — nothing written.")
+            return
+        print(f"Setup done: {notion_recipes.setup(env, cfg)}")
+    except RuntimeError as exc:
+        raise SystemExit(str(exc))
+
+
 def dispatch_recipe(args) -> None:
     from insta_save.helpers.observability import flush_logs
     from insta_save.destinations.recipes import stage as recipes
@@ -510,7 +536,25 @@ def dispatch_recipe(args) -> None:
             "isa run --stage recipe: NOTION_RECIPE_DATABASE_ID is not set — point it at the "
             "recipe database"
         )
+    if args.setup:
+        clashing = [
+            flag
+            for flag, given in (
+                ("--target", args.target),
+                ("--apply", args.apply),
+                ("--rebuild", args.rebuild),
+                ("--tables", args.tables),
+            )
+            if given
+        ]
+        if clashing:
+            raise SystemExit(
+                f"isa run --stage recipe: --setup cannot be combined with {', '.join(clashing)}"
+            )
+        _recipe_setup(args, env, _guard(load_recipes))
+        return
     ensure_schema(env)
+    ensure_routing_schema(env)
     cfg = _guard(load_recipes)
     run_cfg = _guard(_load_run)
     version = f"{run_cfg.recipe.model}/{env.recipe_version}"

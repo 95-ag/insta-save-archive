@@ -1,6 +1,19 @@
 from insta_save.destinations.recipes import stage as recipes
 
 FAMILIES = {"FamilyOne": "d", "FamilyTwo": "d"}
+AXES = {
+    "Cuisine": ("CuisineOne", "CuisineTwo"),
+    "Taste": ("Savory", "Sweet", "Spicy"),
+    "Course": ("Meal", "Snack", "Dessert"),
+    "Nutrition": ("Healthy", "Treat"),
+}
+EFFORT = ("Quick", "Medium", "Heavy")
+
+
+def _parse(obj, *, families, source_id, axes=AXES, effort=EFFORT):
+    return recipes.parse_recipe(
+        obj, families=families, source_id=source_id, axes=axes, effort=effort
+    )
 
 
 def _obj(**over):
@@ -22,23 +35,23 @@ def _obj(**over):
 
 
 def test_parse_recipe_builds_a_title_from_family_and_variant():
-    out = recipes.parse_recipe(_obj(), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(), families=FAMILIES, source_id="s1")
     assert out.title == "FamilyOne - Thing"
 
 
 def test_a_null_family_yields_a_bare_title():
     """A family is optional - forcing one invents a category to hold a single row."""
-    out = recipes.parse_recipe(_obj(family=None), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(family=None), families=FAMILIES, source_id="s1")
     assert out.family is None and out.title == "Thing"
 
 
 def test_an_unknown_family_is_rejected_not_created():
-    out = recipes.parse_recipe(_obj(family="Invented"), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(family="Invented"), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "family" in out.reason
 
 
 def test_is_recipe_false_is_a_rejection_carrying_the_models_reason():
-    out = recipes.parse_recipe(
+    out = _parse(
         {"is_recipe": False, "reason": "a storage tip, no ingredients or method"},
         families=FAMILIES,
         source_id="s1",
@@ -49,27 +62,27 @@ def test_is_recipe_false_is_a_rejection_carrying_the_models_reason():
 
 def test_is_recipe_false_without_a_reason_still_says_something():
     """A rejection with an empty reason would write an empty note; say what happened instead."""
-    out = recipes.parse_recipe({"is_recipe": False}, families=FAMILIES, source_id="s1")
+    out = _parse({"is_recipe": False}, families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and out.reason
 
 
 def test_missing_steps_is_a_rejection():
-    out = recipes.parse_recipe(_obj(steps=[]), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(steps=[]), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "steps" in out.reason
 
 
 def test_missing_ingredients_is_a_rejection():
-    out = recipes.parse_recipe(_obj(ingredients=[]), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(ingredients=[]), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "ingredients" in out.reason
 
 
 def test_a_blank_variant_is_a_rejection():
-    out = recipes.parse_recipe(_obj(variant="  "), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(variant="  "), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "variant" in out.reason
 
 
 def test_named_method_steps_survive_parsing():
-    out = recipes.parse_recipe(
+    out = _parse(
         _obj(steps={"Oven Method": ["Bake."], "Air Fryer Method": ["Fry."]}),
         families=FAMILIES,
         source_id="s1",
@@ -78,7 +91,7 @@ def test_named_method_steps_survive_parsing():
 
 
 def test_a_named_method_with_no_steps_is_rejected():
-    out = recipes.parse_recipe(_obj(steps={"Oven Method": []}), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(steps={"Oven Method": []}), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "steps" in out.reason
 
 
@@ -186,40 +199,31 @@ def test_prepare_blocks_when_any_related_row_is_empty(tmp_path, monkeypatch):
 
 
 def test_an_out_of_vocabulary_axis_value_is_rejected():
-    out = recipes.parse_recipe(_obj(course=["Brunch"]), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(course=["Brunch"]), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "Course" in out.reason
 
 
 def test_an_out_of_vocabulary_effort_is_rejected():
-    out = recipes.parse_recipe(_obj(effort="Medium-ish"), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(effort="Medium-ish"), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "Effort" in out.reason
 
 
 def test_a_null_effort_is_allowed():
     """Effort is a judgment; no basis in the source is a correct answer."""
-    out = recipes.parse_recipe(_obj(effort=None), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(effort=None), families=FAMILIES, source_id="s1")
     assert out.effort is None
 
 
 def test_an_unknown_tip_section_is_rejected():
-    out = recipes.parse_recipe(_obj(tips={"Nonsense": ["x"]}), families=FAMILIES, source_id="s1")
+    out = _parse(_obj(tips={"Nonsense": ["x"]}), families=FAMILIES, source_id="s1")
     assert isinstance(out, recipes.Rejection) and "tip" in out.reason
 
 
 def test_empty_tip_subsections_are_dropped():
-    out = recipes.parse_recipe(
+    out = _parse(
         _obj(tips={"Serving": [], "Technique": ["Low heat."]}), families=FAMILIES, source_id="s1"
     )
     assert out.tips == {"Technique": ["Low heat."]}
-
-
-def test_the_prompt_states_the_four_effort_definitions():
-    from pathlib import Path
-
-    text = Path("prompts/recipe_v1.0.txt").read_text(encoding="utf-8")
-    for word in ("Quick", "Medium", "Heavy", "Weekend"):
-        assert word in text
-    assert "prep time dominates" in text
 
 
 def test_the_prompt_forbids_inventing_a_family():
@@ -235,7 +239,7 @@ def test_the_real_prompt_carries_every_placeholder_the_renderer_substitutes():
     from pathlib import Path
 
     text = Path("prompts/recipe_v1.0.txt").read_text(encoding="utf-8")
-    for slot in ("{families}", "{items}"):
+    for slot in ("{axes}", "{families}", "{items}"):
         assert slot in text, f"the shipped prompt is missing {slot}"
 
 
@@ -265,23 +269,20 @@ def test_render_items_omits_an_absent_summary():
     assert "summary" not in out
 
 
-def test_render_prompt_substitutes_both_slots_in_the_real_prompt():
+def test_render_prompt_substitutes_every_slot_in_the_real_prompt():
     from pathlib import Path
 
     template = Path("prompts/recipe_v1.0.txt").read_text(encoding="utf-8")
     out = recipes._render_prompt(
-        template, cfg=_cfg(), items=[{**_item("a"), "content": {"caption": "cap text"}}]
+        template,
+        cfg=_cfg(),
+        items=[{**_item("a"), "content": {"caption": "cap text"}}],
+        axes=AXES,
     )
-    assert "{families}" not in out and "{items}" not in out
+    assert "{axes}" not in out and "{families}" not in out and "{items}" not in out
     assert "FamilyOne" in out and "cap text" in out and "id: a" in out
-
-
-def test_the_prompt_says_sweet_is_not_a_course():
-    """Measured live: of 14 Sweet rows only 5 are Dessert - 8 are Snacks and 2 are Meal."""
-    from pathlib import Path
-
-    text = Path("prompts/recipe_v1.0.txt").read_text(encoding="utf-8")
-    assert "not a course" in text
+    assert "taste: Savory | Sweet | Spicy" in out
+    assert "effort: one of Quick | Medium | Heavy" in out
 
 
 # --- prepare / fill / apply -------------------------------------------------
@@ -332,6 +333,8 @@ def _cfg(**over):
         "target": "TargetDB",
         "families": {"FamilyOne": "d"},
         "tag_axes": {"tag-a": {"Taste": ["Savory"]}},
+        "axes": AXES,
+        "effort": EFFORT,
     }
     base.update(over)
     return RecipeConfig(**base)
@@ -359,7 +362,7 @@ def _stub(monkeypatch, *, items, recipe_rows, row_blocks=None, grocery=None, cal
     calls.setdefault("order", [])
     row_blocks = row_blocks or {}
     monkeypatch.setattr(recipes, "query_routed_for_target", lambda env, t: items)
-    monkeypatch.setattr(recipes, "query_recipe_rows", lambda env: recipe_rows)
+    monkeypatch.setattr(recipes, "query_recipe_rows", lambda env, link_column: recipe_rows)
     monkeypatch.setattr(recipes, "query_grocery_rows", lambda env: grocery or {})
     monkeypatch.setattr(recipes, "get_blocks_deep", lambda env, pid: row_blocks.get(pid, []))
     monkeypatch.setattr(
@@ -518,8 +521,7 @@ def test_properties_for_unions_the_tag_layer_with_the_model_layer():
             variant="X",
             ingredients=["i"],
             steps=["s"],
-            taste=["Spicy"],
-            course=["Meal"],
+            axes={"Taste": ["Spicy"], "Course": ["Meal"]},
             effort="Quick",
         ),
         ig_link="https://ig/x",
@@ -954,3 +956,148 @@ def test_an_exact_name_match_still_wins_outright():
     grocery = {"milk": "g-milk", "milk powder": "g-powder"}
     matched, _ = recipes.match_ingredients(["milk"], grocery)
     assert matched == ["g-milk"]
+
+
+# --- configurable axes -------------------------------------------------------
+MOOD = {"Mood": ("Calm", "Loud")}
+
+
+def _mood_cfg(**over):
+    return _cfg(**{"axes": MOOD, "effort": None, "tag_axes": {}, **over})
+
+
+def _mood_reply(sid, **over):
+    return json.dumps(
+        {
+            "source_id": sid,
+            "is_recipe": True,
+            "family": None,
+            "variant": "Thing",
+            "ingredients": ["1 cup a"],
+            "steps": ["Do it."],
+            "mood": ["Calm"],
+            **over,
+        }
+    )
+
+
+def _fill_one(tmp_path, cfg, reply, template="{axes}\n{families}\n{items}"):
+    env = _staged(tmp_path, [{**_item("a"), "content": {"caption": "c"}}])
+    seen = []
+
+    def _call(prompt, model):
+        seen.append(prompt)
+        return reply
+
+    out = recipes.fill(env, cfg=cfg, model="m", template=template, call=_call, sleep=lambda s: None)
+    staged = json.loads((recipes.staging_dir(env) / "proposals.json").read_text(encoding="utf-8"))
+    return out, staged, seen[0]
+
+
+def test_a_null_axis_reads_the_live_options_for_the_prompt_and_the_vocabulary(
+    tmp_path, monkeypatch
+):
+    asked = []
+
+    def _live(env, columns):
+        asked.append(list(columns))
+        return {"Mood": ("Calm", "Loud")}
+
+    monkeypatch.setattr(recipes, "select_options", _live)
+    out, staged, prompt = _fill_one(tmp_path, _mood_cfg(axes={"Mood": None}), _mood_reply("a"))
+    assert asked == [["Mood"]]
+    assert "mood: Calm | Loud" in prompt
+    assert staged[0]["mood"] == ["Calm"] and out["proposed"] == 1
+
+
+def test_a_live_axis_refuses_a_value_the_database_does_not_offer(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "select_options", lambda env, columns: {"Mood": ("Calm",)})
+    out, staged, _ = _fill_one(
+        tmp_path, _mood_cfg(axes={"Mood": None}), _mood_reply("a", mood=["Loud"])
+    )
+    assert out["rejected"] == 1 and staged == []
+
+
+def test_listed_axes_never_read_the_database(tmp_path, monkeypatch):
+    def _boom(env, columns):
+        raise AssertionError("select_options must not be called")
+
+    monkeypatch.setattr(recipes, "select_options", _boom)
+    out, _, _ = _fill_one(tmp_path, _mood_cfg(), _mood_reply("a"))
+    assert out["proposed"] == 1
+
+
+def test_an_unknown_axis_value_is_refused():
+    out = _parse(_obj(mood=["Wild"]), families=FAMILIES, source_id="s", axes=MOOD, effort=None)
+    assert isinstance(out, recipes.Rejection) and "Mood" in out.reason and "Wild" in out.reason
+
+
+def test_effort_is_neither_asked_nor_written_when_not_configured(tmp_path):
+    out, staged, prompt = _fill_one(tmp_path, _mood_cfg(), _mood_reply("a", effort="Quick"))
+    assert "effort" not in prompt.lower()
+    assert staged[0]["effort"] is None
+    props = recipes.properties_for(
+        _mood_cfg(),
+        tags=[],
+        proposal=recipes.RecipeProposal.from_staged(staged[0], _mood_cfg()),
+        ig_link=None,
+    )
+    assert "Effort" not in props
+
+
+def test_the_axes_slot_lists_each_axis_and_the_effort_values():
+    out = recipes._render_prompt("{axes}", cfg=_cfg(effort=("Quick", "Slow")), items=[], axes=MOOD)
+    assert out == (
+        "  mood: Calm | Loud   (several allowed, or none)\n"
+        "  effort: one of Quick | Slow, or null when the source gives you no basis"
+    )
+
+
+def test_a_template_without_the_axes_slot_renders_as_it_always_did():
+    template = "families:\n{families}\nitems:\n{items}\n"
+    out = recipes._render_prompt(
+        template, cfg=_mood_cfg(), items=[{**_item("a"), "content": {"caption": "c"}}], axes=MOOD
+    )
+    assert out == template.replace("{families}", "    - FamilyOne: d").replace(
+        "{items}", recipes._render_items([{**_item("a"), "content": {"caption": "c"}}])
+    )
+
+
+def test_the_link_column_is_written_under_its_configured_name():
+    cfg = _mood_cfg(link_column="Source")
+    proposal = recipes.RecipeProposal(
+        source_id="a", family=None, variant="X", ingredients=["i"], steps=["s"], axes={}
+    )
+    props = recipes.properties_for(cfg, tags=[], proposal=proposal, ig_link="https://ig/x")
+    assert props == {"Source": {"url": "https://ig/x"}}
+
+
+def test_properties_for_writes_only_the_configured_axes():
+    cfg = _mood_cfg(tag_axes={"tag-a": {"Taste": ["Savory"], "Mood": ["Loud"]}})
+    proposal = recipes.RecipeProposal(
+        source_id="a", family=None, variant="X", ingredients=["i"], steps=["s"], axes={"Mood": []}
+    )
+    props = recipes.properties_for(cfg, tags=["tag-a"], proposal=proposal, ig_link=None)
+    assert props == {"Mood": {"multi_select": [{"name": "Loud"}]}}
+
+
+def test_a_proposal_survives_staging_and_reading_back():
+    proposal = recipes.RecipeProposal(
+        source_id="a",
+        family=None,
+        variant="X",
+        ingredients=["i"],
+        steps=["s"],
+        axes={"Mood": ["Calm"]},
+        effort=None,
+    )
+    cfg = _mood_cfg()
+    assert recipes.RecipeProposal.from_staged(proposal.to_staged(), cfg) == proposal
+
+
+def test_a_staged_effort_is_not_written_once_the_config_drops_effort():
+    proposal = recipes.RecipeProposal(
+        source_id="a", family=None, variant="X", ingredients=["i"], steps=["s"], effort="Quick"
+    )
+    props = recipes.properties_for(_mood_cfg(), tags=[], proposal=proposal, ig_link=None)
+    assert "Effort" not in props

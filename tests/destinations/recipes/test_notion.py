@@ -174,3 +174,243 @@ def test_set_recipe_relation_writes_the_relation_found_by_target(monkeypatch):
     assert recipe_notion.set_recipe_relation(env, "pg", "r1") is True
     assert updates == [{"Dishes": {"relation": [{"id": "old"}, {"id": "r1"}]}}]
     assert seen == [("rdb", "Recipes")]
+
+
+# --- select_options / setup ---------------------------------------------------
+
+
+def _opt(name, color="default"):
+    return {"id": f"id-{name}", "name": name, "color": color}
+
+
+def _multi(*names):
+    return {"type": "multi_select", "multi_select": {"options": [_opt(n, "blue") for n in names]}}
+
+
+def _select(*names):
+    return {"type": "select", "select": {"options": [_opt(n, "red") for n in names]}}
+
+
+def _relation(ds):
+    return {"type": "relation", "relation": {"data_source_id": ds}}
+
+
+class _Cfg:
+    axes = {"Mood": ("Calm", "Loud")}
+    effort = ("Quick", "Slow")
+    link_column = "Source"
+
+
+class _SetupEnv:
+    notion_token = "t"
+    notion_database_id = "archive"
+    notion_recipe_database_id = "recipes"
+    notion_grocery_database_id = "grocery"
+
+
+class _SchemaClient:
+    def __init__(self, schemas):
+        self.schemas = schemas
+        self.updates = []
+        self.data_sources = types.SimpleNamespace(
+            retrieve=lambda data_source_id: {"properties": self.schemas[data_source_id]},
+            update=lambda data_source_id, properties: self.updates.append(
+                (data_source_id, properties)
+            ),
+        )
+
+
+def _setup_client(monkeypatch, *, recipes=None, archive=None):
+    client = _SchemaClient(
+        {
+            "ds-archive": archive if archive is not None else {"title": {"type": "title"}},
+            "ds-recipes": recipes if recipes is not None else {"Name": {"type": "title"}},
+            "ds-grocery": {"Name": {"type": "title"}},
+        }
+    )
+    _patch(monkeypatch, client)
+    return client
+
+
+def _complete_recipes():
+    return {
+        "Name": {"type": "title"},
+        "Mood": _multi("Calm", "Loud"),
+        "Effort": _select("Quick", "Slow"),
+        "Source": {"type": "url"},
+        "Ingredients": _relation("ds-grocery"),
+    }
+
+
+def test_select_options_reads_select_and_multi_select_in_column_order(monkeypatch):
+    _setup_client(
+        monkeypatch,
+        recipes={"Mood": _multi("Calm", "Loud"), "Effort": _select("Slow", "Quick")},
+    )
+    assert recipe_notion.select_options(_SetupEnv(), ["Effort", "Mood"]) == {
+        "Effort": ("Slow", "Quick"),
+        "Mood": ("Calm", "Loud"),
+    }
+
+
+@pytest.mark.parametrize(
+    "schema, message",
+    [
+        ({}, "no 'Mood' column"),
+        ({"Mood": {"type": "url"}}, "'Mood' is a url property"),
+        ({"Mood": _multi()}, "no options"),
+    ],
+)
+def test_select_options_refuses_a_column_it_cannot_read_a_vocabulary_from(
+    monkeypatch, schema, message
+):
+    _setup_client(monkeypatch, recipes=schema)
+    with pytest.raises(RuntimeError, match=message):
+        recipe_notion.select_options(_SetupEnv(), ["Mood"])
+
+
+def test_a_complete_schema_plans_nothing_and_sends_no_write(monkeypatch):
+    client = _setup_client(
+        monkeypatch,
+        recipes=_complete_recipes(),
+        archive={"title": {"type": "title"}, "Recipes": _relation("ds-recipes")},
+    )
+    plan = recipe_notion.plan_setup(_SetupEnv(), _Cfg())
+    assert plan == {
+        "add_columns": {},
+        "add_options": {},
+        "add_recipes_relation": False,
+        "add_ingredients": False,
+    }
+    recipe_notion.setup(_SetupEnv(), _Cfg())
+    assert client.updates == []
+
+
+def test_setup_on_an_empty_database_creates_columns_and_both_relations(monkeypatch):
+    client = _setup_client(monkeypatch)
+    recipe_notion.setup(_SetupEnv(), _Cfg())
+    recipes_update = dict(client.updates)["ds-recipes"]
+    assert recipes_update["Mood"] == {
+        "multi_select": {"options": [{"name": "Calm"}, {"name": "Loud"}]}
+    }
+    assert recipes_update["Effort"] == {
+        "select": {"options": [{"name": "Quick"}, {"name": "Slow"}]}
+    }
+    assert recipes_update["Source"] == {"url": {}}
+    assert recipes_update["Ingredients"]["relation"]["data_source_id"] == "ds-grocery"
+    archive_update = dict(client.updates)["ds-archive"]
+    assert archive_update["Recipes"]["relation"]["data_source_id"] == "ds-recipes"
+    assert archive_update["Recipes"]["relation"]["type"] == "dual_property"
+
+
+def test_setup_creates_no_ingredients_relation_without_a_grocery_database(monkeypatch):
+    client = _setup_client(monkeypatch)
+
+    class _NoGrocery(_SetupEnv):
+        notion_grocery_database_id = ""
+
+    recipe_notion.setup(_NoGrocery(), _Cfg())
+    assert "Ingredients" not in dict(client.updates)["ds-recipes"]
+
+
+def test_a_null_axis_is_created_with_no_options(monkeypatch):
+    client = _setup_client(monkeypatch)
+
+    class _Live(_Cfg):
+        axes = {"Mood": None}
+        effort = None
+
+    recipe_notion.setup(_SetupEnv(), _Live())
+    assert dict(client.updates)["ds-recipes"]["Mood"] == {"multi_select": {"options": []}}
+    assert "Effort" not in dict(client.updates)["ds-recipes"]
+
+
+def test_adding_options_resends_the_existing_ones_exactly_as_read(monkeypatch):
+    recipes = _complete_recipes()
+    recipes["Mood"] = _multi("Calm")
+    client = _setup_client(
+        monkeypatch,
+        recipes=recipes,
+        archive={"title": {"type": "title"}, "Recipes": _relation("ds-recipes")},
+    )
+    recipe_notion.setup(_SetupEnv(), _Cfg())
+    assert client.updates == [
+        (
+            "ds-recipes",
+            {
+                "Mood": {
+                    "multi_select": {
+                        "options": [
+                            {"id": "id-Calm", "name": "Calm", "color": "blue"},
+                            {"name": "Loud"},
+                        ]
+                    }
+                }
+            },
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "column, bad",
+    [("Mood", _select("Calm")), ("Effort", _multi("Quick")), ("Source", {"type": "rich_text"})],
+)
+def test_setup_refuses_a_same_named_property_of_another_type(monkeypatch, column, bad):
+    recipes = _complete_recipes()
+    recipes[column] = bad
+    client = _setup_client(monkeypatch, recipes=recipes)
+    with pytest.raises(RuntimeError, match=f"'{column}' is a {bad['type']} property"):
+        recipe_notion.setup(_SetupEnv(), _Cfg())
+    assert client.updates == []
+
+
+def test_setup_refuses_an_archive_property_named_recipes_that_points_elsewhere(monkeypatch):
+    client = _setup_client(
+        monkeypatch,
+        recipes=_complete_recipes(),
+        archive={"title": {"type": "title"}, "Recipes": _relation("ds-other")},
+    )
+    with pytest.raises(RuntimeError, match="'Recipes' that does not point at the recipe database"):
+        recipe_notion.setup(_SetupEnv(), _Cfg())
+    assert client.updates == []
+
+
+def test_setup_refuses_an_ingredients_property_that_points_elsewhere(monkeypatch):
+    recipes = _complete_recipes()
+    recipes["Ingredients"] = _relation("ds-other")
+    client = _setup_client(
+        monkeypatch,
+        recipes=recipes,
+        archive={"title": {"type": "title"}, "Recipes": _relation("ds-recipes")},
+    )
+    with pytest.raises(RuntimeError, match="'Ingredients' that does not point at the grocery"):
+        recipe_notion.setup(_SetupEnv(), _Cfg())
+    assert client.updates == []
+
+
+def test_an_existing_recipes_relation_under_another_name_is_not_added_again(monkeypatch):
+    client = _setup_client(
+        monkeypatch,
+        recipes=_complete_recipes(),
+        archive={"title": {"type": "title"}, "Dishes": _relation("ds-recipes")},
+    )
+    recipe_notion.setup(_SetupEnv(), _Cfg())
+    assert client.updates == []
+
+
+def test_query_recipe_rows_reads_the_configured_link_column(monkeypatch):
+    page = {
+        "id": "p",
+        "properties": {
+            "Name": {"title": [{"plain_text": "Dish"}]},
+            "Source": {"url": "https://ig/x"},
+        },
+    }
+    client = types.SimpleNamespace(
+        data_sources=types.SimpleNamespace(
+            query=lambda ds, **kw: {"results": [page], "has_more": False}
+        )
+    )
+    _patch(monkeypatch, client)
+    env = types.SimpleNamespace(notion_token="t", notion_recipe_database_id="recipes")
+    assert recipe_notion.query_recipe_rows(env, "Source")[0]["video_link"] == "https://ig/x"

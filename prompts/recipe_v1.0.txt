@@ -24,10 +24,11 @@ For a recipe, reply with every field:
  "variant": "<short dish name, no family prefix>", "ingredients": ["..."], "steps": ["..."],
  "tips": {"Technique": ["..."], "Prep & Storage": ["..."], "Serving": ["..."],
           "Substitutions": ["..."], "Variations": ["..."], "Notes": ["..."]},
- "cuisine": [...], "taste": [...], "course": [...], "nutrition": [...], "effort": "<one value>"}
+ plus one key for each property listed under PROPERTIES below}
 
 FAMILY
-  - Pick a family from the list below ONLY when the dish plainly belongs to it.
+  - Pick a family from the list below ONLY when the dish plainly belongs to it. When no family is
+    listed, "family" is always null.
     **never invent a family** — return null instead and the recipe keeps a bare title.
     A family exists to group SIBLING dishes, so a one-off dish takes null.
 {families}
@@ -56,18 +57,7 @@ TIPS
     Quote the source; do not convert or recompute it.
 
 PROPERTIES — use ONLY these values:
-  cuisine:   Indian | Korean | Asian | Western | Mediterranean      (several allowed, or none)
-  taste:     Savory | Sweet | Spicy                                 (several allowed)
-             Savory means "not sweet" — a savory dish may also be Spicy.
-             Sweet is a TASTE and is not a course: sweet bread is Sweet with course Meal.
-  course:    Meal | Side Dish | Snack | Dessert | Drink             (several allowed)
-  nutrition: Healthy | High-Protein | Treat                         (several allowed, or none)
-  effort:    one of, or null when the source gives you no basis:
-             Quick    — one session, minimal preparation
-             Medium   — one session, moderate preparation
-             Heavy    — an effortful cook: many steps or components, still one session
-             Weekend  — prep time dominates cook time: soaking, fermenting, marinating,
-                        overnight resting, or multiple stages
+{axes}
   - Leave a list EMPTY rather than guessing. An empty list is a correct answer.
 
 THE POSTS — one per block, separated by a line of three dashes:

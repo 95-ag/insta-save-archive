@@ -138,3 +138,58 @@ def test_ingredient_ignore_loads(tmp_path):
 def test_ingredient_ignore_defaults_to_empty(tmp_path):
     cfg = load_recipes(_write(tmp_path, {"target": "T", "families": {}, "tag_axes": {}}))
     assert cfg.ingredient_ignore == []
+
+
+def test_axes_effort_and_link_column_default_to_the_generic_row(tmp_path):
+    cfg = load_recipes(_write(tmp_path, {"target": "T"}))
+    assert cfg.axes == {"Cuisine": None}
+    assert cfg.effort is None
+    assert cfg.link_column == "Video Link"
+
+
+def test_axes_effort_and_link_column_load(tmp_path):
+    cfg = load_recipes(
+        _write(
+            tmp_path,
+            {
+                "target": "T",
+                "axes": {"Mood": ["Calm", "Loud"], "Season": None},
+                "effort": ["Fast", "Slow"],
+                "link_column": "Source",
+            },
+        )
+    )
+    assert cfg.axes == {"Mood": ("Calm", "Loud"), "Season": None}
+    assert cfg.effort == ("Fast", "Slow")
+    assert cfg.link_column == "Source"
+
+
+def test_an_empty_axes_object_means_no_axis_is_asked(tmp_path):
+    assert load_recipes(_write(tmp_path, {"target": "T", "axes": {}})).axes == {}
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ({"axes": ["Mood"]}, "'axes' must be an object"),
+        ({"axes": {"Mood": []}}, "axes\\['Mood'\\] must be a non-empty list"),
+        ({"axes": {"Mood": "Calm"}}, "axes\\['Mood'\\] must be a non-empty list"),
+        ({"axes": {"Mood": [1]}}, "axes\\['Mood'\\] must be a non-empty list"),
+        ({"axes": {"Effort": None}}, "clashes with a reply field"),
+        ({"axes": {"Mood": None, "mood": None}}, "differ only in case"),
+        ({"effort": "Quick"}, "'effort' must be a non-empty list"),
+        ({"effort": []}, "'effort' must be a non-empty list"),
+        ({"link_column": ""}, "'link_column' must be the name"),
+        ({"link_column": 3}, "'link_column' must be the name"),
+    ],
+)
+def test_a_malformed_axes_effort_or_link_column_names_the_file_and_key(tmp_path, extra, message):
+    path = _write(tmp_path, {"target": "T", **extra})
+    with pytest.raises(ValueError, match=message) as err:
+        load_recipes(path)
+    assert str(path) in str(err.value)
+
+
+def test_the_example_config_documents_the_new_keys():
+    cfg = load_recipes("config/recipes.example.json")
+    assert cfg.axes and cfg.effort and cfg.link_column
