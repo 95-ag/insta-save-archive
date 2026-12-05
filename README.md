@@ -516,22 +516,20 @@ pile onto its row, and only empty cells are written. Full behaviour:
 [Intelligence Database](#intelligence-database-optional).
 
 **Notion setup.** Create a database named `Biz Research Log`, share it, set `NOTION_RESEARCH_DATABASE_ID`,
-then run `isa run --stage intel --setup`. Today it renames the title column to `Name`, creates
-`Research Status` with its options `Imported`, `Enriched` and `Reviewed` when that column is absent,
-and creates the relation to the archive when there is none.
-
-*Contract, not yet implemented (Task 18):* setup also adds every other configured column that is
-missing — by default `Kind` (Brand / Lesson), `Sells`, `Price`, `Saved because`, `Instagram URL` and
-`Website` — gives `Kind` its `Brand` and `Lesson` options, and names the archive relation
-`Biz Research Log`.
+then run `isa run --stage intel --setup`. It shows its plan and asks before it writes (`--yes` skips the
+question; a non-interactive run refuses without it). It renames the title column to `Name`, adds every
+configured column that is missing — by default `Kind` (Brand / Lesson), `Sells`, `Price`,
+`Saved because`, `Instagram URL`, `Website` and `Research Status` (Imported / Enriched / Reviewed) —
+gives `Kind` and `Research Status` the options the code writes, and creates the relation to the archive,
+named `Biz Research Log`, when there is none. It never converts a column of the same name but another
+type: it stops and says which. `--setup` cannot be combined with `--apply`, `--target`, `--rebuild` or
+`--tables`. Add the options you want under `Saved because` yourself; a value with no live option is
+dropped and listed in the staging queue.
 
 **Config.** `config/intel.json`, from `config/intel.example.json`. The one key you must fill is
 `business`: a line saying what your business makes or sells, which the model uses to judge what is
-relevant. Everything else defaults to the generic set: `target`, `columns`, constant cells,
-derived-cell and teach rules.
-
-*Contract, not yet implemented (Task 18):* the shipped prompt is built around `business` and refuses
-to render without it. Today `business` is read but the shipped prompt does not use it.
+relevant. The shipped prompt is built around it and refuses to run without it. Everything else
+defaults to the generic set: `target`, `columns`, constant cells, derived-cell and teach rules.
 
 To change the prompt, copy `prompts/intel_v1.3.txt` into `config/prompts/` and edit it (see
 [Configuration](#configuration)).
@@ -590,7 +588,8 @@ research to a later Cowork session. Attended only, like `distribute` and `recipe
 
 Prerequisites: share the IDB with the `Insta Saves Archive` integration and set `NOTION_RESEARCH_DATABASE_ID`
 in `.env`. Then run the one-off schema setup (it snapshots the IDB schema first, then renames the title
-`Brand Name` → `Name`, adds a `Research Status` select and a two-way relation to the archive DB):
+`Brand Name` → `Name`, adds each configured column the DB lacks, the options the code writes and a
+two-way relation to the archive DB; it asks before writing):
 
 ```bash
 isa run --stage intel --setup
@@ -617,12 +616,12 @@ otherwise it becomes a new row. A shop link on a host many brands share — link
 chat links (`wa.me`), marketplaces (`etsy.com`, `amazon.in`), short links — matches nothing and gives no key.
 
 **What ISA writes:** `Name`, `Brand Type`, `Saved Coz`, `Instagram URL`, `Shop/Website`, `Country`, `City`,
-`Technique`, `Product Categories`, `Research Status` (`Imported` only), `Discovery Source` (`IG Reels`, on
+`Technique`, `Product Categories`, `Research Status` (`Imported` only), `Kind` when configured (`Brand` or `Lesson`), `Discovery Source` (`IG Reels`, on
 every row ISA creates — never on yours) and the `Insta Saves` relation, plus a `From saves` section in the
 row body. A Competitor with no stated country gets `Country` = India (trust `inferred`), on a new row or one
 whose `Brand Type` holds Competitor. Only **empty** cells are written; the one exception is adding `Learning`
 to a filled `Brand Type`, and only on a row ISA made. A select value with no live option is dropped and
-reported; this holds for the model's values and the constant cells. `Research Status` is written as `Imported` without that check, and `recipe` does not check live options at all. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
+reported; this holds for the model's values, the constant cells, `Kind` and `Research Status`. `recipe` does not check live options at all. **ISA never writes** `Quick Notes`, `Ideas Sparked` or any other column.
 
 `--apply` writes each row's body, cells and status and re-reads it; only when **every** row of a save verified
 does it relate the save to all of them in one write and mark it `Distributed`. A save with a row that failed stays

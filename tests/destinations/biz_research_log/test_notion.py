@@ -147,7 +147,21 @@ def test_plan_intel_schema_is_read_only(monkeypatch):
     client = _Fake()
     _patch(monkeypatch, client)
     plan = notion_intel.plan_intel_schema(_Env())
-    assert plan == {"rename_title": True, "add_status": True, "add_relation": True}
+    assert plan == {
+        "rename_title": True,
+        "add_columns": {
+            "Reason": "multi_select",
+            "Instagram URL": "url",
+            "Website": "url",
+            "City": "rich_text",
+            "Method": "multi_select",
+            "Products": "multi_select",
+            "Research Status": "select",
+            "Source": "multi_select",
+        },
+        "add_options": {},
+        "add_relation": True,
+    }
     assert all(call[0] == "retrieve" for call in client.calls)
 
 
@@ -167,7 +181,7 @@ def test_title_rename_is_keyed_on_property_id(monkeypatch, tmp_path):
     client = _Fake()
     _patch(monkeypatch, client)
     result = notion_intel.apply_intel_schema(
-        _Env(), {"rename_title": True, "add_status": False, "add_relation": False}, tmp_path
+        _Env(), {"rename_title": True, "add_relation": False}, tmp_path
     )
     [update] = [c for c in client.calls if c[0] == "update"]
     assert update[2] == {"title-id": {"name": "Name"}}
@@ -178,7 +192,7 @@ def test_status_options_are_exactly_three(monkeypatch, tmp_path):
     client = _Fake()
     _patch(monkeypatch, client)
     result = notion_intel.apply_intel_schema(
-        _Env(), {"rename_title": False, "add_status": True, "add_relation": False}, tmp_path
+        _Env(), {"add_columns": {"Research Status": "select"}}, tmp_path
     )
     [update] = [c for c in client.calls if c[0] == "update"]
     options = update[2]["Research Status"]["select"]["options"]
@@ -189,9 +203,7 @@ def test_status_options_are_exactly_three(monkeypatch, tmp_path):
 def test_apply_intel_schema_reports_both_relation_names_from_the_live_schema(monkeypatch, tmp_path):
     client = _Fake()
     _patch(monkeypatch, client)
-    result = notion_intel.apply_intel_schema(
-        _Env(), {"rename_title": False, "add_status": False, "add_relation": True}, tmp_path
-    )
+    result = notion_intel.apply_intel_schema(_Env(), {"add_relation": True}, tmp_path)
     assert result["archive_relation"] == "Biz Research Log"
     assert result["idb_relation"] == "Insta Saves"
 
@@ -371,3 +383,126 @@ def test_set_intel_relation_writes_the_relation_found_by_target(monkeypatch):
     [(_, _, props)] = [c for c in client.calls if c[0] == "page_update"]
     assert props == {"Research": {"relation": [{"id": "r1"}]}}
     assert seen == [("idb", "Biz Research Log")]
+
+
+GENERIC = notion_intel.IntelConfig()
+GENERIC_COLUMN_TYPES = dict(GENERIC.columns)
+
+
+def _generic_idb(**over):
+    props = {"Name": {"id": "title-id", "type": "title", "title": {}}}
+    for name, column_type in GENERIC_COLUMN_TYPES.items():
+        if column_type == "title":
+            continue
+        body = {"options": [{"id": f"id-{name}", "name": "x", "color": "red"}]}
+        props[name] = {
+            "id": f"id-{name}",
+            "type": column_type,
+            column_type: body if "select" in column_type else {},
+        }
+    props["Kind"][props["Kind"]["type"]]["options"] = [
+        {"id": "k1", "name": "Brand", "color": "blue"},
+        {"id": "k2", "name": "Lesson", "color": "green"},
+    ]
+    props["Research Status"]["select"]["options"] = [
+        {"id": "s1", "name": n, "color": "gray"} for n in notion_intel.STATUS_OPTIONS
+    ]
+    props.update(over)
+    return props
+
+
+def _linked_archive():
+    return {
+        "Biz Research Log": {
+            "id": "rel",
+            "type": "relation",
+            "relation": {"data_source_id": "ds-idb"},
+        }
+    }
+
+
+def test_generic_setup_on_an_empty_log_adds_every_column_option_and_the_relation(
+    monkeypatch, tmp_path
+):
+    client = _Fake(idb_props={"Name": {"id": "title-id", "type": "title", "title": {}}})
+    _patch(monkeypatch, client)
+    plan = notion_intel.plan_intel_schema(_Env(), GENERIC)
+    assert plan["rename_title"] is False and plan["add_relation"] is True
+    assert plan["add_columns"] == {
+        name: column_type
+        for name, column_type in GENERIC_COLUMN_TYPES.items()
+        if column_type != "title"
+    }
+    notion_intel.apply_intel_schema(_Env(), plan, tmp_path, GENERIC)
+    live = client.ds["ds-idb"]["properties"]
+    assert set(live) == set(GENERIC_COLUMN_TYPES) | {"Insta Saves"}
+    assert [o["name"] for o in live["Kind"]["select"]["options"]] == ["Brand", "Lesson"]
+    assert [o["name"] for o in live["Research Status"]["select"]["options"]] == list(
+        notion_intel.STATUS_OPTIONS
+    )
+    assert live["Saved because"]["multi_select"]["options"] == []
+    assert live["Instagram URL"]["url"] == {}
+    assert "Biz Research Log" in client.ds["ds-db"]["properties"]
+
+
+def test_a_complete_generic_schema_has_nothing_to_add_and_sends_no_write(monkeypatch, tmp_path):
+    client = _Fake(idb_props=_generic_idb(), archive_props=_linked_archive())
+    _patch(monkeypatch, client)
+    plan = notion_intel.plan_intel_schema(_Env(), GENERIC)
+    assert plan == {
+        "rename_title": False,
+        "add_columns": {},
+        "add_options": {},
+        "add_relation": False,
+    }
+    notion_intel.apply_intel_schema(_Env(), plan, tmp_path, GENERIC)
+    assert not [c for c in client.calls if c[0] == "update"]
+
+
+def test_a_missing_option_is_added_by_resending_the_existing_options_as_read(monkeypatch, tmp_path):
+    props = _generic_idb()
+    props["Kind"]["select"]["options"] = [{"id": "k1", "name": "Brand", "color": "blue"}]
+    client = _Fake(idb_props=props, archive_props=_linked_archive())
+    _patch(monkeypatch, client)
+    plan = notion_intel.plan_intel_schema(_Env(), GENERIC)
+    assert plan["add_options"] == {"Kind": ["Lesson"]}
+    notion_intel.apply_intel_schema(_Env(), plan, tmp_path, GENERIC)
+    [update] = [c for c in client.calls if c[0] == "update"]
+    assert update[2] == {
+        "Kind": {
+            "select": {
+                "options": [{"id": "k1", "name": "Brand", "color": "blue"}, {"name": "Lesson"}]
+            }
+        }
+    }
+
+
+def test_a_kind_column_of_another_type_is_refused_not_converted(monkeypatch):
+    props = _generic_idb()
+    props["Kind"] = {"id": "k", "type": "rich_text", "rich_text": {}}
+    client = _Fake(idb_props=props, archive_props=_linked_archive())
+    _patch(monkeypatch, client)
+    with pytest.raises(RuntimeError, match="'Kind' is a rich_text property, not a select"):
+        notion_intel.plan_intel_schema(_Env(), GENERIC)
+
+
+def test_an_unrelated_archive_property_named_like_the_relation_is_refused(monkeypatch):
+    archive = {"Biz Research Log": {"id": "x", "type": "rich_text", "rich_text": {}}}
+    client = _Fake(idb_props=_generic_idb(), archive_props=archive)
+    _patch(monkeypatch, client)
+    with pytest.raises(RuntimeError, match="rich_text property named 'Biz Research Log'"):
+        notion_intel.plan_intel_schema(_Env(), GENERIC)
+
+
+def test_a_config_without_a_kind_column_creates_no_kind_options(monkeypatch):
+    config = IntelConfig(
+        columns={"Name": "title", "Type": "multi_select", "Research Status": "select"},
+        kind_column=None,
+        type_column="Type",
+        website_column="Type",
+        url_column="Type",
+    )
+    client = _Fake(idb_props={"Name": {"id": "title-id", "type": "title", "title": {}}})
+    _patch(monkeypatch, client)
+    plan = notion_intel.plan_intel_schema(_Env(), config)
+    assert plan["add_columns"] == {"Type": "multi_select", "Research Status": "select"}

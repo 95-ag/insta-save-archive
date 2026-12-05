@@ -1,4 +1,4 @@
-"""The Cowork handoff file: the latest state of every value ISA wrote to the Intelligence Database.
+"""The Cowork handoff file: the latest state of every value ISA wrote to the Biz Research Log.
 
 One-way, rebuilt after every apply from all run records plus a live read of the IDB, so a cell the
 user edited since ISA wrote it is shown as `changed since ISA` with no trust level to lean on. A

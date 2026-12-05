@@ -2247,7 +2247,15 @@ def _stub_intel(
     from insta_save.destinations.biz_research_log import notion as notion_intel
     from insta_save.destinations.biz_research_log import stage as intel
 
-    seen = {"prepare_only": "unset", "fill": 0, "apply": 0, "setup": 0, "handoff": 0, "configs": []}
+    seen = {
+        "prepare_only": "unset",
+        "fill": 0,
+        "apply": 0,
+        "setup": 0,
+        "handoff": 0,
+        "configs": [],
+        "order": [],
+    }
     env = types.SimpleNamespace(
         tmp_dir=str(tmp_path / "tmp"),
         data_dir=str(tmp_path / "data"),
@@ -2260,7 +2268,10 @@ def _stub_intel(
         (tmp_path / "tmp" / "intel" / "replies.json").write_text("[]", encoding="utf-8")
     run_cfg = types.SimpleNamespace(intel=types.SimpleNamespace(backend="claude-p", model="m"))
     monkeypatch.setattr(dest, "_load_run", lambda: run_cfg)
-    monkeypatch.setattr(dest, "ensure_schema", lambda e: None)
+    monkeypatch.setattr(dest, "ensure_schema", lambda e: seen["order"].append("ensure_schema"))
+    monkeypatch.setattr(
+        dest, "ensure_routing_schema", lambda e: seen["order"].append("ensure_routing_schema")
+    )
     monkeypatch.setattr(dest, "setup_logging", lambda name: "x.log")
 
     def _prepare(e, *, only=None, config=None):
@@ -2282,9 +2293,11 @@ def _stub_intel(
     monkeypatch.setattr(intel, "prepare", _prepare)
     monkeypatch.setattr(intel, "fill", _fill)
     monkeypatch.setattr(intel, "apply", _apply)
-    monkeypatch.setattr(notion_intel, "plan_intel_schema", lambda e: plan or {"rename_title": True})
+    monkeypatch.setattr(
+        notion_intel, "plan_intel_schema", lambda e, config=None: plan or {"rename_title": True}
+    )
 
-    def _apply_schema(e, p, snapshot_dir):
+    def _apply_schema(e, p, snapshot_dir, config=None):
         seen["setup"] += 1
         return {"title": "Name"}
 
@@ -2381,6 +2394,59 @@ def test_intel_setup_with_yes_applies_the_plan(monkeypatch, tmp_path):
     seen = _stub_intel(monkeypatch, tmp_path)
     isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
     assert seen["setup"] == 1
+
+
+def test_intel_setup_skips_the_routing_ensures_and_prints_its_plan(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path, plan={"add_columns": {"Kind": "select"}})
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
+    assert seen["setup"] == 1 and seen["order"] == []
+    assert "Kind" in capsys.readouterr().out
+
+
+def test_intel_setup_writes_nothing_when_the_schema_is_complete(monkeypatch, tmp_path, capsys):
+    import cli.isa as isa
+
+    plan = {"rename_title": False, "add_columns": {}, "add_options": {}, "add_relation": False}
+    seen = _stub_intel(monkeypatch, tmp_path, plan=plan)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
+    assert seen["setup"] == 0
+    assert "Nothing to set up" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag", ["--apply", "--rebuild", "--tables", "--target=Page A"])
+def test_intel_setup_refuses_to_combine_with_another_stage_flag(monkeypatch, tmp_path, flag):
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    args = isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", flag])
+    with pytest.raises(SystemExit, match=f"--setup cannot be combined with {flag.split('=')[0]}"):
+        isa.dispatch_run(args)
+    assert seen["setup"] == 0
+
+
+def test_intel_setup_turns_a_refusal_into_a_clean_exit(monkeypatch, tmp_path):
+    import cli.isa as isa
+    from insta_save.destinations.biz_research_log import notion as notion_intel
+
+    _stub_intel(monkeypatch, tmp_path)
+
+    def _refuse(env, config=None):
+        raise RuntimeError("notion: 'Kind' is a rich_text property")
+
+    monkeypatch.setattr(notion_intel, "plan_intel_schema", _refuse)
+    with pytest.raises(SystemExit, match="'Kind' is a rich_text property"):
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup"]))
+
+
+def test_intel_stage_ensures_both_schemas_before_preparing(monkeypatch, tmp_path):
+    """The stage writes the Biz Research Log relation and the routing statuses, so both must exist."""
+    import cli.isa as isa
+
+    seen = _stub_intel(monkeypatch, tmp_path)
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    assert seen["order"] == ["ensure_schema", "ensure_routing_schema"]
 
 
 def test_intel_prints_the_none_share_warning_above_five_percent(monkeypatch, tmp_path, capsys):

@@ -1,4 +1,4 @@
-"""Matching a save's brand to a row of the Intelligence Database.
+"""Matching a save's brand to a row of the Biz Research Log.
 
 Pure logic, no Notion client. Order: Instagram handle, shop domain, then brand keys.
 A brand's keys are its name, handle and shop-domain stem with case, accents, spaces and punctuation

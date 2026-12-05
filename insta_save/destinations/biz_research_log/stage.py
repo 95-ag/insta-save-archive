@@ -1,4 +1,4 @@
-"""The `intel` stage: file each save routed to the Intelligence Database into a row.
+"""The `intel` stage: file each save routed to the Biz Research Log into a row.
 
 Sibling of `recipe`: prepare (reads, no model) -> fill (model, staged, nothing written to the IDB)
 -> apply (write, re-read, relate, then Distributed). The IDB is the user's own database, so a row
@@ -22,6 +22,7 @@ from insta_save.helpers.model_call import call_checked
 from insta_save.destinations.biz_research_log.blocks import FROM_SAVES, from_saves_heading, save_entry
 from insta_save.destinations.biz_research_log.cells import (
     Entity,
+    FieldValue,
     SaveReply,
     constant_fields,
     parse_reply_line,
@@ -29,7 +30,7 @@ from insta_save.destinations.biz_research_log.cells import (
     research_status_write,
     validate_options,
 )
-from insta_save.destinations.biz_research_log.config import IntelConfig, resolve
+from insta_save.destinations.biz_research_log.config import KIND_VALUES, IntelConfig, resolve
 from insta_save.destinations.biz_research_log.match import (
     IdbRow,
     brand_keys,
@@ -143,7 +144,16 @@ def _render_options(options: dict) -> str:
     )
 
 
-def _render_prompt(template: str, options: dict, items) -> str:
+def _render_prompt(template: str, options: dict, items, business: str | None = None) -> str:
+    """Fill the template's slots. A template without `{business}` (an owner copy) renders as it
+    always did; one with it needs the business line, or the model would judge relevance blind."""
+    if "{business}" in template:
+        if not business:
+            raise ValueError(
+                "intel.json: set 'business' to a line saying what your business makes or sells "
+                "— the prompt cannot judge what is relevant without it"
+            )
+        template = template.replace("{business}", business)
     return template.replace("{options}", _render_options(options)).replace(
         "{items}", _render_items(items)
     )
@@ -188,6 +198,14 @@ def _constants(options, config: IntelConfig) -> tuple[tuple, list[tuple[str, str
     return validate_options(constant_fields(config), options, config)
 
 
+def _new_row_gaps(options, config: IntelConfig) -> list[tuple[str, str]]:
+    """Options a row ISA creates would lack: its constants' and its first status."""
+    return [
+        *_constants(options, config)[1],
+        *_status_to_write(research_status_write(None), options, config)[1],
+    ]
+
+
 def _preview(rows, options, replies: list[SaveReply], config: IntelConfig) -> dict:
     rows_by_id = {row.page_id: row for row in rows}
     out = {
@@ -210,7 +228,7 @@ def _preview(rows, options, replies: list[SaveReply], config: IntelConfig) -> di
             row = None
             if entity.kind == "lesson":
                 out["lessons"].append({"source_id": reply.source_id, "title": entity.name})
-                out["missing_options"].update(_constants(options, config)[1])
+                out["missing_options"].update(_new_row_gaps(options, config))
             else:
                 match = match_brand(
                     entity.name,
@@ -226,13 +244,16 @@ def _preview(rows, options, replies: list[SaveReply], config: IntelConfig) -> di
                     out["matched"].append({**entry, "row": row.name})
                 elif match.kind == "possible":
                     out["possible"].append({**entry, "row": rows_by_id[match.page_id].name})
-                    out["missing_options"].update(_constants(options, config)[1])
+                    out["missing_options"].update(_new_row_gaps(options, config))
                     _register(new_names, entity, f"new:{len(new_names)}", replace=False)
                 else:
                     out["new_brand"].append({**entry, "merged": match.page_id is not None})
                     if match.page_id is None:
-                        out["missing_options"].update(_constants(options, config)[1])
+                        out["missing_options"].update(_new_row_gaps(options, config))
                         _register(new_names, entity, f"new:{len(new_names)}")
+            out["missing_options"].update(
+                validate_options(_kind_fields(entity, config, row), options, config)[1]
+            )
             if row is not None:
                 for field in plan_cells(row, kept, config).disagreements:
                     out["disagreements"].append(
@@ -268,6 +289,9 @@ def fill(
     rows = [_row_from_json(data) for data in batch["rows"]]
     raw_objects: list[dict] = []
     parsed: list[SaveReply] = []
+    # Hiding every non-model column would also change the owner's prompt; the kind column is
+    # code-written and absent from the owner's schema, so dropping it alone leaves that prompt as is.
+    prompt_options = {c: v for c, v in options.items() if c != config.kind_column}
     chunks = [items[start : start + chunk_size] for start in range(0, len(items), chunk_size)]
     failed_chunks, last_error = 0, None
     for number, chunk in enumerate(chunks, start=1):
@@ -286,7 +310,7 @@ def fill(
 
         try:
             answered = call_checked(
-                _render_prompt(template, options, chunk),
+                _render_prompt(template, prompt_options, chunk, config.business),
                 model,
                 call=call,
                 sleep=sleep,
@@ -340,6 +364,27 @@ def _append_brand_body(env, row_id: str, bullet: dict) -> None:
         idb.append_idb_body(env, row_id, [from_saves_heading(), bullet], after=None)
     else:
         idb.append_idb_body(env, row_id, [bullet], after=last_anchor)
+
+
+def _kind_fields(entity: Entity, config: IntelConfig, live: IdbRow | None) -> tuple:
+    """The kind cell, set from the entity and never by the model. A kind the user already filled
+    stays theirs."""
+    if not config.kind_column or (live is not None and config.kind_column in live.filled):
+        return ()
+    return (FieldValue(config.kind_column, KIND_VALUES[entity.kind], "title", "stated"),)
+
+
+def _status_to_write(
+    status: str | None, options: dict, config: IntelConfig
+) -> tuple[str | None, list[tuple[str, str]]]:
+    """The status, unless the live column lacks that option — then nothing is written and the gap
+    is reported, as for any other cell. A config with no status column writes none."""
+    if status is None or "Research Status" not in config.columns:
+        return None, []
+    kept, missing = validate_options(
+        (FieldValue("Research Status", status, "title", "stated"),), options, config
+    )
+    return (status if kept else None), missing
 
 
 def _cell_properties(plan, status, config: IntelConfig | None = None) -> dict:
@@ -409,19 +454,24 @@ def _write_entity(
     """Write one row's body, cells and status, and read it back. Returns (row_id, "created" |
     "updated", records); raises RowNotVerified when the read-back fails or disagrees. The caller
     relates the save only once every row of it verified."""
-    kept, missing = validate_options(entity.fields, options, config)
+    live = None if row_id is None else idb.read_idb_row(env, row_id, config)
+    kept, missing = validate_options(
+        (*entity.fields, *_kind_fields(entity, config, live)), options, config
+    )
     if row_id is None:
         constants, constants_missing = _constants(options, config)
         kept, missing = (*kept, *constants), [*missing, *constants_missing]
+    status, status_missing = _status_to_write(research_status_write(live), options, config)
     queue["missing_options"].extend(
-        {"source_id": item["source_id"], "column": c, "value": v} for c, v in missing
+        {"source_id": item["source_id"], "column": c, "value": v}
+        for c, v in [*missing, *status_missing]
     )
     link, title = item["ig_link"], item.get("title") or item["source_id"]
     if row_id is None:
         plan = plan_cells(None, kept, config)
         props = {
             "Name": idb.property_payload("Name", _row_title(entity), config),
-            **_cell_properties(plan, research_status_write(None), config),
+            **_cell_properties(plan, status, config),
         }
         if entity.kind == "lesson":
             children = [save_entry(entity, title, link)]
@@ -433,11 +483,10 @@ def _write_entity(
         row_id = idb.create_idb_row(env, properties=props, children=children)
         outcome = "created"
     else:
-        live = idb.read_idb_row(env, row_id, config)
         if link not in live.body_links:
             _append_brand_body(env, row_id, save_entry(entity, title, link))
         plan = plan_cells(live, kept, config)
-        props = _cell_properties(plan, research_status_write(live), config)
+        props = _cell_properties(plan, status, config)
         if props:
             idb.update_idb_cells(env, row_id, props)
         for field in plan.disagreements:

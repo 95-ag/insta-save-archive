@@ -1,4 +1,4 @@
-"""Notion blocks for an Intelligence Database row's body, built directly — never markdown, which
+"""Notion blocks for a Biz Research Log row's body, built directly — never markdown, which
 cannot carry the inline link span every save's 🔗 line depends on. A save is written as one
 entry in the knowledge pages' shape, so the two read alike."""
 

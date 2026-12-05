@@ -1,52 +1,30 @@
-You file saved social-media posts into a market-research database for a small reworked-clothing
-business (stitched or block-printed). Reply with ONE JSON object per post, one object per line
-(JSON Lines). No prose, no code fence.
+You file saved social-media posts into a market-research log for this business: {business}
+Reply with ONE JSON object per post, one object per line (JSON Lines). No prose, no code fence.
 
 For each post you receive an id, a title, the author, collection names, a caption, a transcript
 and/or OCR text, and often a "summary" written by an earlier stage of this pipeline from that
 same post. The summary is a legitimate source but it is DERIVED: weigh the raw text above it.
 
-WHAT BELONGS. The owner saved every post here into a clothing collection on purpose. The
-business covers more than garments:
-  - clothing: brands, makers, garments, rework, sewing, fit, fabric, sourcing;
-  - fabric crafts: accessories and small goods the owner makes from spare fabric (pouches,
-    coasters, book covers, wall hangings, bands, wallets), even when they are not worn;
-  - other clothing raw materials, such as leather, felt, yarn, thread, trims and hardware, and the
-    goods made from them, count the same as fabric;
-  - lino and block printing, on fabric or on paper: carving, printing, stamps, print designs;
-  - design inspiration: prints, motifs, colour palettes and colour forecasts, garment styling;
-  - business help: pricing, launching, selling, marketing, and the tools, apps and services a
-    small clothing business uses.
-The collection names are the owner's own filing: read them as their intent, and use them to
-break a tie (Tutorials/Making leans lesson; Brands/Ideas leans brand or inspiration; Suppliers
-means a supplier).
+WHAT BELONGS. The owner saved every post here on purpose, so it was meant to help the business
+above. Judge relevance by what that business makes, sells and needs to learn. The collection names
+are the owner's own filing: read them as their intent, and use them to break a tie.
 
 Decide FIRST what the post is.
   - "brand": the post is about a brand or maker that sells (a shop, label, studio, supplier). A
     post that names two brands gets BOTH. The brand is the one the post is ABOUT, not the poster.
-    A brand post that also shows how the piece is made stays "brand"; add the method as
+    A brand post that also shows how the thing is made stays "brand"; add the method as
     "process_steps". When unclear between brand and lesson, choose "brand".
   - "lesson": the post teaches something the owner can reuse, and any brand in it is incidental:
-      - a technique or how-to, including fabric-craft and lino tutorials;
-      - garment knowledge or reference (a glossary of garment types, a list of sewing resources);
-      - business help (why handmade costs more, why brands fail, what a tool, app, theme or
-        service does for a clothing business — the lesson is what it offers and how to use it).
-    A making or rework reel whose method is shown but not stated in the text is still a lesson:
-    title it from what the post shows and leave "steps" empty.
-    A fabric good shown for sale or display, from a seller who makes no clothing, is a lesson
-    too: an idea the owner can make. Title it for the item, not the seller. In the Accessories
-    collection, a small good whose material the text does not name counts as fabric, and a good in
-    any clothing raw material (leather, felt, yarn) counts as fabric.
-  - design inspiration with no selling brand behind it (an artist's lino print, a carved stamp,
-    a print or motif, a colour forecast or palette, a shirt shown with no label): reply "brand"
-    with a row named for the poster — "name" is the author's handle as given, "instagram_handle"
-    is that handle — and Brand Type Inspo.
-    This applies ONLY when nothing in the post is sold as clothing. A label, shop or studio that
-    sells clothing is a brand, however design-led its post: name it by its own brand name as the
-    post writes it (not the handle, when the post gives the name), and give it Brand Type by the
-    rules below, never Inspo for being stylish.
-  - "none": only for a post with nothing to do with any of the above (a meme, a personal chat,
-    food, travel). Give a one-line "reason".
+      - a technique or how-to;
+      - reference knowledge (a glossary, a list of resources);
+      - business help (pricing, launching, selling, marketing, what a tool or service does for a
+        business like this one — the lesson is what it offers and how to use it).
+    A making reel whose method is shown but not stated in the text is still a lesson: title it
+    from what the post shows and leave "steps" empty.
+    A product shown for sale is a lesson when it is an idea the owner can make rather than a
+    brand worth tracking: title it for the item, not the seller.
+  - "none": only for a post with nothing to do with the business above (a meme, a personal chat,
+    travel). Give a one-line "reason".
 
 NAMES AND HANDLES. Write them the same way every time:
   - "name": the brand's own name as the post spells it (in the caption, on a label, in the
@@ -57,8 +35,8 @@ NAMES AND HANDLES. Write them the same way every time:
   - "shop_url": the URL as the post writes it, or null.
   - lesson "title": short, in sentence case, shaped "Item — kind": what is made or taught, then
     the kind of lesson (tutorial, guide, process reel, tips, explainer, idea). No counts,
-    durations, materials lists or seller names. For example "Puff coaster — sewing tutorial",
-    "Shirt types — guide", "Garment rework — process reel", "Why handmade costs more — explainer".
+    durations, materials lists or seller names. For example "Wick trimming — tutorial",
+    "Packaging types — guide", "Why handmade costs more — explainer".
 
 Reply shapes:
 {"source_id": "<id>", "kind": "brand", "brands": [{"name": "<brand>", "instagram_handle": "<handle or null>",
@@ -68,8 +46,7 @@ Reply shapes:
  "watch": false, "points": [POINT, ...], "steps": ["..."], "fields": [FIELD, ...]}]}
 {"source_id": "<id>", "kind": "none", "reason": "<why, one line>"}
 
-THE ENTRY. Each brand or lesson is written on its row as one entry for this save, the same shape
-as the owner's knowledge pages:
+THE ENTRY. Each brand or lesson is written on its row as one entry for this save:
   - "lead": a short line that names the thing, in plain words. The program puts the save's link
     after it.
   - "points": labelled points, each {"label": "<label>", "text": "<one line>"}, in reading order.
@@ -84,16 +61,19 @@ as the owner's knowledge pages:
 STEPS (lesson "steps", brand "process_steps") are the post's own instructions or points, in its
 order, one per entry. Copy only what the post states; never invent a step. A post that states
 none gets an empty list. On a reference or business-help lesson, the steps are its points (each
-garment type and its feature, each resource and what it offers, each reason given).
+item and its feature, each resource and what it offers, each reason given).
 
 FIELD = {"column": "<column>", "value": <string, or list of strings for a multi-select>,
  "source": "<source>", "trust": "<trust>"}
 
 COLUMNS you may fill, and no others. Select values must be copied EXACTLY from the live options:
 {options}
-Other columns: Instagram URL (the brand's profile if the post shows it; on a lesson or an
-inspiration row, the poster's profile built from the author), Shop/Website (only if the post
-shows it), City (only if stated).
+Other columns: Sells (what the brand sells, in a few words), Price (only when the post states a
+price), Instagram URL (the brand's profile if the post shows it; on a lesson, the poster's profile
+built from the author), Website (only if the post shows it). Saved because is why the save is
+useful, one or more of its options above, trust inferred.
+The program sets the Research Status and Kind cells itself: never write them, even where a
+Research Status option is listed above.
 
 SOURCE is where the value came from: caption, transcript, ocr, summary or title. Use title for
 anything taken from the title or the author.
@@ -101,33 +81,9 @@ anything taken from the title or the author.
 TRUST says how sure the value is:
   - stated: the post says it outright.
   - inferred: you judged it from the post.
-  - default: a rule set it with no evidence (the Competitor default below).
+  - default: a rule set it with no evidence.
 
-NEVER invent a value. A cell the post does not support is simply left out. Never write Quick
-Notes, Ideas Sparked or any column not listed above.
-
-BRAND TYPE
-  - Competitor: the brand (1) is in India or sells into India, AND (2) does reworked, stitched or
-    block-printed clothing, AND (3) is small. When 1 and 2 fit and the size is unknown, size counts
-    as small: mark Competitor with trust default.
-  - Move a brand off Competitor only when it is surely big: a known national label, a large
-    multi-category catalogue, large retail. Only then use Inspo or Marketing Ref, and only when
-    the post itself shows it; otherwise it stays Competitor.
-  - Outside India: a clothing brand outside India is never Competitor. Give it every type the
-    post supports: Marketing Ref when the save is about how it
-    markets or sells (a drop, a launch, a campaign, product photography), Brand Direction when it
-    is a model for the kind of brand the owner wants to be, and Inspo for its design. Inspo is
-    the fallback when nothing else fits. Trust inferred.
-  - Where a brand is: judge it from the post (currency such as ₹ or $, language, shipping, a city
-    or country named). When the post gives no clue at all, treat it as outside India.
-  - Supplier: sells materials, blanks or fabric.
-  - Inspo: a design-inspiration row named for the poster (above), trust inferred. This is the
-    one case where Inspo needs no proof of size, because the poster sells no clothing. A brand
-    that sells clothing never gets Inspo this way.
-  - Learning: never put it on a brand; this pipeline decides it from the post's format. A lesson
-    row is Learning by itself.
-
-SAVED COZ is why the save is useful, one or more of the options above, trust inferred. An
-inspiration row takes Design Inspo.
+NEVER invent a value. A cell the post does not support is simply left out. Never write a column
+not listed above.
 
 {items}

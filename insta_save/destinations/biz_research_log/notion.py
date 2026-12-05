@@ -1,6 +1,6 @@
-"""Notion adapter for the Intelligence Database (IDB).
+"""Notion adapter for the Biz Research Log (the IDB in code).
 
-Every IDB read and write lives here. The IDB is the user's own database, so its schema is changed
+Every read and write of it lives here. The log is the user's own database, so its schema is changed
 only by `apply_intel_schema`, a one-off the user confirms. The relation's names are discovered
 from the live schema, never assumed: Notion ignores a name passed when a `dual_property` is made.
 """
@@ -21,7 +21,7 @@ from insta_save.adapters.notion import (
     _url,
 )
 from insta_save.config.env import validate_notion
-from insta_save.destinations.biz_research_log.config import IntelConfig, resolve
+from insta_save.destinations.biz_research_log.config import KIND_VALUES, IntelConfig, resolve
 from insta_save.destinations.biz_research_log.match import IdbRow, normalise_domain, normalise_handle
 from insta_save.destinations.shared import (
     _DISTRIBUTE_WRITE_ERRORS,
@@ -45,9 +45,7 @@ _CREATE_CHUNK = 100  # Notion caps children per pages.create call
 def _require_idb(env) -> None:
     validate_notion(env)
     if not env.notion_intel_database_id:
-        raise RuntimeError(
-            "Missing NOTION_RESEARCH_DATABASE_ID — set it to the Intelligence Database"
-        )
+        raise RuntimeError("Missing NOTION_RESEARCH_DATABASE_ID — set it to the Biz Research Log")
 
 
 def _title_property(props: dict) -> tuple[str, str]:
@@ -55,11 +53,30 @@ def _title_property(props: dict) -> tuple[str, str]:
     for name, prop in props.items():
         if prop.get("type") == "title":
             return name, prop["id"]
-    raise RuntimeError("notion: the Intelligence Database has no title property")
+    raise RuntimeError("notion: the Biz Research Log has no title property")
 
 
-def plan_intel_schema(env) -> dict:
-    """What the one-off setup would change. Reads only."""
+def _wanted_columns(config: IntelConfig) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """Column name -> (type, option names setup must make sure exist) for every non-title column.
+    Only the two columns whose values code writes carry options; the rest are the user's to fill."""
+    code_written = {"Research Status": STATUS_OPTIONS}
+    if config.kind_column:
+        code_written[config.kind_column] = tuple(KIND_VALUES.values())
+    return {
+        name: (column_type, code_written.get(name, ()))
+        for name, column_type in config.columns.items()
+        if column_type != "title"
+    }
+
+
+def plan_intel_schema(env, config: IntelConfig | None = None) -> dict:
+    """What the one-off setup would change. Reads only.
+
+    `add_columns` maps each missing configured column to its type, `add_options` each existing
+    column to the code-written options it lacks. A same-named property of another type, or one
+    named like the relation that points elsewhere, is refused: the update would convert it and
+    lose its values."""
+    config = resolve(config)
     _require_idb(env)
     client = Client(auth=env.notion_token)
     idb_ds = _get_data_source_id(client, env.notion_intel_database_id)
@@ -67,15 +84,47 @@ def plan_intel_schema(env) -> dict:
     archive = client.data_sources.retrieve(
         data_source_id=_get_data_source_id(client, env.notion_database_id)
     )["properties"]
+
+    add_columns, add_options = {}, {}
+    for name, (column_type, values) in _wanted_columns(config).items():
+        prop = idb.get(name)
+        if prop is None:
+            add_columns[name] = column_type
+        elif prop.get("type") != column_type:
+            raise RuntimeError(
+                f"notion: the Biz Research Log's {name!r} is a {prop.get('type')} property, "
+                f"not a {column_type} — change it in Notion or rename it, then re-run"
+            )
+        else:
+            have = {option["name"] for option in prop[column_type]["options"]} if values else set()
+            lacking = [value for value in values if value not in have]
+            if lacking:
+                add_options[name] = lacking
+
+    add_relation = relation_to(archive, idb_ds) is None
+    taken = archive.get(DEFAULT_ARCHIVE_RELATION)
+    if add_relation and taken is not None:
+        raise RuntimeError(
+            f"notion: the archive already has a {taken.get('type')} property named "
+            f"{DEFAULT_ARCHIVE_RELATION!r} that does not point at the Biz Research Log — "
+            "rename or remove it in Notion, then re-run"
+        )
     return {
         "rename_title": _title_property(idb)[0] != "Name",
-        "add_status": "Research Status" not in idb,
-        "add_relation": relation_to(archive, idb_ds) is None,
+        "add_columns": add_columns,
+        "add_options": add_options,
+        "add_relation": add_relation,
     }
 
 
-def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
-    """Snapshot the IDB schema, apply `plan`, then re-read the schema and report what is live."""
+def apply_intel_schema(
+    env, plan: dict, snapshot_dir: Path, config: IntelConfig | None = None
+) -> dict:
+    """Snapshot the log's schema, apply `plan`, then re-read the schema and report what is live.
+
+    Additive only. Notion replaces a select's whole option set on update, so a column gaining
+    options resends its existing options exactly as read."""
+    config = resolve(config)
     _require_idb(env)
     client = Client(auth=env.notion_token)
     idb_ds = _get_data_source_id(client, env.notion_intel_database_id)
@@ -88,18 +137,27 @@ def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
         json.dumps(before, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
+    wanted = _wanted_columns(config)
+    properties = {}
+    for name, column_type in plan.get("add_columns", {}).items():
+        if column_type in _OPTION_TYPES:
+            options = [{"name": value} for value in wanted[name][1]]
+            properties[name] = {column_type: {"options": options}}
+        else:
+            properties[name] = {column_type: {}}
+    for name, lacking in plan.get("add_options", {}).items():
+        column_type = wanted[name][0]
+        existing = before["properties"][name][column_type]["options"]
+        properties[name] = {column_type: {"options": existing + [{"name": v} for v in lacking]}}
+
     try:
         if plan.get("rename_title"):
             _, title_id = _title_property(before["properties"])
             client.data_sources.update(
                 data_source_id=idb_ds, properties={title_id: {"name": "Name"}}
             )
-        if plan.get("add_status"):
-            options = [{"name": name} for name in STATUS_OPTIONS]
-            client.data_sources.update(
-                data_source_id=idb_ds,
-                properties={"Research Status": {"select": {"options": options}}},
-            )
+        if properties:
+            client.data_sources.update(data_source_id=idb_ds, properties=properties)
         if plan.get("add_relation"):
             client.data_sources.update(
                 data_source_id=archive_ds,
@@ -114,7 +172,7 @@ def apply_intel_schema(env, plan: dict, snapshot_dir: Path) -> dict:
                 },
             )
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: Intelligence Database schema setup failed: {e}") from e
+        raise RuntimeError(f"notion: Biz Research Log schema setup failed: {e}") from e
 
     idb = client.data_sources.retrieve(data_source_id=idb_ds)["properties"]
     archive = client.data_sources.retrieve(data_source_id=archive_ds)["properties"]
@@ -251,9 +309,7 @@ def read_idb_row(env, page_id: str, config: IntelConfig | None = None) -> IdbRow
         page = client.pages.retrieve(page_id=page_id)
         return _build_row(env, page, title_name, relation_name, client.users.me()["id"], config)
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(
-            f"notion: failed to read Intelligence Database row {page_id}: {e}"
-        ) from e
+        raise RuntimeError(f"notion: failed to read Biz Research Log row {page_id}: {e}") from e
 
 
 def create_idb_row(env, *, properties: dict, children: list) -> str:
@@ -267,7 +323,7 @@ def create_idb_row(env, *, properties: dict, children: list) -> str:
     try:
         page_id = client.pages.create(parent=parent, properties=properties, children=first)["id"]
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: failed to create an Intelligence Database row: {e}") from e
+        raise RuntimeError(f"notion: failed to create a Biz Research Log row: {e}") from e
     for chunk in rest:
         append_children(env, page_id, chunk)
     return page_id
@@ -323,7 +379,7 @@ def write_intel_none(env, item_page_id: str, reason: str) -> None:
 
 
 def query_routed_intel(env, config: IntelConfig | None = None) -> list[dict]:
-    """Routed items bound for the IDB, with the notes, collections and rows each already holds."""
+    """Routed items bound for the log, with the notes, collections and rows each already holds."""
     target = resolve(config).target
     validate_notion(env)
     client = Client(auth=env.notion_token)

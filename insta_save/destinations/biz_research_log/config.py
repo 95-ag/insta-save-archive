@@ -20,6 +20,8 @@ GENERIC_COLUMNS = {
     "Research Status": "select",
 }
 
+KIND_VALUES = {"brand": "Brand", "lesson": "Lesson"}
+
 _COLUMN_TYPES = frozenset({"select", "multi_select", "title", "rich_text", "url"})
 _DEFAULT_INTEL = Path("config") / "intel.json"
 

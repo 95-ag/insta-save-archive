@@ -662,8 +662,34 @@ def _print_intel_preview(staging: Path) -> None:
         print(f"    kept your {d['column']} on {d['row']!r}; the save said {d['value']!r}")
 
 
-def dispatch_intel(args) -> None:
+def _intel_setup(args, env, intel_cfg) -> None:
+    """`intel --setup`: add the columns, options and relation the stage writes. It skips the
+    routing schema, so every write it makes is one the user confirmed."""
     from insta_save.destinations.biz_research_log import notion as notion_intel
+
+    print(f"Logging to {_rel(setup_logging('intel'))}")
+    try:
+        plan = notion_intel.plan_intel_schema(env, intel_cfg)
+        print(f"Schema setup plan: {plan}")
+        if not any(plan.values()):
+            print("Nothing to set up — the schema is already in place.")
+            return
+        if not _confirmed(
+            args,
+            "isa run --stage intel --setup",
+            "Change the Biz Research Log schema as planned?",
+            "Apply the setup",
+            "rename the title, add the missing columns, options and relation",
+        ):
+            print("Cancelled — nothing written.")
+            return
+        result = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb", intel_cfg)
+        print(f"Schema setup done: {result}")
+    except RuntimeError as exc:
+        raise SystemExit(str(exc))
+
+
+def dispatch_intel(args) -> None:
     from insta_save.helpers.observability import flush_logs
     from insta_save.destinations.biz_research_log.config import load_intel_config
     from insta_save.destinations.biz_research_log.handoff import build_handoff
@@ -673,33 +699,32 @@ def dispatch_intel(args) -> None:
     if not env.notion_intel_database_id:
         raise SystemExit(
             "isa run --stage intel: NOTION_RESEARCH_DATABASE_ID is not set — point it at the "
-            "Intelligence Database (and share that database with the integration)"
+            "Biz Research Log (and share that database with the integration)"
         )
-    ensure_schema(env)
-    run_cfg = _guard(_load_run)
     intel_cfg = _guard(load_intel_config)
+    if args.setup:
+        clashing = [
+            flag
+            for flag, given in (
+                ("--target", args.target),
+                ("--apply", args.apply),
+                ("--rebuild", args.rebuild),
+                ("--tables", args.tables),
+            )
+            if given
+        ]
+        if clashing:
+            raise SystemExit(
+                f"isa run --stage intel: --setup cannot be combined with {', '.join(clashing)}"
+            )
+        _intel_setup(args, env, intel_cfg)
+        return
+    ensure_schema(env)
+    ensure_routing_schema(env)
+    run_cfg = _guard(_load_run)
     log_path = setup_logging("intel")
     print(f"Logging to {_rel(log_path)}")
     try:
-        if args.setup:
-            plan = notion_intel.plan_intel_schema(env)
-            print(f"Schema setup plan: {plan}")
-            if not any(plan.values()):
-                print("Nothing to set up — the schema is already in place.")
-                return
-            if not _confirmed(
-                args,
-                "isa run --stage intel --setup",
-                "Change the Intelligence Database schema as planned?",
-                "Apply the setup",
-                "rename the title, add the status and relation",
-            ):
-                print("Cancelled — nothing written.")
-                return
-            result = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb")
-            print(f"Schema setup done: {result}")
-            return
-
         if args.apply:
             if not (intel.staging_dir(env) / "replies.json").exists():
                 print("nothing staged — run isa run --stage intel first")
@@ -708,7 +733,7 @@ def dispatch_intel(args) -> None:
             if not _confirmed(
                 args,
                 "isa run --stage intel --apply",
-                "Write the staged saves into the Intelligence Database?",
+                "Write the staged saves into the Biz Research Log?",
                 "Apply these saves",
                 "write rows and cells, relate, then verify",
             ):
@@ -764,7 +789,7 @@ def dispatch_intel(args) -> None:
             )
         _print_intel_preview(d)
         print(f"  Full preview {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
-        print("Nothing has been written to the Intelligence Database yet.")
+        print("Nothing has been written to the Biz Research Log yet.")
     except TerminalBackendError as exc:
         flush_logs()
         print(f"\n⏹  stopped · {exc}")

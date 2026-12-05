@@ -1,5 +1,6 @@
 import json
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ OPTIONS = {
     "Region": {"Narnia", "US"},
     "Method": {"Lino Block", "Sewn"},
     "Source": {"Feed", "Pinterest"},
+    "Research Status": {"Imported", "Enriched", "Reviewed"},
 }
 
 
@@ -44,6 +46,7 @@ class FakeIdb:
         self.verify_blind = False
         self.appends = []
         self.relation_calls = []
+        self.options = OPTIONS
 
     def add_row(self, name, *, cells=None, links=(), isa_made=False, status=None, page_id=None):
         page_id = page_id or f"row{len(self.rows)}"
@@ -65,7 +68,7 @@ class FakeIdb:
             name=row["name"],
             handle=normalise_handle(cells.get("Instagram URL")),
             domain=normalise_domain(cells.get("Website")),
-            brand_type=tuple(cells.get("Category", [])),
+            brand_type=tuple(_listed(cells.get("Category") or cells.get("Kind"))),
             research_status=row["status"],
             filled=frozenset(filled),
             isa_made=row["isa_made"],
@@ -73,7 +76,7 @@ class FakeIdb:
         )
 
     def read_idb(self, env, config=None):
-        return [self._idb_row(p) for p in self.rows], OPTIONS
+        return [self._idb_row(p) for p in self.rows], self.options
 
     def read_idb_row(self, env, page_id, config=None):
         return self._idb_row(page_id)
@@ -130,6 +133,10 @@ class FakeIdb:
 
     def write_intel_none(self, env, item_page_id, reason):
         self.notes[item_page_id] = f"intel: none — {reason}"
+
+
+def _listed(value):
+    return [value] if isinstance(value, str) else value or []
 
 
 def _walk(blocks):
@@ -490,36 +497,181 @@ def test_apply_rerun_reuses_a_handle_titled_row_that_holds_the_link(env, idb):
     assert counts["created"] == 0 and idb.relations["pg-A"] == [orphan]
 
 
-def test_prompt_file_carries_competitor_rule_and_slots():
-    text = (Path(__file__).parents[3] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
-    lines = text.splitlines()
-    for phrase in ("{options}", "{items}", "India", "surely big", "stated", "inferred", "default"):
-        assert any(phrase in line for line in lines), phrase
+SHIPPED_PROMPT = Path(__file__).parents[3] / "prompts" / "intel_v1.3.txt"
+OWNER_WORDS = ("clothing", "India", "Competitor", "Brand Type", "Inspo", "garment", "fabric")
 
 
-def test_prompt_file_carries_the_owner_scope_rules():
-    text = (Path(__file__).parents[3] / "prompts" / "intel_v1.3.txt").read_text(encoding="utf-8")
-    lines = text.splitlines()
+def test_the_shipped_prompt_carries_the_slots_and_rules_and_no_owner_domain_words():
+    text = SHIPPED_PROMPT.read_text(encoding="utf-8")
     for phrase in (
-        "spare fabric",
-        "lino",
-        "business help",
-        "design inspiration",
-        "named for the poster",
-        "never invent a step",
-        "the owner's own filing",
-        "an idea the owner can make",
-        "ONLY when nothing in the post is sold as clothing",
-        "Outside India",
-        "Inspo is",
-        "clothing raw materials",
+        "{business}",
+        "{options}",
+        "{items}",
         "NAMES AND HANDLES",
         "Item — kind",
-        "never put it on a brand",
         "THE ENTRY",
         'Open with "What"',
+        "never invent a step",
+        "stated",
+        "inferred",
+        "default",
+        "none",
     ):
-        assert any(phrase in line for line in lines), phrase
+        assert phrase in text, phrase
+    assert [word for word in OWNER_WORDS if word.lower() in text.lower()] == []
+
+
+def test_the_shipped_prompt_renders_with_the_business_and_leaves_no_slot():
+    template = SHIPPED_PROMPT.read_text(encoding="utf-8")
+    out = intel._render_prompt(
+        template, {"Saved because": {"Pricing"}}, [], business="a small candle business"
+    )
+    assert "a small candle business" in out
+    assert "- Saved because: Pricing" in out
+    for slot in ("{business}", "{options}", "{items}"):
+        assert slot not in out
+
+
+@pytest.mark.parametrize("business", [None, ""])
+def test_a_prompt_with_the_business_slot_is_refused_when_business_is_unset(business):
+    with pytest.raises(ValueError, match="intel.json: set 'business'"):
+        intel._render_prompt("for {business}\n{items}", {}, [], business=business)
+
+
+def test_an_owner_prompt_without_the_slot_renders_as_before_with_or_without_a_business():
+    template = "Rules.\n{options}\n{items}"
+    plain = intel._render_prompt(template, {"Region": {"US"}}, [])
+    assert plain == intel._render_prompt(template, {"Region": {"US"}}, [], business="a shop")
+    assert "{" not in plain and "Rules." in plain
+
+
+def test_fill_refuses_a_business_slot_template_before_any_model_call(env, idb, leads):
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    calls = []
+    with pytest.raises(ValueError, match="set 'business'"):
+        intel.fill(
+            env,
+            model="m",
+            template="{business}{options}{items}",
+            call=lambda *a, **k: calls.append(1),
+            sleep=lambda s: None,
+            config=leads,
+        )
+    assert calls == []
+
+
+def test_fill_puts_the_configured_business_into_the_prompt(env, idb, leads):
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    prompts = []
+
+    def call(prompt, model):
+        prompts.append(prompt)
+        return json.dumps(_brand_reply("A", "New Label"))
+
+    intel.fill(
+        env,
+        model="m",
+        template="{business}|{options}|{items}",
+        call=call,
+        sleep=lambda s: None,
+        config=replace(leads, business="a candle shop"),
+    )
+    assert prompts[0].startswith("a candle shop|")
+
+
+KINDED = IntelConfig(
+    columns={
+        "Name": "title",
+        "Kind": "select",
+        "Sells": "rich_text",
+        "Instagram URL": "url",
+        "Website": "url",
+        "Research Status": "select",
+    }
+)
+KINDED_OPTIONS = {
+    "Kind": {"Brand", "Lesson"},
+    "Research Status": {"Imported", "Enriched", "Reviewed"},
+}
+
+
+def _lesson_reply(source_id, title):
+    return {
+        "source_id": source_id,
+        "kind": "lesson",
+        "lessons": [{"title": title, "steps": ["one"], "fields": []}],
+    }
+
+
+def test_apply_writes_the_kind_from_the_entity_kind(env, idb):
+    idb.options = KINDED_OPTIONS
+    replies = [_brand_reply("A", "New Label"), _lesson_reply("B", "Wick trimming — tutorial")]
+    _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
+    counts = _apply(env, config=KINDED)
+    assert counts["created"] == 2
+    kinds = {row["name"]: row["cells"].get("Kind") for row in idb.rows.values()}
+    assert kinds == {"New Label": "Brand", "Wick trimming — tutorial": "Lesson"}
+
+
+def test_apply_never_takes_the_kind_from_the_model(env, idb):
+    idb.options = KINDED_OPTIONS
+    reply = _brand_reply("A", "New Label", fields=[_field("Kind", "Lesson")])
+    _stage(env, idb, [reply], [_item("A", LINK_A)])
+    _apply(env, config=KINDED)
+    [row] = idb.rows.values()
+    assert row["cells"]["Kind"] == "Brand"
+
+
+def test_apply_fills_an_empty_kind_on_a_row_but_never_changes_a_filled_one(env, idb):
+    idb.options = KINDED_OPTIONS
+    empty = idb.add_row("Kalinto", cells={"Instagram URL": "https://www.instagram.com/kalinto/"})
+    filled = idb.add_row(
+        "Fenn", cells={"Instagram URL": "https://www.instagram.com/fenn/", "Kind": "Lesson"}
+    )
+    replies = [
+        _brand_reply("A", "Kalinto", handle="@kalinto"),
+        _brand_reply("B", "Fenn", handle="@fenn"),
+    ]
+    _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
+    _apply(env, config=KINDED)
+    assert idb.rows[empty]["cells"]["Kind"] == "Brand"
+    assert idb.rows[filled]["cells"]["Kind"] == "Lesson"
+    [queue_file] = (Path(env.data_dir) / "idb" / "queue").glob("*.json")
+    queue = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert queue["disagreements"] == []
+
+
+def test_apply_skips_a_kind_or_status_the_live_column_lacks_and_reports_it(env, idb):
+    idb.options = {"Kind": {"Brand"}, "Research Status": {"Reviewed"}}
+    _stage(env, idb, [_lesson_reply("A", "Wick trimming — tutorial")], [_item("A", LINK_A)])
+    counts = _apply(env, config=KINDED)
+    assert counts["created"] == 1 and counts["distributed"] == 1
+    [row] = idb.rows.values()
+    assert "Kind" not in row["cells"] and row["status"] is None
+    [queue_file] = (Path(env.data_dir) / "idb" / "queue").glob("*.json")
+    missing = json.loads(queue_file.read_text(encoding="utf-8"))["missing_options"]
+    assert {"source_id": "A", "column": "Kind", "value": "Lesson"} in missing
+    assert {"source_id": "A", "column": "Research Status", "value": "Imported"} in missing
+
+
+def test_fill_preview_reports_a_missing_kind_and_status_option_for_a_new_row(env, idb):
+    idb.options = {"Kind": {"Lesson"}, "Research Status": {"Reviewed"}}
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    reply = json.dumps(_brand_reply("A", "New Label"))
+    intel.fill(
+        env,
+        model="m",
+        template="{options}{items}",
+        call=lambda *a, **k: reply,
+        sleep=lambda s: None,
+        config=KINDED,
+    )
+    preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
+    assert ["Kind", "Brand"] in preview["missing_options"]
+    assert ["Research Status", "Imported"] in preview["missing_options"]
 
 
 def test_apply_name_only_save_after_a_handle_match_does_not_merge_into_a_user_row(env, idb):
@@ -828,3 +980,71 @@ def test_a_select_type_column_written_as_text_verifies_against_the_live_value():
     assert intel._verified(_live(("Rival",)), "l", writes, config)
     assert not intel._verified(_live(()), "l", writes, config)
     assert not intel._verified(_live(("Peer",)), "l", writes, config)
+
+
+def test_fill_does_not_offer_the_model_the_code_written_kind_options(env, idb):
+    idb.options = {**KINDED_OPTIONS, "Saved because": {"Pricing"}}
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    prompts = []
+
+    def call(prompt, model):
+        prompts.append(prompt)
+        return json.dumps(_brand_reply("A", "New Label"))
+
+    config = replace(
+        KINDED,
+        columns={**KINDED.columns, "Saved because": "multi_select"},
+    )
+    intel.fill(
+        env,
+        model="m",
+        template="{options}{items}",
+        call=call,
+        sleep=lambda s: None,
+        config=config,
+    )
+    assert "Saved because: Pricing" in prompts[0]
+    assert "- Kind:" not in prompts[0]
+
+
+def test_fill_preview_needs_no_research_status_column(env, idb):
+    config = IntelConfig(
+        columns={"Name": "title", "Kind": "select", "Instagram URL": "url", "Website": "url"}
+    )
+    idb.options = {"Kind": {"Brand", "Lesson"}}
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    reply = json.dumps(_brand_reply("A", "New Label"))
+    intel.fill(
+        env,
+        model="m",
+        template="{options}{items}",
+        call=lambda *a, **k: reply,
+        sleep=lambda s: None,
+        config=config,
+    )
+    preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
+    assert preview["missing_options"] == []
+
+
+def test_fill_preview_does_not_report_a_missing_kind_on_a_matched_row_with_kind_filled(env, idb):
+    idb.options = {"Kind": {"Lesson"}, "Research Status": {"Imported"}}
+    idb.add_row(
+        "Kalinto",
+        cells={"Instagram URL": "https://www.instagram.com/kalinto/", "Kind": "Lesson"},
+    )
+    idb.items = [_item("A", LINK_A)]
+    intel.prepare(env)
+    reply = json.dumps(_brand_reply("A", "Kalinto", handle="@kalinto"))
+    intel.fill(
+        env,
+        model="m",
+        template="{options}{items}",
+        call=lambda *a, **k: reply,
+        sleep=lambda s: None,
+        config=KINDED,
+    )
+    preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
+    assert [p["name"] for p in preview["matched"]] == ["Kalinto"]
+    assert ["Kind", "Brand"] not in preview["missing_options"]
