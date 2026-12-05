@@ -585,7 +585,7 @@ def test_step_for_group_returns_deterministic_when_pending():
     from insta_save.orchestrator import sequence
     vocab = type("V", (), {"has_group": lambda self, g: True})()
     backend = SimpleNamespace(NAME="claude-p", AUTOMATED=True)
-    step = sequence._step_for_group("Lifestyle", {}, {}, {}, {"Lifestyle": 5},
+    step = sequence._step_for_group("Leisure", {}, {}, {}, {"Leisure": 5},
                                     vocab, backend, routing_enabled=False, det_automated=True)
     assert step.action == "deterministic" and step.automated is True
 
@@ -595,18 +595,18 @@ def test_execute_step_runs_deterministic_stage(monkeypatch):
     called = {}
     monkeypatch.setattr("insta_save.stages.deterministic.run_deterministic_stage",
                         lambda env, cfg, progress, *, group=None: called.update(group=group))
-    step = sequence.GroupStep(group="Lifestyle", action="deterministic",
+    step = sequence.GroupStep(group="Leisure", action="deterministic",
                               automated=True, detail="")
     sequence._execute_step(object(), SimpleNamespace(extract=None), object(), object(),
                            SimpleNamespace(NAME="x", AUTOMATED=True), object(), step, None)
-    assert called["group"] == "Lifestyle"
+    assert called["group"] == "Leisure"
 
 
 def test_tally_counts_deterministic_pending(monkeypatch):
     from insta_save.orchestrator import sequence
     cfg = type("C", (), {
-        "groups": ["Lifestyle"],
-        "group_of": lambda self, c: "Lifestyle",
+        "groups": ["Leisure"],
+        "group_of": lambda self, c: "Leisure",
         "is_extract_path": lambda self, cols: False,   # deterministic branch
         "enrich_group": lambda self, cols: None,
     })()
@@ -615,7 +615,7 @@ def test_tally_counts_deterministic_pending(monkeypatch):
     monkeypatch.setattr(sequence, "_parse_page",
                         lambda p: (p["status"], p["collections"]))
     queued, enrichable, tagged, deterministic = sequence._tally(pages, cfg)
-    assert deterministic == {"Lifestyle": 2}
+    assert deterministic == {"Leisure": 2}
     assert queued == {} and enrichable == {} and tagged == {}
 
 

@@ -3,11 +3,11 @@ import pytest
 from insta_save.config import collections as colcfg
 
 FIXTURE = {
-    "groups": ["Hustling", "Biz", "Lifestyle", "uncategorized"],
+    "groups": ["Hustling", "Biz", "Leisure", "uncategorized"],
     "collections": {
         "Coding": {"group": "Hustling", "extract": True},
         "CollectionTwo": {"group": "Biz", "extract": True},
-        "Ceramics": {"group": "Lifestyle", "extract": False},
+        "Ceramics": {"group": "Leisure", "extract": False},
     },
 }
 
@@ -27,7 +27,7 @@ def test_group_of_known_and_unknown(tmp_path):
 def test_extract_collections_in_group(tmp_path):
     c = _load(tmp_path)
     assert c.extract_collections_in_group("Hustling") == {"Coding"}   # extract=yes
-    assert c.extract_collections_in_group("Lifestyle") == set()       # Ceramics is extract=no
+    assert c.extract_collections_in_group("Leisure") == set()       # Ceramics is extract=no
 
 
 def test_is_extract_path(tmp_path):
@@ -53,7 +53,7 @@ def test_extract_groups_of(tmp_path):
     assert c.extract_groups_of(["Coding", "CollectionTwo"]) == ["Hustling", "Biz"]
     # single-group item
     assert c.extract_groups_of(["Coding"]) == ["Hustling"]
-    # non-extract-only item (Lifestyle extract=False) -> []
+    # non-extract-only item (Leisure extract=False) -> []
     assert c.extract_groups_of(["Ceramics"]) == []
     # enrich_group is still the last element (backward-compat)
     assert c.enrich_group(["Coding", "CollectionTwo"]) == "Biz"

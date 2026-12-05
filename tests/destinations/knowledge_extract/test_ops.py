@@ -52,7 +52,7 @@ def _tree(blocks, user_blocks=None):
 def _page():
     return _tree(
         [
-            _heading("h-paint", "Painting"),
+            _heading("h-wood", "Woodwork"),
             _block("u1", "bulleted_list_item", [_span("My own tip about brushes")]),
             _heading("h-biz", "Business"),
         ]
@@ -63,7 +63,7 @@ def _reply(ops, skipped=()):
     return json.dumps({"ops": list(ops), "skipped": list(skipped)})
 
 
-def _entry_op(item="A", under="h-paint", after=None, **extra):
+def _entry_op(item="A", under="h-wood", after=None, **extra):
     op = {
         "op": "add_entry",
         "item": item,
@@ -160,7 +160,7 @@ def test_ref_heading_can_parent_entry():
     out = kb_ops.apply_placement(_page(), ops, ITEMS)
     texts = [plain_text(n) for n in out]
     assert texts[:4] == [
-        "Painting",
+        "Woodwork",
         "My own tip about brushes",
         "6.4 Certification",
         "Watercolour layering 🔗 Watercolour layering",
@@ -175,7 +175,7 @@ def test_ref_used_before_defined_is_refused():
 def test_entry_files_at_the_end_of_its_heading_section():
     out = kb_ops.apply_placement(_page(), [_entry_op()], ITEMS)
     assert [plain_text(n) for n in out] == [
-        "Painting",
+        "Woodwork",
         "My own tip about brushes",
         "Watercolour layering 🔗 Watercolour layering",
         "Business",
@@ -188,18 +188,18 @@ def test_entry_after_a_named_block_goes_right_after_it():
         "op": "add_heading",
         "ref": "h1",
         "level": 3,
-        "under": "h-paint",
-        "after": "h-paint",
+        "under": "h-wood",
+        "after": "h-wood",
         "text": "Sub",
     }
     out = kb_ops.apply_placement(_page(), [heading], ITEMS)
-    assert [plain_text(n) for n in out][:2] == ["Painting", "Sub"]
+    assert [plain_text(n) for n in out][:2] == ["Woodwork", "Sub"]
 
 
 def test_after_a_nested_child_files_after_its_top_level_block():
     tree = _tree(
         [
-            _heading("h-paint", "Painting"),
+            _heading("h-wood", "Woodwork"),
             _block(
                 "e1",
                 "bulleted_list_item",
@@ -211,7 +211,7 @@ def test_after_a_nested_child_files_after_its_top_level_block():
     )
     out = kb_ops.apply_placement(tree, [_entry_op(item="B", after="c1")], ITEMS)
     assert [plain_text(n) for n in out][:3] == [
-        "Painting",
+        "Woodwork",
         "Entry t",
         "Watercolour layering 🔗 Pricing advice",
     ]
@@ -284,7 +284,7 @@ def _entry_tree():
         ITEMS["A"],
         {"lead": "Site", "watch": False, "points": [{"label": "Cost", "text": "3 coats"}]},
     )
-    nodes = build_tree([_heading("h-paint", "Painting")])
+    nodes = build_tree([_heading("h-wood", "Woodwork")])
     entry_node = build_tree(
         [{"id": "e1", **entry, "children": [{"id": "e1c", **entry["children"][0]}]}]
     )
@@ -293,7 +293,7 @@ def _entry_tree():
     return nodes
 
 
-def _table_reply(cells, under="h-paint"):
+def _table_reply(cells, under="h-wood"):
     return json.dumps(
         {
             "tables": [
@@ -416,7 +416,7 @@ def test_a_converted_entrys_own_facts_count_as_grounded():
     )
     nodes = build_tree(
         [
-            _heading("h-paint", "Painting"),
+            _heading("h-wood", "Woodwork"),
             {"id": "e1", **entry, "children": [{"id": "e1c", **entry["children"][0]}]},
         ]
     )

@@ -46,3 +46,15 @@ def test_the_routes_template_routes_a_primary_topic_ahead_of_a_tag():
     tag, tag_target = cfg.by_tag[0]
     assert cfg.route_for([tag], [], [], primary_topic=topic) == topic_target
     assert cfg.route_for([tag], [], []) == tag_target
+
+
+def test_the_routes_template_has_one_rule_into_each_destination():
+    targets = {target for _tag, target in load_routes("config/routes.example.json").by_tag}
+    assert {"Knowledge Extract", "Recipes", "Biz Research Log"} <= targets
+
+
+def test_the_destination_examples_name_targets_the_routes_example_routes_to():
+    """A stranger copying every example must have each destination read the target route writes."""
+    targets = {target for _tag, target in load_routes("config/routes.example.json").by_tag}
+    assert load_recipes("config/recipes.example.json").target in targets
+    assert load_intel_config("config/intel.example.json").target in targets

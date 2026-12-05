@@ -24,7 +24,7 @@ Decide FIRST what the post is.
     A product shown for sale is a lesson when it is an idea the owner can make rather than a
     brand worth tracking: title it for the item, not the seller.
   - "none": only for a post with nothing to do with the business above (a meme, a personal chat,
-    travel). Give a one-line "reason".
+    gardening). Give a one-line "reason".
 
 NAMES AND HANDLES. Write them the same way every time:
   - "name": the brand's own name as the post spells it (in the caption, on a label, in the

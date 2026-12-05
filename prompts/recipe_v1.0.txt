@@ -6,7 +6,7 @@ For each post you receive an id, a title, a caption, a transcript and/or OCR tex
 
   - The summary is a legitimate source: it is an ENGLISH distillation of this post, and for a
     post in another language it may carry the method and quantities the raw transcript lost.
-    Use it. If it names a quantity ("roughly half a kilo of chicken"), that quantity came from
+    Use it. If it names a quantity ("roughly half a kilo of lentils"), that quantity came from
     the post and you may use it as given.
   - The summary never licenses invention. If the summary ALSO says the details are unavailable,
     or that the recipe is only behind a link, then the post is not a recipe — say so.

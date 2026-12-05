@@ -93,7 +93,7 @@ def test_every_tip_section_name_is_accepted():
 
 def test_named_methods_render_as_labelled_subsections_under_instructions():
     """A source giving two COMPLETE methods must not flatten them, nor cram the second into a
-    Variations tip — the Congee's whole stovetop method arrived as one 333-char line."""
+    Variations tip — the soup's whole stovetop method arrived as one 333-char line."""
     out = recipe_blocks(
         ingredients=["1 cup rice"],
         steps={"Instant Pot Method": ["Pressure cook 30 min."],

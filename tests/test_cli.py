@@ -207,8 +207,8 @@ def test_deterministic_template_dispatches(monkeypatch):
     import insta_save.stages.deterministic as det
     monkeypatch.setattr(det, "run_deterministic_stage",
                         lambda env, cols, progress, **kw: seen.setdefault("kw", kw) or {"tagged": 2, "skipped_extract_path": 1})
-    isa.dispatch_run(_det_args(group="Lifestyle", limit=5))
-    assert seen["kw"] == {"limit": 5, "group": "Lifestyle", "write_delay": 0.4}
+    isa.dispatch_run(_det_args(group="Leisure", limit=5))
+    assert seen["kw"] == {"limit": 5, "group": "Leisure", "write_delay": 0.4}
 
 
 def _llm_run_obj(backend="claude-code"):
@@ -251,9 +251,9 @@ def test_deterministic_llm_automated_backend_drains(monkeypatch, capsys):
                         lambda env, run_cfg, enrich_dir: calls.__setitem__("fill", calls["fill"] + 1))
     monkeypatch.setattr(det, "apply", lambda env, progress=None: calls.__setitem__("apply", calls["apply"] + 1)
                         or {"written": 1, "failed": 0})
-    isa.dispatch_run(_det_args(group="Lifestyle"))
+    isa.dispatch_run(_det_args(group="Leisure"))
     assert calls == {"prepare": 2, "fill": 1, "apply": 1}
-    assert "DETERMINISTIC_DRAINED group=Lifestyle" in capsys.readouterr().out
+    assert "DETERMINISTIC_DRAINED group=Leisure" in capsys.readouterr().out
 
 
 def _fake_run_backend(backend):

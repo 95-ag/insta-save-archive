@@ -10,7 +10,7 @@ from insta_save.backends.base import TerminalBackendError
 from insta_save.routing.config import Routes
 from insta_save.destinations.knowledge_extract import stage as dist
 
-TAGS = {"fitness-workouts", "mobility-posture"}
+TAGS = {"garden-tools", "mobility-posture"}
 CTYPES = ["tutorial", "tips-hacks", "explainer"]
 
 
@@ -28,47 +28,47 @@ def _item(sid, tags, summary="s", title=None):
 
 def test_bucket_items_groups_by_routing_tag_combo():
     items = [
-        _item("a", ["fitness-workouts"]),
+        _item("a", ["garden-tools"]),
         _item("b", ["mobility-posture"]),
-        _item("c", ["fitness-workouts", "mobility-posture"]),
+        _item("c", ["garden-tools", "mobility-posture"]),
     ]
     buckets = dist.bucket_items(items, TAGS, CTYPES, max_items=10, char_budget=1000)
     assert {b.name for b in buckets} == {
-        "fitness-workouts",
+        "garden-tools",
         "mobility-posture",
-        "fitness-workouts + mobility-posture",
+        "garden-tools + mobility-posture",
     }
 
 
 def test_bucket_items_ignores_non_routing_tags_in_the_key():
-    items = [_item("a", ["fitness-workouts", "tutorial"]), _item("b", ["fitness-workouts"])]
+    items = [_item("a", ["garden-tools", "tutorial"]), _item("b", ["garden-tools"])]
     buckets = dist.bucket_items(items, TAGS, CTYPES, max_items=10, char_budget=1000)
     assert len(buckets) == 1 and len(buckets[0].items) == 2
 
 
 def test_bucket_items_splits_an_oversized_combo_by_content_type():
     items = [
-        _item("a", ["fitness-workouts", "tutorial"]),
-        _item("b", ["fitness-workouts", "explainer"]),
+        _item("a", ["garden-tools", "tutorial"]),
+        _item("b", ["garden-tools", "explainer"]),
     ]
     buckets = dist.bucket_items(items, TAGS, CTYPES, max_items=1, char_budget=1000)
     assert sorted(b.name for b in buckets) == [
-        "fitness-workouts · explainer",
-        "fitness-workouts · tutorial",
+        "garden-tools · explainer",
+        "garden-tools · tutorial",
     ]
 
 
 def test_bucket_items_splits_on_char_budget_too():
     items = [
-        _item("a", ["fitness-workouts", "tutorial"], summary="x" * 100),
-        _item("b", ["fitness-workouts", "explainer"], summary="y" * 100),
+        _item("a", ["garden-tools", "tutorial"], summary="x" * 100),
+        _item("b", ["garden-tools", "explainer"], summary="y" * 100),
     ]
     buckets = dist.bucket_items(items, TAGS, CTYPES, max_items=10, char_budget=50)
     assert len(buckets) == 2
 
 
 def test_bucket_items_is_stable_across_input_order():
-    a, b = _item("a", ["fitness-workouts"]), _item("b", ["mobility-posture"])
+    a, b = _item("a", ["garden-tools"]), _item("b", ["mobility-posture"])
     one = [x.name for x in dist.bucket_items([a, b], TAGS, CTYPES, max_items=10, char_budget=1000)]
     two = [x.name for x in dist.bucket_items([b, a], TAGS, CTYPES, max_items=10, char_budget=1000)]
     assert one == two
@@ -76,7 +76,7 @@ def test_bucket_items_is_stable_across_input_order():
 
 def test_chunk_buckets_keeps_a_fitting_page_as_one_call():
     buckets = [
-        dist.Bucket("x", [_item("a", ["fitness-workouts"])]),
+        dist.Bucket("x", [_item("a", ["garden-tools"])]),
         dist.Bucket("y", [_item("b", ["mobility-posture"])]),
     ]
     assert len(dist.chunk_buckets(buckets, max_items=10, char_budget=1000)) == 1
@@ -84,14 +84,14 @@ def test_chunk_buckets_keeps_a_fitting_page_as_one_call():
 
 def test_chunk_buckets_splits_when_over_budget():
     buckets = [
-        dist.Bucket("x", [_item("a", ["fitness-workouts"])]),
+        dist.Bucket("x", [_item("a", ["garden-tools"])]),
         dist.Bucket("y", [_item("b", ["mobility-posture"])]),
     ]
     assert len(dist.chunk_buckets(buckets, max_items=1, char_budget=1000)) == 2
 
 
 def test_bucket_items_orders_items_within_a_bucket_stably():
-    a, b, c = (_item(s, ["fitness-workouts"]) for s in ("a", "b", "c"))
+    a, b, c = (_item(s, ["garden-tools"]) for s in ("a", "b", "c"))
     one = dist.bucket_items([a, b, c], TAGS, CTYPES, max_items=10, char_budget=1000)
     two = dist.bucket_items([c, a, b], TAGS, CTYPES, max_items=10, char_budget=1000)
     assert [i["source_id"] for i in one[0].items] == ["a", "b", "c"]
@@ -99,20 +99,20 @@ def test_bucket_items_orders_items_within_a_bucket_stably():
 
 
 def test_bucket_items_slices_a_still_oversized_content_type_bucket():
-    items = [_item(s, ["fitness-workouts", "tutorial"]) for s in ("a", "b", "c", "d", "e")]
+    items = [_item(s, ["garden-tools", "tutorial"]) for s in ("a", "b", "c", "d", "e")]
     buckets = dist.bucket_items(items, TAGS, CTYPES, max_items=2, char_budget=1000)
     assert [b.name for b in buckets] == [
-        "fitness-workouts · tutorial · part 1",
-        "fitness-workouts · tutorial · part 2",
-        "fitness-workouts · tutorial · part 3",
+        "garden-tools · tutorial · part 1",
+        "garden-tools · tutorial · part 2",
+        "garden-tools · tutorial · part 3",
     ]
     assert [len(b.items) for b in buckets] == [2, 2, 1]
 
 
 def test_bucket_items_gives_an_item_over_the_char_budget_its_own_part():
     items = [
-        _item("a", ["fitness-workouts", "tutorial"], summary="x" * 500),
-        _item("b", ["fitness-workouts", "tutorial"], summary="y" * 10),
+        _item("a", ["garden-tools", "tutorial"], summary="x" * 500),
+        _item("b", ["garden-tools", "tutorial"], summary="y" * 10),
     ]
     buckets = dist.bucket_items(items, TAGS, CTYPES, max_items=None, char_budget=100)
     assert [[i["source_id"] for i in b.items] for b in buckets] == [["a"], ["b"]]
@@ -155,7 +155,7 @@ def _env(tmp_path):
 
 
 ROUTES = Routes(
-    by_tag=[("fitness-workouts", "Page A"), ("mobility-posture", "Page A"), ("web-dev", "Page C")]
+    by_tag=[("garden-tools", "Page A"), ("mobility-posture", "Page A"), ("web-dev", "Page C")]
 )
 
 
@@ -190,7 +190,7 @@ def _routed(sid, link):
         "source_id": sid,
         "title": f"t-{sid}",
         "summary": "Paint light to dark in 3 coats",
-        "tags": ["fitness-workouts"],
+        "tags": ["garden-tools"],
         "ig_link": link,
         "knowledge_base": [],
     }
@@ -208,9 +208,7 @@ def _patch_adapters(monkeypatch, *, items, blocks=None, distributed=None, on_pag
     monkeypatch.setattr(dist, "get_knowledge_page", lambda env, name: "kp")
     monkeypatch.setattr(dist, "query_routed_for_target", lambda env, target: list(items))
     monkeypatch.setattr(dist, "get_blocks_deep", lambda env, pid: copy.deepcopy(blocks or []))
-    monkeypatch.setattr(
-        dist, "get_page_boundary", lambda env, pid: "Is it fitness?\nOwns: workouts"
-    )
+    monkeypatch.setattr(dist, "get_page_boundary", lambda env, pid: "Is it gardening?\nOwns: tools")
     monkeypatch.setattr(dist, "query_items_on_page", lambda env, target, pid: list(on_page))
 
     def _write_distributed(env, pid, version, notes=None):
@@ -246,7 +244,7 @@ def test_prepare_stages_classified_tree(tmp_path, monkeypatch):
     assert _prepare(env) == 1
     d = dist.staging_dir(env, "Page A")
     batch = json.loads((d / "batch.json").read_text())
-    assert batch["page_id"] == "kp" and batch["boundary"] == "Is it fitness?\nOwns: workouts"
+    assert batch["page_id"] == "kp" and batch["boundary"] == "Is it gardening?\nOwns: tools"
     assert [i["source_id"] for i in batch["items"]] == ["a"]
     region = json.loads((d / "current.json").read_text())["region"]
     assert [(n["id"], n["provenance"]) for n in region] == [
@@ -385,14 +383,14 @@ def test_fill_applies_ops_and_stages_review(tmp_path):
 def test_fill_prompt_shows_ids_user_marks_boundary_and_numbering(tmp_path):
     env, d = _stage(tmp_path, items=[_routed("a", REEL_A)])
     batch = json.loads((d / "batch.json").read_text())
-    batch["boundary"] = "Is it fitness?"
+    batch["boundary"] = "Is it gardening?"
     (d / "batch.json").write_text(json.dumps(batch), encoding="utf-8")
     call = _answers([json.dumps({"ops": [_place("a")], "skipped": []})])
     _fill(env, call)
     prompt = call.prompts[0]
     assert "[u1] (yours) - my own tip" in prompt
     assert "[e1] - Old entry" in prompt
-    assert "Is it fitness?" in prompt and "do not add numbers" in prompt
+    assert "Is it gardening?" in prompt and "do not add numbers" in prompt
     assert "[a] «t-a»" in prompt
 
 

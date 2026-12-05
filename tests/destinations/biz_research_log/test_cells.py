@@ -235,7 +235,7 @@ def _country(brand_type, country=None):
     return [(f.value, f.source, f.trust) for f in entity.fields if f.column == "Region"]
 
 
-def test_a_competitor_without_a_country_is_india_inferred():
+def test_a_competitor_without_a_country_takes_the_derived_value_inferred():
     assert _country(["Rival"]) == [("Narnia", "summary", "inferred")]
     assert _country(["Rival"], "US") == [("US", "caption", "stated")]
     assert _country(["Inspo"]) == []

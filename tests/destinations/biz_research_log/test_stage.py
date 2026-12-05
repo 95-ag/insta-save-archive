@@ -498,7 +498,7 @@ def test_apply_rerun_reuses_a_handle_titled_row_that_holds_the_link(env, idb):
 
 
 SHIPPED_PROMPT = Path(__file__).parents[3] / "prompts" / "intel_v1.3.txt"
-OWNER_WORDS = ("clothing", "India", "Competitor", "Brand Type", "Inspo", "garment", "fabric")
+OWNER_WORDS = ("clothing", "Competitor", "Brand Type", "Inspo", "garment", "fabric")
 
 
 def test_the_shipped_prompt_carries_the_slots_and_rules_and_no_owner_domain_words():

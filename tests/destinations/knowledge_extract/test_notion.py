@@ -280,13 +280,13 @@ def test_query_items_on_page_dedupes(monkeypatch):
         return {"results": [_item_page("a", "Routed")], "has_more": False}
 
     _patch(monkeypatch, types.SimpleNamespace(data_sources=types.SimpleNamespace(query=_query)))
-    rows = ke_notion.query_items_on_page(_Env(), "Painting", "kp")
+    rows = ke_notion.query_items_on_page(_Env(), "Woodwork", "kp")
     assert [(r["page_id"], r["status"]) for r in rows] == [("a", "Routed"), ("b", "Distributed")]
     flt = calls[0]["filter"]
     assert {"property": "Topic Pages", "relation": {"contains": "kp"}} in flt["or"]
     branches = [b for b in flt["or"] if "and" in b]
     assert sorted(b["and"][1]["select"]["equals"] for b in branches) == ["Distributed", "Routed"]
-    assert all(b["and"][0]["select"]["equals"] == "Painting" for b in branches)
+    assert all(b["and"][0]["select"]["equals"] == "Woodwork" for b in branches)
 
 
 def test_get_page_boundary_joins_the_test_and_what_the_page_owns(monkeypatch):

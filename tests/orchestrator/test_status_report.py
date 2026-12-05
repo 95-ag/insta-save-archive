@@ -4,14 +4,14 @@ from insta_save.config.collections import CollectionsConfig
 from insta_save.orchestrator import status_report
 
 
-_GROUPS = ("Hustling", "Biz", "Lifestyle", "uncategorized")
+_GROUPS = ("Hustling", "Biz", "Leisure", "uncategorized")
 _COLLECTIONS_CFG = CollectionsConfig(
     groups=_GROUPS,
     collections={
         "Reels": {"group": "Hustling", "extract": True, "slug": "reels", "numeric_id": "1"},
         "Fashion": {"group": "Biz", "extract": True, "slug": "fashion", "numeric_id": "2"},
         "Outfits": {"group": "Biz", "extract": True, "slug": "outfits", "numeric_id": "3"},
-        "Plants": {"group": "Lifestyle", "extract": False, "slug": "plants", "numeric_id": "4"},
+        "Plants": {"group": "Leisure", "extract": False, "slug": "plants", "numeric_id": "4"},
     },
 )
 
@@ -104,7 +104,7 @@ def test_build_status_total_row_sums_all(monkeypatch):
     rows = status_report.build_status("env", _COLLECTIONS_CFG)
 
     total = next(r for r in rows if r["group"] == "TOTAL")
-    # All statuses: 2+1+1 (Hustling) + 1+1+1 (Biz) + 1 (Lifestyle) + 1 (uncategorized)
+    # All statuses: 2+1+1 (Hustling) + 1+1+1 (Biz) + 1 (Leisure) + 1 (uncategorized)
     assert total["Imported"] == 4  # p1,p2 (Reels), p5 (Fashion), p8 (Plants)
     assert total["Queued"] == 1    # p6 (Outfits)
     assert total["Extracted"] == 1 # p3 (Reels)
@@ -122,9 +122,9 @@ def test_build_status_rows_ordered_by_groups_config(monkeypatch):
     # Groups from config come first in order, uncategorized after
     hustling_idx = non_total.index("Hustling")
     biz_idx = non_total.index("Biz")
-    lifestyle_idx = non_total.index("Lifestyle")
+    leisure_idx = non_total.index("Leisure")
     uncategorized_idx = non_total.index("uncategorized")
-    assert hustling_idx < biz_idx < lifestyle_idx < uncategorized_idx
+    assert hustling_idx < biz_idx < leisure_idx < uncategorized_idx
 
 
 def test_build_status_total_row_is_last(monkeypatch):
@@ -329,7 +329,7 @@ def _status_of(pages, pid):
 def test_retag_selects_by_enrich_group_not_route_target(monkeypatch):
     pages = [
         _retag_page("in-g", "Routed", ["Reels"], "v2.0-enrich", route_target="Biz Page"),
-        _retag_page("out", "Routed", ["Fashion"], "v2.0-enrich", route_target="Hustle Page"),
+        _retag_page("out", "Routed", ["Fashion"], "v2.0-enrich", route_target="Side Page"),
     ]
     writes = _patch_retag(monkeypatch, pages)
     result = status_report.retag_group(_retag_env(), _COLLECTIONS_CFG, "Hustling", dry_run=False)

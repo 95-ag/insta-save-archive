@@ -62,22 +62,22 @@ def test_control_sample_is_seeded_and_capped():
 
 
 def test_idb_and_recipe_targets_are_skipped():
-    pages = PAGES + [PageBoundary("kp-i", "Intelligence Database", None, None, None),
-                     PageBoundary("kp-r", "My recipes", None, None, None)]
-    items = [_item("i1", kb=["kp-i"]), _item("i2", target="My recipes"), _item("i3", kb=["kp-b"])]
+    pages = PAGES + [PageBoundary("kp-i", "Biz Research Log", None, None, None),
+                     PageBoundary("kp-r", "Recipes", None, None, None)]
+    items = [_item("i1", kb=["kp-i"]), _item("i2", target="Recipes"), _item("i3", kb=["kp-b"])]
     key = route_eval.build_answer_key(
         items,
         pages,
         ROUTES,
         _Cfg(),
         knowledge_relation="Topic Pages",
-        not_boundary_targets=frozenset({"Intelligence Database", "My recipes"}),
+        not_boundary_targets=frozenset({"Biz Research Log", "Recipes"}),
     )
     assert [k.page_id for k in key] == ["i3"]
 
 
 def test_without_not_boundary_targets_every_page_is_judged():
-    pages = PAGES + [PageBoundary("kp-i", "Intelligence Database", None, None, None)]
+    pages = PAGES + [PageBoundary("kp-i", "Biz Research Log", None, None, None)]
     key = route_eval.build_answer_key(
         [_item("i1", kb=["kp-i"])],
         pages,

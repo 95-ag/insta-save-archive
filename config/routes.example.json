@@ -2,7 +2,10 @@
   "by_primary_topic": { "topic-a": "TopicTargetDB" },
   "by_tag": [
     ["tag-a", "ExampleTargetDB"],
-    ["tag-b", "OtherTargetDB"]
+    ["tag-b", "OtherTargetDB"],
+    ["notes", "Knowledge Extract"],
+    ["recipe", "Recipes"],
+    ["competitor", "Biz Research Log"]
   ],
   "by_collection": { "Example Collection A": "LearningDB" },
   "by_group": { "GroupTwo": "MarketDB" }

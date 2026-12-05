@@ -253,13 +253,13 @@ def test_render_items_includes_the_enrich_summary_labelled_as_derived():
             {
                 "source_id": "a",
                 "title": "T",
-                "summary": "Half a kilo of chicken with ginger, fried dry.",
+                "summary": "Half a kilo of lentils with ginger, fried dry.",
                 "content": {"caption": "cap", "transcript": "garbled", "ocr_text": None},
             }
         ]
     )
     assert "summary (English distillation of this post, by an earlier stage):" in out
-    assert "Half a kilo of chicken" in out
+    assert "Half a kilo of lentils" in out
     assert "cap" in out and "garbled" in out, "raw source must still be present"
 
 
@@ -909,9 +909,9 @@ def test_a_word_boundary_match_still_works_mid_sentence():
 
 
 def test_a_multi_word_grocery_name_still_matches():
-    grocery = {"lime juice": "g1", "chicken stock cubes": "g2"}
+    grocery = {"lime juice": "g1", "vegetable stock cubes": "g2"}
     matched, _ = recipes.match_ingredients(
-        ["1 tbsp lime juice", "2 chicken stock cubes, crushed"], grocery
+        ["1 tbsp lime juice", "2 vegetable stock cubes, crushed"], grocery
     )
     assert matched == ["g1", "g2"]
 

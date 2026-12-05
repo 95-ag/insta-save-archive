@@ -3,7 +3,7 @@ Below is a sample of this group's content (captions, transcripts, OCR text).
 
 The collections the user filed under "{group}" are: {collections}
 These are the user's OWN labels — treat them as STRONG guidance for the granular topics. A
-well-named collection (e.g. "Photo booth", "3D printing") signals an intended tag; prefer
+well-named collection (e.g. "Ceramics", "Woodwork") signals an intended tag; prefer
 granular topics that reflect these names wherever the sampled content supports them.
 
 Propose three things, each tag with a one-line definition:

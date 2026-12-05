@@ -31,8 +31,8 @@ def test_template_title_fallbacks():
 
 
 def _cfg():
-    return CollectionsConfig(groups=("Lifestyle", "uncategorized"), collections={
-        "Ceramics": {"group": "Lifestyle", "extract": False, "slug": "m", "numeric_id": "1"},
+    return CollectionsConfig(groups=("Leisure", "uncategorized"), collections={
+        "Ceramics": {"group": "Leisure", "extract": False, "slug": "m", "numeric_id": "1"},
         "Dev": {"group": "Hustling", "extract": True, "slug": "d", "numeric_id": "2"}})
 
 
@@ -62,7 +62,7 @@ def test_build_title_prompt_injects_translate_directive_and_caption():
 def test_apply_falls_back_to_template_when_result_missing(tmp_path, monkeypatch):
     d = tmp_path / "deterministic"
     d.mkdir()
-    (d / "batch.json").write_text(json.dumps({"group": "Lifestyle", "language": "english", "items": [
+    (d / "batch.json").write_text(json.dumps({"group": "Leisure", "language": "english", "items": [
         {"page_id": "p1", "source_id": "s1", "author": "some.creator",
          "collections": ["Ceramics"], "caption": "x", "tags": ["ceramics"]},
         {"page_id": "p2", "source_id": "s2", "author": "x",
@@ -99,7 +99,7 @@ def test_prepare_caption_split(tmp_path, monkeypatch):
                         lambda e, pid, title, tags, ver: finalized.append((pid, title, tags)))
 
     env = type("E", (), {"tmp_dir": str(tmp_path)})()
-    out = det.prepare(env, group="Lifestyle", collections_cfg=None,
+    out = det.prepare(env, group="Leisure", collections_cfg=None,
                       language="english", prompt_template="Lang={language}", max_items=None)
 
     assert out == {"batched": 1, "finalized_template": 1}

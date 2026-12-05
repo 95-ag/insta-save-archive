@@ -1,5 +1,5 @@
 {
-  "target": "ExampleRecipeDB",
+  "target": "Recipes",
   "families": {
     "FamilyOne": "First dish family — what belongs here.",
     "FamilyTwo": "Second dish family. A family is optional; a one-off dish takes a bare title."
