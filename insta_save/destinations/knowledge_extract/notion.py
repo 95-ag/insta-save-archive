@@ -159,6 +159,41 @@ def _relation(env: EnvConfig) -> str:
     return relation_property(env, env.notion_knowledge_database_id, DEFAULT_KNOWLEDGE_RELATION)
 
 
+def create_sample_topics(env: EnvConfig, titles: tuple[str, ...]) -> list[str]:
+    """Create an empty topic page for each of `titles` that is absent; return those created."""
+    _require_topics_database(env)
+    client = Client(auth=env.notion_token)
+    ds_id = _get_data_source_id(client, env.notion_knowledge_database_id)
+    present, cursor = set(), None
+    while True:
+        kwargs = {"page_size": 100}
+        if cursor:
+            kwargs["start_cursor"] = cursor
+        response = client.data_sources.query(ds_id, **kwargs)
+        present.update(_page_title(page) for page in response.get("results", []))
+        if not response.get("has_more"):
+            break
+        cursor = response.get("next_cursor")
+
+    missing = [title for title in titles if title not in present]
+    if not missing:
+        return []
+    schema = client.data_sources.retrieve(data_source_id=ds_id)["properties"]
+    title_property = next(name for name, prop in schema.items() if prop.get("type") == "title")
+    parent = {"type": "data_source_id", "data_source_id": ds_id}
+    try:
+        for title in missing:
+            client.pages.create(
+                parent=parent,
+                properties={
+                    title_property: {"title": [{"type": "text", "text": {"content": title}}]}
+                },
+            )
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: failed to create the sample topic pages: {e}") from e
+    return missing
+
+
 def get_knowledge_page(env: EnvConfig, name: str) -> str:
     """Resolve a route_target page NAME -> page id in the knowledge database.
 

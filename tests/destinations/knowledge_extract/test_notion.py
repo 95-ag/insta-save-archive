@@ -504,3 +504,46 @@ def test_setup_refuses_a_relation_to_another_database_under_the_relations_name(m
     with pytest.raises(RuntimeError, match="does not point at the topic pages"):
         ke_notion.setup(_Env())
     assert sent == []
+
+
+def _sample_client(created, retrieved, pages):
+    def query(ds, **kw):
+        index = int(kw.get("start_cursor", "0"))
+        results = [
+            {
+                "properties": {
+                    "Note": {"type": "rich_text"},
+                    "Topic": {"type": "title", "title": [{"plain_text": t}]},
+                }
+            }
+            for t in pages[index]
+        ]
+        more = index + 1 < len(pages)
+        return {"results": results, "has_more": more, "next_cursor": str(index + 1)}
+
+    def retrieve(data_source_id):
+        retrieved.append(data_source_id)
+        return {"properties": {"Note": {"type": "rich_text"}, "Topic": {"type": "title"}}}
+
+    return types.SimpleNamespace(
+        data_sources=types.SimpleNamespace(query=query, retrieve=retrieve),
+        pages=types.SimpleNamespace(create=lambda **kw: created.append(kw)),
+    )
+
+
+def test_create_sample_topics_creates_only_absent_titles(monkeypatch):
+    created, retrieved = [], []
+    _patch(monkeypatch, _sample_client(created, retrieved, [["A"], ["B"]]))
+    assert ke_notion.create_sample_topics(_Env(), ("A", "B", "C")) == ["C"]
+    (call,) = created
+    assert call["parent"] == {"type": "data_source_id", "data_source_id": "ds-kdb"}
+    assert list(call["properties"]) == ["Topic"]
+    assert call["properties"]["Topic"]["title"][0]["text"]["content"] == "C"
+    assert "children" not in call
+
+
+def test_create_sample_topics_all_present_writes_nothing(monkeypatch):
+    created, retrieved = [], []
+    _patch(monkeypatch, _sample_client(created, retrieved, [["A"], ["B"]]))
+    assert ke_notion.create_sample_topics(_Env(), ("A", "B")) == []
+    assert created == [] and retrieved == []
