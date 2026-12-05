@@ -15,9 +15,9 @@ class Routes:
     by_tag: list[tuple[str, str]] = field(default_factory=list)
     # Topics that route ONLY when they are the item's primary topic. A rule here says "an item
     # ABOUT this is for that page" without also claiming "any item merely carrying this tag
-    # belongs there" — the two differ sharply for broad cross-group tags. Measured: 1 item has
-    # `legal` as its primary topic while 9 carry the tag, and 1 has `ecommerce` while 85 carry it,
-    # so putting either in by_tag would sweep in items about something else entirely.
+    # belongs there" — the two differ sharply for broad cross-group tags: few items have such a
+    # tag as their primary topic while many merely carry it, so a by_tag rule would sweep in
+    # items about something else entirely.
     by_primary_topic: dict[str, str] = field(default_factory=dict)
     by_collection: dict[str, str] = field(default_factory=dict)
     by_group: dict[str, str] = field(default_factory=dict)
@@ -40,7 +40,7 @@ class Routes:
                   *, primary_topic: str | None = None) -> str | None:
         # A primary topic with a rule outranks every tag the item also carries: a multi-tag
         # item's tag combination is shared with items about something else, so static by_tag
-        # order alone sends that whole population to one page (ARCHITECTURE §7).
+        # order alone sends that whole population to one page.
         primary_target = self.target_for_primary_topic(primary_topic)
         if primary_target is not None:
             return primary_target

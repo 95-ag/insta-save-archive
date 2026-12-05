@@ -1,7 +1,7 @@
-"""Route stage (st.6) — Tagged -> Routed. Deterministic, no model: route_target is
-resolved from config/routes.json (primary topic > tag > collection > group).
-Missing/empty routes.json => routing disabled (every item stays Tagged).
-summary/externals untouched."""
+"""Route stage — Tagged -> Routed. route_target is resolved from config/routes.json
+(primary topic > tag > collection > group); `--boundary-check` adds a model check whose dry-run
+decisions a live run replays. Missing/empty routes.json => routing disabled (every item stays
+Tagged). summary/externals untouched."""
 
 import json
 import logging
