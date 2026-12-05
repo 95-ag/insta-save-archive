@@ -172,7 +172,7 @@ prompt of that name. With no copy, the shipped prompt is used. (The loading code
   "mode": "first-time",
   "enrich": { "backend": "claude-p", "model": "claude-sonnet", "effort": "medium" },
   "extract": {
-    "transcript": { "model": "small", "vad": true },
+    "transcript": { "model": "base", "vad": true },
     "ocr": { "mode": "rapidocr" }
   },
   "batch": { "max_items": 15, "max_char_budget": 80000, "max_image_tokens": 120000 },

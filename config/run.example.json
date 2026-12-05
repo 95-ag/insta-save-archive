@@ -1,6 +1,6 @@
 {
   "mode": "first-time",
-  "enrich": { "backend": "cowork", "model": "claude-sonnet", "effort": "medium", "api_mode": "sync" },
+  "enrich": { "backend": "claude-p", "model": "claude-sonnet", "effort": "medium", "api_mode": "sync" },
   "extract": {
     "transcript": { "model": "base", "vad": true },
     "ocr": { "mode": "rapidocr" }
