@@ -49,8 +49,8 @@ INTEL_DESCRIPTIONS = {
     "Sells": "What the brand sells. Filled from the save when it says; edit or add by hand.",
     "Price": "The price range, as the save states it. Filled when stated; edit by hand.",
     "Saved because": (
-        "Why the save is worth keeping, as options you define. Fill by hand; the research step "
-        "never writes it."
+        "Why the save is worth keeping. You add the options; the research step picks from them "
+        "for each row. Edit freely."
     ),
     "Instagram URL": "The brand's Instagram page. Filled by the research step; edit by hand.",
     "Website": "The brand's own site. Filled when the save shows it; edit by hand.",

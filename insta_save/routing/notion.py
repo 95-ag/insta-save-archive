@@ -31,11 +31,11 @@ _ROUTING_DESCRIPTIONS = {
         "edit it by hand to send one save elsewhere."
     ),
     "distribute_notes": (
-        "Notes the file-into-topic step leaves about how it placed the save. Written by ISA; "
+        "Notes from the step that filed this save, such as why it was dropped. Written by ISA; "
         "do not edit."
     ),
     "distribute_version": (
-        "Which prompt version filed this save into its topic page. Written by ISA; do not edit."
+        "Which version of the step that filed this save did it. Written by ISA; do not edit."
     ),
 }
 

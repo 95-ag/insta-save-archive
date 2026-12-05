@@ -44,8 +44,8 @@ _V2_STATUS_OPTIONS = ("Imported", "Queued", "Extracted", "Tagged", "Failed")
 # Shown in Notion beside each column ISA creates; a column that already exists keeps its own.
 _V2_DESCRIPTIONS = {
     "status": (
-        "Where the save is in the pipeline: Imported, Queued, Extracted, Tagged, Failed, then "
-        "Routed and Distributed. ISA moves it as each step finishes; edit it by hand only to "
+        "Where the save is in the pipeline: Imported, Queued, Extracted, Tagged or Failed; "
+        "Tier 2 steps add more. ISA moves it as each step finishes; edit it by hand only to "
         "send a save back a step."
     ),
     "source_id": "The post's Instagram shortcode. Written when the save is imported; do not edit.",
@@ -56,7 +56,10 @@ _V2_DESCRIPTIONS = {
     "ig_link": "Link to the original Instagram post. Written by the import step; do not edit.",
     "author": "The account that posted it. Written by the import and extract steps.",
     "type": "Reel, carousel or single post. Written by the import step.",
-    "caption": "The post's caption as saved. Written by the import step; edits are not used later.",
+    "caption": (
+        "The post's caption as saved. Written by the import step; later steps read it, so an "
+        "edit changes what they see."
+    ),
     "posted_date": "When the post went up on Instagram. Written by the import step.",
     "summary": (
         "A short summary of what the post says. Written by the tagging step; safe to edit by "
@@ -83,7 +86,9 @@ _V2_DESCRIPTIONS = {
     "last_processed_at": "When the extract step last ran on this post. Written by ISA.",
     "transcript": "Speech from the video, transcribed locally. Written by the extract step.",
     "ocr_text": "Text read from the post's images. Written by the extract step; do not edit.",
-    "failure_notes": "Why a step failed for this post. Written by ISA; clear it once fixed.",
+    "failure_notes": (
+        "Why a step failed for this post. Written by ISA, and cleared when the save is requeued."
+    ),
 }
 
 OCR_MAX_CHARS = 12000  # enrich-read OCR safety cap: bounds pathological frame-OCR jitter

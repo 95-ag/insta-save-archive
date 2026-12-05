@@ -29,8 +29,8 @@ TOPIC_DESCRIPTIONS = {
         "entry is on the page; edit it by hand only to move a save."
     ),
     ACTION_PROPERTY: (
-        "Marks a topic page for the file-into-topic step; `inbox` means new saves are waiting "
-        "to be filed. Set by hand."
+        "ISA adds `inbox` when it files new entries onto this page. Clear it, or add your own "
+        "tags, by hand."
     ),
     "Boundary": (
         "One sentence on what this topic page is for. Fill it by hand; the boundary check "
