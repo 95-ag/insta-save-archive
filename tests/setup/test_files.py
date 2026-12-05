@@ -29,7 +29,8 @@ def test_empty_forms_are_filled_in_place(tmp_path, line):
     env = _write(tmp_path / ".env", f"A=1\n{line}\nB=2\n")
     assert not env_value_is_set(env, "KEY")
     assert fill_env_values(env, {"KEY": "new"}) == ["KEY"]
-    assert env.read_text() == "A=1\nKEY=new\nB=2\n"
+    prefix = "export " if line.startswith("export") else ""
+    assert env.read_text() == f"A=1\n{prefix}KEY=new\nB=2\n"
 
 
 def test_absent_key_appended(tmp_path):
@@ -120,3 +121,44 @@ def test_ensure_guard_file_writes_only_when_absent(tmp_path):
     guard.write_text('{"keep": 1}')
     assert ensure_guard_file(guard) is False
     assert guard.read_text() == '{"keep": 1}'
+
+
+def test_lone_cr_ending_is_kept(tmp_path):
+    env = _write(tmp_path / ".env", "KEY=\rB=2\r")
+    assert fill_env_values(env, {"KEY": "NEW"}) == ["KEY"]
+    assert env.read_bytes() == b"KEY=NEW\rB=2\r"
+
+
+def test_form_feed_is_kept(tmp_path):
+    env = _write(tmp_path / ".env", "KEY=\x0c\nB=2\n")
+    assert fill_env_values(env, {"KEY": "NEW"}) == ["KEY"]
+    assert env.read_bytes() == b"KEY=NEW\x0c\nB=2\n"
+
+
+def test_quoted_empty_with_comment(tmp_path):
+    env = _write(tmp_path / ".env", 'KEY="" # c\n')
+    assert not env_value_is_set(env, "KEY")
+    fill_env_values(env, {"KEY": "NEW"})
+    assert env.read_text() == "KEY=NEW # c\n"
+
+
+def test_key_inside_multiline_value_is_not_a_binding(tmp_path):
+    env = _write(tmp_path / ".env", 'A="x\nKEY=\ny"\n')
+    assert not env_value_is_set(env, "KEY")
+    assert fill_env_values(env, {"KEY": "NEW"}) == ["KEY"]
+    assert env.read_text() == 'A="x\nKEY=\ny"\nKEY=NEW\n'
+
+
+def test_write_keeps_file_mode(tmp_path):
+    env = _write(tmp_path / ".env", "KEY=\n")
+    env.chmod(0o600)
+    fill_env_values(env, {"KEY": "NEW"})
+    assert env.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == [".env"]
+
+
+def test_copy_examples_missing_example_copies_nothing(tmp_path):
+    (tmp_path / "run.example.json").write_text("{}")
+    with pytest.raises(FileNotFoundError, match="nope.example.json"):
+        copy_examples(tmp_path, ["run", "nope"])
+    assert not (tmp_path / "run.json").exists()

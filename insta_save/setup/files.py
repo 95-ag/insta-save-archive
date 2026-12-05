@@ -1,71 +1,112 @@
 """Local-file helpers for `isa setup`: `.env` ids, example configs, the guard file."""
 
+import io
+import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
-_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*?)(\r?\n)?$", re.DOTALL)
+from dotenv.parser import Binding, parse_stream
+
+_FILL_TARGET = re.compile(
+    r"(?P<prefix>\s*(?:export[^\S\r\n]+)?(?:'[^']+'|[^=#\s]+)[^\S\r\n]*=)"
+    r"[ \t]*(?:\"\"|'')?(?P<rest>.*)",
+    re.DOTALL,
+)
 
 
-def _is_empty(raw_value: str) -> bool:
-    return raw_value.strip() in ("", '""', "''")
+def _bindings(text: str) -> list[Binding]:
+    return list(parse_stream(io.StringIO(text)))
 
 
-def _last_assignment(lines: list[str], key: str) -> tuple[int, bool] | None:
-    """Index of the last line assigning `key`, and whether that value is empty."""
+def _last_binding(bindings: list[Binding], key: str) -> int | None:
     found = None
-    for index, line in enumerate(lines):
-        match = _ASSIGNMENT.match(line)
-        if match and match.group(1) == key:
-            found = (index, _is_empty(match.group(2)))
+    for index, binding in enumerate(bindings):
+        if binding.key == key:
+            found = index
     return found
 
 
-def _read_lines(path: Path) -> list[str]:
+def _is_set(binding: Binding) -> bool:
+    return bool(binding.value)
+
+
+def _read_text(path: Path) -> str:
     if not path.exists():
-        return []
+        return ""
     with path.open(encoding="utf-8", newline="") as handle:
-        return handle.read().splitlines(keepends=True)
+        return handle.read()
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    descriptor, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        if path.exists():
+            shutil.copymode(path, temp_name)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(temp_name, 0o666 & ~umask)
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
 
 
 def env_value_is_set(path: Path, key: str) -> bool:
-    found = _last_assignment(_read_lines(path), key)
-    return found is not None and not found[1]
+    """Whether `key` has a non-empty value, as python-dotenv reads it (variables not expanded)."""
+    bindings = _bindings(_read_text(path))
+    index = _last_binding(bindings, key)
+    return index is not None and _is_set(bindings[index])
 
 
 def fill_env_values(path: Path, values: dict[str, str]) -> list[str]:
     """Write each key that is absent or empty; never change a set value."""
-    lines = _read_lines(path)
+    text = _read_text(path)
+    bindings = _bindings(text)
+    pieces = [binding.original.string for binding in bindings]
+    appended = []
     written = []
     for key, value in values.items():
-        found = _last_assignment(lines, key)
-        if found is not None and not found[1]:
+        index = _last_binding(bindings, key)
+        if index is not None and _is_set(bindings[index]):
             continue
-        if found is None:
-            if lines and not lines[-1].endswith(("\n", "\r")):
-                lines[-1] += "\n"
-            lines.append(f"{key}={value}\n")
+        target = _FILL_TARGET.match(pieces[index]) if index is not None else None
+        if target is None:
+            appended.append(f"{key}={value}\n")
         else:
-            index = found[0]
-            ending = _ASSIGNMENT.match(lines[index]).group(3) or ""
-            lines[index] = f"{key}={value}{ending}"
+            rest = target.group("rest")
+            glue = " " if rest.startswith("#") else ""
+            pieces[index] = f"{target.group('prefix')}{value}{glue}{rest}"
         written.append(key)
+    if appended:
+        body = "".join(pieces)
+        if body and not body.endswith(("\n", "\r")):
+            body += "\n"
+        pieces = [body, *appended]
     if written:
-        with path.open("w", encoding="utf-8", newline="") as handle:
-            handle.write("".join(lines))
+        _write_atomically(path, "".join(pieces))
     return written
 
 
 def copy_examples(config_dir: Path, names: list[str]) -> list[str]:
-    """Copy `<name>.example.json` to `<name>.json` where the live file is absent."""
-    copied = []
-    for name in dict.fromkeys(names):
+    """Copy `<name>.example.json` to `<name>.json` where the live file is absent.
+
+    Every example is checked before any copy, so a missing one changes nothing.
+    """
+    unique = list(dict.fromkeys(names))
+    for name in unique:
         example = config_dir / f"{name}.example.json"
         if not example.exists():
             raise FileNotFoundError(f"missing example config: {example.name}")
+    copied = []
+    for name in unique:
         live = config_dir / f"{name}.json"
         if not live.exists():
-            shutil.copyfile(example, live)
+            shutil.copyfile(config_dir / f"{name}.example.json", live)
             copied.append(name)
     return copied
 
