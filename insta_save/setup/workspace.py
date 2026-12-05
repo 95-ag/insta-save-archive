@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from dotenv import dotenv_values
 from notion_client.errors import APIResponseError
 
-from insta_save.setup.files import fill_env_values
+from insta_save.setup.files import env_value_is_set, fill_env_values
 from insta_save.setup.help import HELP_PAGE_TITLE
 
 INTRO_TEXT = (
@@ -87,13 +87,19 @@ def _plain(block: dict) -> str:
 
 
 def _is_not_found(error: APIResponseError) -> bool:
-    return error.code in ("object_not_found", "unauthorized", "restricted_resource")
+    return error.code in ("object_not_found", "restricted_resource")
+
+
+def _raise_if_token_refused(error: APIResponseError) -> None:
+    if error.code == "unauthorized":
+        raise RuntimeError("Notion refused the token; check NOTION_TOKEN in .env") from error
 
 
 def _check_readable(client, env_key: str, database_id: str) -> None:
     try:
         client.databases.retrieve(database_id=database_id)
     except APIResponseError as error:
+        _raise_if_token_refused(error)
         if not _is_not_found(error):
             raise
         raise RuntimeError(
@@ -107,6 +113,7 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
     try:
         client.pages.retrieve(page_id=parent_id)
     except APIResponseError as error:
+        _raise_if_token_refused(error)
         if not _is_not_found(error):
             raise
         raise RuntimeError(
@@ -125,9 +132,8 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
     databases = []
     for section in sections:
         for spec in section.databases:
-            existing = env.get(spec.env_key)
-            if existing:
-                _check_readable(client, spec.env_key, existing)
+            if env_value_is_set(env_path, spec.env_key):
+                _check_readable(client, spec.env_key, env[spec.env_key])
             else:
                 databases.append(spec.env_key)
     return {
@@ -140,7 +146,12 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
 def apply_workspace(
     client, parent_id: str, plan: dict, sections: list[Section], env_path: Path
 ) -> dict[str, str]:
-    """Create what the plan lists, writing each database id to `.env` right after its create."""
+    """Create what the plan lists, writing each database id to `.env` right after its create.
+
+    A crash between the intro append and the Help page create repeats the intro on the next run.
+    A database planned under an already-present heading lands at the page bottom: the API cannot
+    position it.
+    """
     if plan["intro"]:
         client.blocks.children.append(
             block_id=parent_id, children=[_block("paragraph", INTRO_TEXT)]

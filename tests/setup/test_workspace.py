@@ -37,13 +37,14 @@ class _Namespace:
 
 
 class FakeClient:
-    def __init__(self, blocks=None, fail_on_create=None, unreadable=()):
+    def __init__(self, blocks=None, fail_on_create=None, unreadable=None):
         self.calls = []
         self.blocks_on_page = blocks or []
         self.fail_on_create = fail_on_create
-        self.unreadable = set(unreadable)
-        self.parent_missing = False
+        self.unreadable = dict(unreadable or {})
+        self.parent_code = None
         self.created = 0
+        self.paragraphs = []
         self.blocks = _Namespace(
             children=_Namespace(list=self._list, append=self._append),
         )
@@ -51,8 +52,8 @@ class FakeClient:
         self.databases = _Namespace(create=self._db_create, retrieve=self._db_retrieve)
 
     def _retrieve(self, page_id):
-        if self.parent_missing:
-            raise _NotFound()
+        if self.parent_code:
+            raise _NotFound(self.parent_code)
         return {"id": page_id}
 
     def _list(self, **kwargs):
@@ -60,6 +61,11 @@ class FakeClient:
 
     def _append(self, block_id, children):
         self.calls.append(("append", [c["type"] for c in children]))
+        self.paragraphs += [
+            c["paragraph"]["rich_text"][0]["text"]["content"]
+            for c in children
+            if c["type"] == "paragraph"
+        ]
         for child in children:
             if child["type"] == "heading_1":
                 text = child["heading_1"]["rich_text"][0]["text"]["content"]
@@ -80,7 +86,7 @@ class FakeClient:
 
     def _db_retrieve(self, database_id):
         if database_id in self.unreadable:
-            raise _NotFound()
+            raise _NotFound(self.unreadable[database_id])
         return {"id": database_id}
 
 
@@ -150,12 +156,32 @@ def test_fresh_parent_builds_in_order_and_records_ids(tmp_path):
     assert env.read_text().startswith("A=1\n")
 
 
-def test_section_paragraph_carries_line_and_tier(tmp_path):
-    client = FakeClient()
+def test_section_paragraph_carries_line_and_one_tier_label(tmp_path):
+    client = FakeClient(blocks=[{"type": "child_page", "child_page": {"title": HELP_PAGE_TITLE}}])
     env = tmp_path / ".env"
-    plan = plan_workspace(client, PAGE, [KNOWLEDGE], env)
-    apply_workspace(client, PAGE, plan, [KNOWLEDGE], env)
-    assert ("append", ["heading_1", "paragraph"]) in client.calls
+    plan = plan_workspace(client, PAGE, SECTIONS, env)
+    apply_workspace(client, PAGE, plan, SECTIONS, env)
+    assert client.paragraphs == [
+        f"{ARCHIVE_SECTION.line} (Tier 1)",
+        "Topic pages. (Tier 2)",
+    ]
+    for text in client.paragraphs:
+        assert text.count("(") == 1 and text.count(")") == 1
+
+
+def test_refused_token_on_parent_names_the_token(tmp_path):
+    client = FakeClient()
+    client.parent_code = "unauthorized"
+    with pytest.raises(RuntimeError, match="NOTION_TOKEN"):
+        plan_workspace(client, PAGE, SECTIONS, tmp_path / ".env")
+
+
+def test_refused_token_on_set_id_names_the_token(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(f"NOTION_DATABASE_ID={PAGE}\n")
+    client = FakeClient(unreadable={PAGE: "unauthorized"})
+    with pytest.raises(RuntimeError, match="NOTION_TOKEN"):
+        plan_workspace(client, PAGE, SECTIONS, env)
 
 
 def test_crash_then_rerun_creates_only_what_is_missing(tmp_path):
@@ -193,14 +219,14 @@ def test_set_key_is_not_created_again(tmp_path):
 def test_unreadable_set_id_names_the_key(tmp_path):
     env = tmp_path / ".env"
     env.write_text(f"NOTION_DATABASE_ID={PAGE}\n")
-    client = FakeClient(unreadable={PAGE})
+    client = FakeClient(unreadable={PAGE: "object_not_found"})
     with pytest.raises(RuntimeError, match="NOTION_DATABASE_ID.*shared with the integration"):
         plan_workspace(client, PAGE, SECTIONS, env)
 
 
 def test_unreadable_parent(tmp_path):
     client = FakeClient()
-    client.parent_missing = True
+    client.parent_code = "object_not_found"
     with pytest.raises(RuntimeError, match="connect the integration to this page"):
         plan_workspace(client, PAGE, SECTIONS, tmp_path / ".env")
 
