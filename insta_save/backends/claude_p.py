@@ -4,7 +4,7 @@ no API key. fill() reads tmp/enrich/{batch.json,prompt.txt}, runs `claude -p --o
 json` with the prompt on STDIN (enrich prompts exceed argv limits), parses the envelope's
 `result` text as JSON Lines, writes results.json. Mirrors api_anthropic's fill shape.
 
-Spike-confirmed (2026-06-18): envelope text key is `result`; no fences in practice; claude -p
+Confirmed by a spike: envelope text key is `result`; no fences in practice; claude -p
 reads slide images by file path so the vision lane works with the same IMAGES:-path prompt
 contract as claude-code -> VISION_CAPABLE=True. fill is lane-agnostic (prompt.txt carries the
 image paths). Every call runs with no tools, or Read only for vision (see _run_claude_p). claude -p always runs from a clean cwd (no project CLAUDE.md); vision batches pass --add-dir for the slide-image dirs so the Read tool can access them without loading project context."""
@@ -43,7 +43,7 @@ def _cli_model(model: str) -> str:
 
 def _clean_cwd() -> str:
     """A stable empty dir OUTSIDE the repo tree so `claude -p` finds no project CLAUDE.md to
-    auto-discover (~30k tokens of session/tasks/lessons context per call). The global
+    auto-discover (~30k tokens of project context per call). The global
     ~/.claude/CLAUDE.md still loads; --bare would drop it too but forces API-key auth."""
     d = os.path.join(tempfile.gettempdir(), "isa-claude-cwd")
     os.makedirs(d, exist_ok=True)
@@ -113,7 +113,7 @@ def _run_claude_p(prompt: str, model: str, add_dirs=None, *, output="json") -> s
     text = envelope["result"]
     if output == "text":
         return text.strip()
-    # spike showed no fences in practice; strip defensively (harmless if absent)
+    # fences were not seen in practice; strip defensively (harmless if absent)
     return text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
 
 
@@ -132,7 +132,7 @@ def consolidate(prompt: str, model: str) -> str:
 
     Deliberately unparsed: the reply is the stage's own JSON object (placement ops or table
     ops), not the enrich results shape, so parse_results_object would be wrong here. Uses text
-    mode so nothing is stripped; the stage's kb_ops parsers recover a fenced reply."""
+    mode so nothing is stripped; the knowledge_extract ops parsers recover a fenced reply."""
     return _run_claude_p(prompt, model, output="text")
 
 
@@ -156,7 +156,7 @@ def fill(env, run_cfg, enrich_dir) -> FillResult:
                                     encoding="utf-8")
     if bad_chunks:
         # The log truncates, so keep the whole reply: without it the next occurrence is
-        # undiagnosable (the 2026-09-30 batch losses could only be inferred from counts).
+        # undiagnosable (batch losses could otherwise only be inferred from counts).
         (d / "raw_reply.txt").write_text(text, encoding="utf-8")
         log.warning(
             "claude-p fill: %d unparsed reply value(s) — first: %s — full reply kept at %s",

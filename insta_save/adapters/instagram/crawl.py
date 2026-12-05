@@ -18,7 +18,7 @@ COLLECTION_LINK_SELECTOR = "a[href*='/saved/']"
 _SHORTCODE_RE = re.compile(r"/(p|reel|tv)/([A-Za-z0-9_-]+)")
 _COLLECTION_HREF_RE = re.compile(r"/saved/([^/]+)/(\d+)")
 
-INDEX_WAIT = 4.0   # saved index needs ~4s to render (lessons.md)
+INDEX_WAIT = 4.0   # saved index needs ~4s to render
 GRID_WAIT = 2.0
 
 

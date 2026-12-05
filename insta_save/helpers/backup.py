@@ -1,4 +1,4 @@
-"""Notion -> JSON snapshot (safety net before the #7 capstone wipe). `ts` is passed in
+"""Notion -> JSON snapshot (safety net before a destructive change). `ts` is passed in
 (never generated here) so the writer is deterministic and unit-testable."""
 import json
 from collections import defaultdict

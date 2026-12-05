@@ -1,7 +1,7 @@
-"""Notion adapter (v2). API 2025-09-03 / notion-client 3.x: data_sources.*, not databases.*.
+"""Notion adapter. API 2025-09-03 / notion-client 3.x: data_sources.*, not databases.*.
 
-Carries v1's UTF-16-aware truncation/chunking and append-only raw_extraction, retargeted
-to EnvConfig and extract_version. ensure_schema is additive + idempotent (never removes)."""
+UTF-16-aware truncation/chunking and append-only raw_extraction. ensure_schema is additive
++ idempotent (never removes)."""
 
 import json
 import logging
@@ -17,7 +17,7 @@ from insta_save.helpers import observability
 
 log = logging.getLogger(__name__)
 
-# The archive's own schema (additive only — removals/migration are out of scope, see plan).
+# The archive's own schema (additive only — removals/migration are out of scope).
 _V2_PROPERTIES = {
     "tags": {"multi_select": {}},
     "extract_version": {"rich_text": {}},
@@ -27,7 +27,7 @@ _V2_PROPERTIES = {
 _V2_STATUS_OPTIONS = ("Imported", "Queued", "Extracted", "Tagged", "Failed")
 
 OCR_MAX_CHARS = 12000  # enrich-read OCR safety cap: bounds pathological frame-OCR jitter
-                       # (raw_extraction keeps the full OCR; D13). ~typical cleaned text is far below.
+                       # (raw_extraction keeps the full OCR). Typical cleaned text is far below.
 
 
 # --- property builders --------------------------------------------------------
@@ -158,7 +158,7 @@ def _enrich_props(title, summary, externals, tags, primary_topic, version) -> di
 
 def _build_ingest_properties(metadata: dict) -> dict:
     """Map extractor metadata → Notion props for a new/updated page. Nulls omitted.
-    Phase-1 title is `{handle} — {shortcode}` (author is the handle; replaced when
+    The ingest title is `{handle} — {shortcode}` (author is the handle; replaced when
     enrich writes a real title)."""
     author = metadata.get("author")
     source_id = metadata.get("source_id", "")
@@ -204,7 +204,7 @@ def ensure_schema(env: EnvConfig) -> None:
     props = ds.get("properties", {})
 
     to_add = _schema_property_additions(props)
-    # DB uses select-type for status (not Notion's native "status" type) — v1-consistent.
+    # DB uses select-type for status (not Notion's native "status" type).
     status_prop = props.get("status", {}).get("select", {})
     existing_status = [o["name"] for o in status_prop.get("options", [])]
     new_status_opts = _status_option_additions(existing_status)
@@ -372,7 +372,7 @@ def get_page_content(env: EnvConfig, page_id: str) -> dict:
     slide_images = _slide_images_from_raw(raw, env.data_dir, extract_version)
 
     # Collapse near-duplicate frame-OCR at enrich-read so enrich/calibrate read (and budget on)
-    # the cleaned text, while raw_extraction keeps the full OCR (D13: durable/reprocessable).
+    # the cleaned text, while raw_extraction keeps the full OCR (durable and reprocessable).
     ocr_raw = _text("ocr_text")
     ocr_text = clean_ocr_text(ocr_raw, max_chars=OCR_MAX_CHARS) if ocr_raw else None
 

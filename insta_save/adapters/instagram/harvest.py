@@ -1,4 +1,4 @@
-"""The one Instagram lazy-list harvester (D22 — retires list_collections.py's copy).
+"""The one Instagram lazy-list harvester.
 
 Instagram virtualizes long lists (saved index, collection grids): items unmount as
 they scroll off-screen, so accumulate on EVERY step, not once at the end.

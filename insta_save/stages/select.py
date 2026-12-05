@@ -1,5 +1,5 @@
-"""Select stage (st.2) — Imported → Queued (extract path) or left Imported (deterministic
-branch #2, not built yet). Branch is pure config: is_extract_path over the item's
+"""Select stage — Imported → Queued (extract path) or left Imported for the deterministic
+stage. The branch is pure config: is_extract_path over the item's
 collections. Reuses the shared stage runner."""
 
 import logging

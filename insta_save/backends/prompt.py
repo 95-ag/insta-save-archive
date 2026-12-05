@@ -3,14 +3,13 @@
 
 Shared by all enrich backends: build the full session prompt from a group's
 items + vocab template, and measure header/item rendered lengths so prepare can
-budget the prompt without re-rendering. Moved out of backends.claude_code so the
-api/local/cowork backends (#5) reuse the same contract (ARCHITECTURE D5)."""
+budget the prompt without re-rendering."""
 
 
 # Conservative per-slide image-token estimate. Anthropic vision bills images as input
 # tokens ~ (w*h)/750 capped; a typical ~1080-wide IG portrait slide lands ~1600-1950
-# tokens. 1600 is a representative figure used only for batch sizing — cost is flat on a
-# Claude Max session, and #5's api/local backends reuse this for their cost/batch budget.
+# tokens. 1600 is a representative figure used only for batch sizing and the cost/batch
+# budget — cost is flat on a Claude Max session.
 PER_SLIDE_IMAGE_TOKENS = 1600
 
 
@@ -24,7 +23,7 @@ def _vocab_block(group, vocab, groups=None) -> str:
     each with its one-line definition.
 
     groups: when provided (cross-group batch), the granular section is the union of all
-    listed groups' granular topics (§7.3). None falls back to the single-group
+    listed groups' granular topics. None falls back to the single-group
     group_topics(group) path — identical for a single-group batch.
     """
     lines = ["CONTENT-TYPE (choose exactly one):"]

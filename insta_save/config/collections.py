@@ -1,7 +1,7 @@
 """Collections config (v2 nested shape): ordered groups + per-collection {group, extract}.
 
   {
-    "groups": ["Hustling", "Biz", ..., "uncategorized"],   # processing order
+    "groups": ["Cooking", "Travel", ..., "uncategorized"],   # processing order
     "collections": { "<name>": {"group": "...", "extract": bool} }
   }
 

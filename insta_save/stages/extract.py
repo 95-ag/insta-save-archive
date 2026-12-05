@@ -1,6 +1,6 @@
 """Extract stage — Queued -> Extracted. Dispatches on the trusted Notion type.
 
-CARRYOVER: trust Notion `type` (no re-detection); content guard (all-empty -> stays Queued);
+Trusts Notion `type` (no re-detection); content guard (all-empty -> stays Queued);
 inter-item delay in finally. Browser opened lazily — only Carousel/Post need it."""
 
 import datetime

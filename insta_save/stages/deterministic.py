@@ -48,7 +48,7 @@ def template_title(item) -> str:
 
 
 def _tag_item(env, item, collections_cfg) -> str:
-    """Template-mode processor. Skip extract-path items (richer wins, D2); else write
+    """Template-mode processor. Skip extract-path items (richer wins); else write
     slug-tags + template title → Tagged."""
     if collections_cfg.is_extract_path(item.get("collections", [])):
         return "skipped_extract_path"

@@ -1,7 +1,6 @@
 # insta_save/backends/claude_code.py
-"""claude-code enrich backend — agent-filled session backend (D5).
-Prompt/budget assembly now lives in backends.prompt; re-exported here for the
-existing call sites and tests."""
+"""claude-code enrich backend — agent-filled session backend.
+Prompt/budget assembly lives in backends.prompt and is re-exported here."""
 
 from insta_save.backends.base import Budgets, FillResult, parse_results  # noqa: F401  (re-export)
 from insta_save.backends.prompt import (  # noqa: F401  (re-export)

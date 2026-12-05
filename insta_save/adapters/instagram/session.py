@@ -145,7 +145,7 @@ def _check_auth(page) -> bool:
 def _goto_with_retry(page, url, *, timeout=20_000, retry_timeout=45_000) -> bool:
     """Navigate to `url`, retrying ONCE at a longer timeout on a Playwright timeout.
 
-    A transient slow load (IP throttle after a long crawl) used to crash the warm-start
+    A transient slow load (IP throttle after a long crawl) would otherwise crash the warm-start
     cookie validation with a raw TimeoutError. Returns True if the page loaded, False after
     a second timeout — the caller then falls to the existing re-auth path instead of crashing.
     Reuses the warm session; never deletes cookies (a forced re-login is bot-detected)."""

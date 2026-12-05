@@ -244,10 +244,10 @@ def minimal_metadata(url: str) -> dict:
 
 def _author_from_ytdlp_meta(meta: dict) -> str | None:
     """The IG handle from yt-dlp metadata. For Instagram, `channel` holds the @handle;
-    `uploader` is the display name and `uploader_id` the NUMERIC user id (verified live
-    2026-06-11: post C-7y7NgNbNO → channel='playconveyor', uploader='Play Conveyor',
-    uploader_id='49100450665'). If `channel` is absent, return None so the caller falls
-    back to the browser href (also the handle)."""
+    `uploader` is the display name and `uploader_id` the NUMERIC user id (verified live:
+    a post's channel='somehandle', uploader='Some Handle', uploader_id='1234567890'). If
+    `channel` is absent, return None so the caller falls back to the browser href (also the
+    handle)."""
     raw = meta.get("channel")
     if not raw:
         return None

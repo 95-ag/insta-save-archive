@@ -1,5 +1,5 @@
 # insta_save/backends/api_anthropic.py
-"""api enrich backend — automated, in-process via the Anthropic SDK (D5).
+"""api enrich backend — automated, in-process via the Anthropic SDK.
 
 AUTOMATED + VISION_CAPABLE: fill() calls the Claude Messages API directly and
 writes results.json itself (no agent/subagent). The vision lane attaches each

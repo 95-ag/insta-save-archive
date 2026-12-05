@@ -120,10 +120,8 @@ def _warn_missing_slide_images(items) -> None:
 
     Notion keeps the PATHS written at extract time, but the files under `data/slides/` can still
     be deleted by hand, and then a vision batch reads nothing: the model falls back to
-    caption+OCR and the tagging is quietly weaker than intended. It said so in prose once, which
-    broke JSON parsing — that was the only reason 59 blind-tagged items came to light. Never skip
-    the item: an item no lane will take is worse than one tagged from text (see lessons on
-    un-advanceable items)."""
+    caption+OCR and the tagging is quietly weaker than intended. Never skip the item: an item no
+    lane will take is worse than one tagged from text."""
     blind = [
         item.get("source_id") or item["page_id"]
         for item in items
@@ -145,7 +143,7 @@ def stage_batch(env, *, group, items, vocab, prompt_template, output_language,
 
     Split out of prepare so the drain can re-stage a SUBSET — the items a partial fill
     left behind — without re-querying Notion. The ordered union of extract groups across
-    the admitted items (§7.3) drives the union vocab in the prompt; for a single-group
+    the admitted items drives the union vocab in the prompt; for a single-group
     batch it equals [group]."""
     seen_groups: set[str] = set()
     batch_groups: list[str] = []
@@ -174,7 +172,7 @@ def apply(env, *, vocab, model, collections_cfg, progress=None) -> dict:
     shows a live per-item bar.
 
     collections_cfg: used to resolve each result item's extract groups for per-item
-    union-vocab validation (§7.3). Cross-group items carry topics from multiple groups;
+    union-vocab validation. Cross-group items carry topics from multiple groups;
     validating only against the batch group's allowed_topics would strip valid tags."""
     d = _enrich_dir(env)
     batch_file, results_file = d / "batch.json", d / "results.json"
@@ -412,7 +410,7 @@ def drain_enrich_group(env, run_cfg, collections_cfg, vocab, backend, group, *,
         n_batch = 0
         # `data_sources.query` lags writes by seconds, so ONE empty prepare is not proof the lane
         # is empty: an item another stage has just moved to Extracted can still be invisible. It
-        # cost a Carousel a second vision run on 2026-10-01. Confirm an empty result once, after a
+        # can cost a Carousel a second vision run. Confirm an empty result once, after a
         # settle, before declaring DRAINED. Reset on progress so a later empty is confirmed too.
         rechecked = False
         while True:

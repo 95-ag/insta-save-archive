@@ -1,4 +1,4 @@
-"""Ingest stage (st.1) — consumer. Read discover's snapshots, reconcile against Notion,
+"""Ingest stage — consumer. Read discover's snapshots, reconcile against Notion,
 extract metadata for new posts (yt-dlp→browser, wall guard), apply creates/retags/
 backfills. Everything lands Imported. Reconcile's safety invariants are honored."""
 

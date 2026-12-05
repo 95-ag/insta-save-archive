@@ -1,7 +1,7 @@
 # insta_save/backends/local_ollama.py
 """local enrich backend — automated, in-process via Ollama constrained decoding.
 Full-enrich-capable (title+summary+externals+tags); on qwen2.5:7b realistic quality
-is title-grade (D8) but no field is structurally withheld. Batching = single
+is title-grade but no field is structurally withheld. Batching = single
 (per-item); results.json is checkpointed every CHECKPOINT items so a crash resumes."""
 
 import json

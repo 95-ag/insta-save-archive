@@ -1,6 +1,6 @@
 """OCR engine — RapidOCR + carousel/post/frames.
 
-CARRYOVER: carousel scope 'ul img'; post scope 'img'; CDN markers t51.82787-15/t51.71878-15;
+Carousel scope 'ul img'; post scope 'img'; CDN marker t51.<host>-15;
 IG CDN instagram.fblr22-*.fna.fbcdn.net; cookie-header image download; yt-dlp mp4 + ffmpeg fps=1;
 cleanup in finally. Carousel/post slide images are PERSISTED under slides/<shortcode>/ in data_dir
 so a vision-capable enrich stage can read them directly — no flagging or escalation here."""

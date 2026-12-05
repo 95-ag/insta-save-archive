@@ -1,6 +1,6 @@
 # insta_save/backends/cowork.py
 """cowork enrich backend — agent-filled (like claude-code) + a durable, resumable
-status loop (D6).
+status loop.
 
 cowork shares claude-code's file contract and prompt assembly; fill() is external
 (a Cowork session, not Python, reads prompt.txt + slide images and writes

@@ -1,5 +1,5 @@
 # insta_save/backends/base.py
-"""Backend protocol + registry + shared results parsing (D5).
+"""Backend protocol + registry + shared results parsing.
 
 Backends are MODULES (consistent with the existing claude_code style) exposing:
   NAME: str · AUTOMATED: bool · VISION_CAPABLE: bool
@@ -55,7 +55,7 @@ def is_terminal_error(exc: BaseException) -> bool:
 
 @dataclass(frozen=True)
 class Budgets:
-    """Batch-sizing knobs (D7). char_budget/max_items bound the rendered prompt;
+    """Batch-sizing knobs. char_budget/max_items bound the rendered prompt;
     image_token_budget bounds the vision lane. max_items=None means no item cap (local)."""
     char_budget: int
     max_items: int | None
@@ -206,9 +206,9 @@ def parse_results_jsonl(text: str) -> tuple[list[dict], list[str]]:
     Physical lines are NOT trusted as value boundaries. A summary containing a literal
     newline, or a pretty-printed object, spans several lines, and splitting on them cut the
     value into an unterminated string plus a meaningless remainder — BOTH counted bad, so
-    one newline cost two failures and the item had to be retried (measured live: 27 bad
-    lines from a 15-item batch). Lines are instead accumulated until the brace/bracket depth
-    returns to zero outside a string, and that whole chunk is parsed."""
+    one newline cost two failures and the item had to be retried.
+    Lines are instead accumulated until the
+    brace/bracket depth returns to zero outside a string, and that whole chunk is parsed."""
     items: list[dict] = []
     bad_chunks: list[str] = []
     buffer: list[str] = []

@@ -1,5 +1,5 @@
 """
-Shared stage runner (v2).
+Shared stage runner.
 
 Every per-item processing stage (extraction, enrich, tag) reads items in a
 given status and writes results back. This module owns that loop once:
@@ -14,7 +14,7 @@ bumps on the StageProgress display. Failures raise; the runner counts them as
 Items are read up front so the progress bar has an accurate total.
 
 The optional `group` + `collections_cfg` filter narrows the run to items whose
-collections map to the given group (e.g. `isa run --stage extract --group Hustling`).
+collections map to the given group (e.g. `isa run --stage extract --group Cooking`).
 The filter is applied after the up-front read and before source_id/limit so the
 progress bar total reflects the filtered set.
 """

@@ -1,4 +1,4 @@
-"""Keyboard-select TUI helpers over questionary (D27).
+"""Keyboard-select TUI helpers over questionary.
 
 Gates call ONLY these four primitives; tests monkeypatch them (questionary needs a
 real TTY, so it lives only here). A single pinned Style gives every gate the same

@@ -1,7 +1,7 @@
 # insta_save/stages/calibrate.py
-"""Calibrate stage (ARCHITECTURE §7.2) — per group, first-time. Sample the group's
+"""Calibrate stage — per group, first-time. Sample the group's
 content so a Claude session can PROPOSE a tag vocabulary; the human refines and locks
-it into the private config/tags.json. LLM proposes, human disposes (D18).
+it into the private config/tags.json. LLM proposes, human disposes.
 
 Backend-independent by design: calibrate does NOT use the enrich Backend protocol or
 backend.fill(). Whatever session runs it (claude-code, Cowork, or the operator) proposes
@@ -65,7 +65,7 @@ def _balanced_sample(stubs, group, collections_cfg, *, cap, per_collection):
     When `per_collection` is True, each bucket is sub-capped at
     ``n_c = clamp(ceil(len(bucket) * _RATIO), _MIN_PER_COLL, _MAX_PER_COLL)`` — so large
     collections don't crowd out small ones and the result scales with actual content volume.
-    When False (explicit `limit` path), no per-bucket sub-cap is applied (old behaviour).
+    When False (explicit `limit` path), no per-bucket sub-cap is applied.
     `cap` is the global ceiling on the returned list."""
     ex_cols = collections_cfg.extract_collections_in_group(group)
     buckets, seen = OrderedDict(), set()
@@ -116,7 +116,7 @@ def sample(env, *, group, collections_cfg, limit, statuses, prompt_template, pro
     with a global cap of `_GLOBAL_MAX`. Small collections are always represented; large
     collections contribute proportionally more samples for richer vocab reasoning.
 
-    `limit=int` — explicit fixed cap (old behaviour, no per-collection quota); used by
+    `limit=int` — explicit fixed cap (no per-collection quota); used by
     tests and any caller that wants deterministic sizing.
 
     Callers pass the extract output status (["Extracted"]); the param stays a list to keep

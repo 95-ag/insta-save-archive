@@ -1,4 +1,4 @@
-"""Discover stage (st.0) — producer. Crawl the saved index, refresh collections.json
+"""Discover stage — producer. Crawl the saved index, refresh collections.json
 (batch-confirm new/removed), then crawl every collection grid into snapshots that the
 ingest stage consumes. Crawl-everything-first (deliberate: avoids interleaved
 crawl+process)."""

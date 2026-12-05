@@ -1,6 +1,6 @@
-"""Transcript engine — yt-dlp audio + faster-whisper base int8 (CPU) with tuned params (D14).
+"""Transcript engine — yt-dlp audio + faster-whisper base int8 (CPU) with tuned params.
 
-CARRYOVER: Netscape cookie conversion at runtime; venv-local yt-dlp; cleanup in finally;
+Netscape cookie conversion at runtime; venv-local yt-dlp; cleanup in finally;
 transcript gate nulls music-only/low-confidence output."""
 
 import logging
@@ -28,7 +28,7 @@ def _prepare_cookies(json_path: str, txt_path: str) -> None:
 
 
 def transcribe(audio_path: str, model_size: str = "base", vad: bool = True) -> tuple[str, bool, str]:
-    """faster-whisper base int8 on CPU with tuned params (D14). Returns (text, available, language)."""
+    """faster-whisper base int8 on CPU with tuned params. Returns (text, available, language)."""
     from faster_whisper import WhisperModel
 
     model = WhisperModel(model_size, device="cpu", compute_type="int8")

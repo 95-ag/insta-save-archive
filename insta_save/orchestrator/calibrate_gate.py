@@ -1,4 +1,4 @@
-"""Interactive per-group calibrate vocab editor (D18, D28).
+"""Interactive per-group calibrate vocab editor.
 
 Samples the group, gets a DRAFT vocab from the backend (propose_vocab), then runs an
 interactive gate whose FIRST decision is how to edit: accept the draft as-is, edit inline

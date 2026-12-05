@@ -1,1 +1,1 @@
-"""Insta-Save v2 package. See .claude/docs/ARCHITECTURE.md."""
+"""Insta-Save: saved Instagram posts to a structured Notion archive."""
