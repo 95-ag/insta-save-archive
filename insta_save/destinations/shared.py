@@ -30,8 +30,10 @@ def relation_name(props: dict, data_source_id: str) -> str | None:
 def relation_property(env: EnvConfig, target_database_id: str | None, default: str) -> str:
     """The archive property whose relation points at `target_database_id`, else `default`.
 
-    A destination's relation is named by whoever set it up, so it is found by what it points
-    at. The schema is read once per archive/target pair for the life of the process."""
+    A destination's relation is named by whoever set it up, so it is found by what it points at.
+    With no target configured, or no relation pointing at it, the default is used; a configured
+    target that cannot be read raises. The schema is read once per archive/target pair for the
+    life of the process."""
     if not target_database_id:
         return default
     key = (env.notion_database_id, target_database_id)
@@ -42,10 +44,12 @@ def relation_property(env: EnvConfig, target_database_id: str | None, default: s
             archive = client.data_sources.retrieve(data_source_id=archive_ds)["properties"]
             target_ds = _get_data_source_id(client, target_database_id)
         except (RuntimeError, *_DISTRIBUTE_WRITE_ERRORS) as e:
-            # A stage that never touches this target (an unshared recipe database, say) must not
-            # fail on it; the default is not cached, so a later call retries the discovery.
-            log.warning("notion: could not look up the relation to %s: %s", target_database_id, e)
-            return default
+            # The default can be the wrong property name for an owner's archive, and writing
+            # through it would fold or create twice, so a configured target must be readable.
+            raise RuntimeError(
+                f"could not read database {target_database_id} to find its relation — check it "
+                f"is shared with the integration: {e}"
+            ) from e
         _relation_cache[key] = relation_name(archive, target_ds) or default
     return _relation_cache[key]
 

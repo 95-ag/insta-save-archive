@@ -9,7 +9,7 @@ def test_slugify_collection_kebabs_and_strips():
     assert det.slugify_collection("Bike repairs") == "bike-repairs"
     assert det.slugify_collection("NYC") == "nyc"
     assert det.slugify_collection("misc saves") == "misc-saves"
-    assert det.slugify_collection("  Interesting   buys!! ") == "interesting-buys"
+    assert det.slugify_collection("  Odd   finds!! ") == "odd-finds"
 
 
 def test_deterministic_tags_union_sorted_deduped():

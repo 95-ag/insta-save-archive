@@ -147,6 +147,12 @@ def _check(config: IntelConfig, where: str) -> None:
                 f"{where}: column {column!r} has type {column_type!r}, "
                 f"not one of {', '.join(sorted(_COLUMN_TYPES))}"
             )
+    titles = [column for column, column_type in config.columns.items() if column_type == "title"]
+    if titles != ["Name"]:
+        raise ValueError(
+            f"{where}: columns must hold exactly one title column, named 'Name' (the research "
+            f"database's title column must be called Name); found {titles or 'none'}"
+        )
     references = {
         "type_column": config.type_column,
         "website_column": config.website_column,

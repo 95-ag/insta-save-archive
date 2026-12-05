@@ -17,12 +17,27 @@ from insta_save.helpers import observability
 
 log = logging.getLogger(__name__)
 
-# The archive's own schema (additive only — removals/migration are out of scope).
+# The archive's own schema (additive only — removals/migration are out of scope). The title is
+# written under the property id "title", which every Notion database already has.
 _V2_PROPERTIES = {
+    "source_id": {"rich_text": {}},
+    "collection": {"multi_select": {}},
+    "ig_link": {"url": {}},
+    "author": {"rich_text": {}},
+    "type": {"select": {}},
+    "caption": {"rich_text": {}},
+    "posted_date": {"date": {}},
+    "summary": {"rich_text": {}},
+    "externals": {"rich_text": {}},
     "tags": {"multi_select": {}},
+    "primary_topic": {"select": {}},
     "extract_version": {"rich_text": {}},
     "enrich_version": {"rich_text": {}},
-    "primary_topic": {"select": {}},
+    "raw_extraction": {"rich_text": {}},
+    "last_processed_at": {"date": {}},
+    "transcript": {"rich_text": {}},
+    "ocr_text": {"rich_text": {}},
+    "failure_notes": {"rich_text": {}},
 }
 _V2_STATUS_OPTIONS = ("Imported", "Queued", "Extracted", "Tagged", "Failed")
 

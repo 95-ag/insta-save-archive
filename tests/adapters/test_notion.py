@@ -383,7 +383,12 @@ def test_schema_property_additions_includes_primary_topic():
 
 def test_schema_additions_hold_tier_one_properties_only():
     add = notion._schema_property_additions({})
-    assert set(add) == {"tags", "extract_version", "enrich_version", "primary_topic"}
+    assert set(add) == {
+        "source_id", "collection", "ig_link", "author", "type", "caption", "posted_date",
+        "summary", "externals", "tags", "primary_topic", "extract_version", "enrich_version",
+        "raw_extraction", "last_processed_at", "transcript", "ocr_text", "failure_notes",
+    }
+    assert not {"route_target", "title", "status"} & set(add)
 
 
 def test_status_additions_hold_tier_one_options_only():
@@ -432,7 +437,8 @@ def test_ensure_schema_on_an_empty_archive_adds_no_routing_or_relation_propertie
     _schema_client(monkeypatch, properties={}, status_options=[], sent=sent)
     notion.ensure_schema(_SchemaEnv())
     added = sent["properties"]
-    assert set(added) == {"tags", "extract_version", "enrich_version", "primary_topic", "status"}
+    assert set(added) == set(notion._V2_PROPERTIES) | {"status"}
+    assert added["posted_date"] == {"date": {}} and added["ig_link"] == {"url": {}}
     options = added["status"]["select"]["options"]
     assert options == [{"name": n} for n in ("Imported", "Queued", "Extracted", "Tagged", "Failed")]
 
@@ -447,6 +453,16 @@ def test_ensure_schema_sends_nothing_when_the_schema_is_complete(monkeypatch):
     )
     notion.ensure_schema(_SchemaEnv())
     assert sent == {}, "schema was already current; nothing should be sent"
+
+
+def test_ensure_schema_leaves_an_existing_property_alone_whatever_its_type(monkeypatch):
+    sent = {}
+    existing = {k: {} for k in notion._V2_PROPERTIES if k != "caption"}
+    existing["author"] = {"select": {}}
+    _schema_client(monkeypatch, properties=existing, status_options=list(notion._V2_STATUS_OPTIONS),
+                   sent=sent)
+    notion.ensure_schema(_SchemaEnv())
+    assert sent["properties"] == {"caption": {"rich_text": {}}}
 
 
 def test_row_carries_title_summary_and_relations_by_property_name():

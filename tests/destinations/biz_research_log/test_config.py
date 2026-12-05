@@ -403,6 +403,20 @@ def test_a_wrong_shaped_section_is_refused_naming_the_file_and_key(tmp_path, raw
     assert "intel.json" in str(exc.value) and key in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "columns",
+    [
+        {"Category": "multi_select"},
+        {"Title": "title", "Category": "multi_select"},
+        {"Name": "title", "Alt": "title", "Category": "multi_select"},
+        {"Name": "rich_text", "Category": "multi_select"},
+    ],
+)
+def test_columns_without_exactly_one_title_named_name_are_refused(tmp_path, columns):
+    with pytest.raises(ValueError, match="exactly one title column, named 'Name'"):
+        load_intel_config(_write(tmp_path, {"columns": columns}))
+
+
 def test_a_type_column_that_is_neither_select_nor_multi_select_is_refused(tmp_path):
     path = _write(tmp_path, {"kind_column": None, "type_column": "Sells"})
     with pytest.raises(ValueError) as exc:

@@ -68,6 +68,8 @@ cp .env.example .env
 cp config/run.example.json config/run.json
 
 # 3. Discover collections + set group / order / extract (interactive, first time)
+#    A browser opens for an Instagram login. Complete it by hand (2FA and captcha too);
+#    the session is saved to session_cookies.json.
 isa discover
 
 # 4. First-time bulk run (group-by-group, with calibration)
@@ -124,7 +126,8 @@ Setup has two parts: Notion, and a small `.env` file for your secrets.
 
 **Notion:** create a full-page database, create an integration (Settings → Integrations),
 connect it to the database, then copy the integration secret and the 32-char database ID from
-the URL. The columns are created for you the first time the tool writes.
+the URL. The database must exist and be shared with the integration. Its title column stays as
+Notion made it, and the tool creates the other columns it needs the first time you run it.
 
 **`.env`** (secrets — never committed):
 
@@ -191,11 +194,10 @@ The `route`, `distribute`, `recipe` and `intel` blocks belong to Tier 2 — see 
 
 ```json
 {
-  "groups": ["Hustling", "Biz", "Creative", "Content", "Leisure", "uncategorized"],
+  "groups": ["GroupOne", "GroupTwo", "uncategorized"],
   "collections": {
-    "Web Projects":     { "group": "Hustling",  "extract": true },
-    "Site Notes":       { "group": "Hustling",  "extract": true },
-    "Ceramics":         { "group": "Leisure", "extract": false }
+    "Example Collection A": { "group": "GroupOne", "extract": true },
+    "Example Collection B": { "group": "GroupTwo", "extract": false }
   }
 }
 ```
@@ -215,7 +217,7 @@ The list of tags the AI may use, each with a one-line definition. It is built du
 ```json
 {
   "content_type": { "tool": "a thing to use", "explainer": "how it works" },
-  "groups":  { "Hustling": { "seo": "search ranking & visibility" } },
+  "groups":  { "GroupOne": { "seo": "search ranking & visibility" } },
   "cross_group": { "ai": "AI applied in a non-eng domain" }
 }
 ```
@@ -250,6 +252,11 @@ isa run   --mode  {first-time | incremental}        # default: incremental
           --apply               # enrich (session backends): apply the staged results.json
           --retag               # enrich only, needs --group: requeue items tagged under an older enrich version
           --dry-run             # compute the plan, no writes
+          --headed              # show the browser window (needed for an Instagram login you do by hand)
+          --collection <name>   # discover / ingest: crawl only this collection
+          --confirm-removed <name>  # ingest: trust that this collection really lost posts, so drop their tag even when the crawl was incomplete; repeat per collection
+          --select-mode {inline | editor}  # discover: how the new-collection prompt opens, inline (default) or in your editor
+          --prepare             # enrich / deterministic (session backends): write the next batch for the agent to fill
 isa status --retry-failed       # requeue Failed items to their inferred prior status
 ```
 The Tier 2 flags are listed under [Tier 2 flags](#tier-2-flags). Leave out `--stage` to run the whole mode from start to end.
@@ -362,12 +369,13 @@ Common errors and what to do about them.
 - Python ≥ 3.12; a Notion workspace + integration token; an Instagram account.
 - Local extraction: `ffmpeg` (+ a GPU helps transcription; CPU works, slower).
 - `local` enrich: [Ollama](https://ollama.com). `api` enrich: an Anthropic API key.
-  `claude-p`/`claude-code`/`cowork`: a Claude Max subscription, no API key.
+  `claude-p`/`claude-code`/`cowork`: a Claude Max subscription, no API key. For `claude-p`, run
+  `claude` once and log in first. The Tier 2 stages use `claude -p` too.
 
 ## Tier 2 — destinations (optional)
 
-Everything above fills your archive database with tagged saves. Tier 2 goes one step further and
-**files each save somewhere you will look**: `route` labels every `Tagged` item with a destination,
+Everything above fills your archive database with tagged saves. Tier 2 goes one step further. Insta-Save Archive
+(ISA from here on) **files each save somewhere you will look**: `route` labels every `Tagged` item with a destination,
 and three attended stages turn a routed item into content there.
 
 | Destination | CLI stage | Files a save as | Database env var |
@@ -424,14 +432,18 @@ Knowledge Extract has no config file of its own; its settings are in `run.json`.
 {
   "route": { "batch_size": 25 },
   "distribute": { "refuse_pages": ["Personal Notes"], "widen_tables": [] },
-  "recipe": { "backend": "claude-p", "model": "claude-sonnet" },
-  "intel": { "backend": "claude-p", "model": "claude-sonnet" }
+  "recipe": { "model": "claude-sonnet" },
+  "intel": { "model": "claude-sonnet" }
 }
 ```
 
 - **`route`** — `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's). The check itself is the `--boundary-check` flag (see [Boundary check](#boundary-check-optional-a-flag)); an old `boundary_check` key here is ignored with a warning.
-- **`distribute`** — `backend` (default `claude-p`), `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
-- **`recipe`**, **`intel`** — `backend` / `model` for those stages; an absent key uses distribute's.
+- **`distribute`** — `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
+- **`recipe`**, **`intel`** — `model` for those stages; an absent key uses distribute's.
+
+The three destination stages always run on `claude -p`, whatever `backend` says. A `backend` key in
+these blocks is checked for a valid name, and only `distribute.backend` has any effect: it sets the
+size of each batch. Leave it out.
 
 To change a stage's prompt, put your own copy in `config/prompts/` (see [Configuration](#configuration)):
 `distribute_v3.0.txt`, `distribute_tables_v1.0.txt`, `recipe_v1.0.txt`, `intel_v1.3.txt` and
@@ -451,7 +463,7 @@ a Knowledge Extract page, of the recipe database, or of the research database:
   "by_tag": [
     ["tag-a", "ExampleTargetDB"],
     ["tag-b", "OtherTargetDB"],
-    ["notes", "Knowledge Extract"],
+    ["notes", "Topic Page A"],
     ["recipe", "Recipes"],
     ["competitor", "Biz Research Log"]
   ],
@@ -461,7 +473,12 @@ a Knowledge Extract page, of the recipe database, or of the research database:
 ```
 
 The last three `by_tag` rules are the one-rule-per-destination starting point: a Knowledge Extract
-page, the recipe database and the research database. Rename the tags and targets to your own.
+topic page (here `Topic Page A`, the title of a page in your topics database), the recipe database and
+the research database. Rename the tags and targets to your own.
+
+Rename every rule in the copied file before you run `isa run`. Once `routes.json` has a rule, the
+run routes automatically, so the example names would send your saves to targets that do not exist. A
+tag rule only matches if that tag is in your `tags.json` vocabulary.
 
 Routing gives each post a `route_target`. The first rule that matches wins:
 
@@ -689,6 +706,10 @@ Setup adds what is missing:
 - the `Recipes` relation from the archive to the recipe database, when none exists;
 - the `Ingredients` relation from the recipe database to the grocery database, when it is missing.
 
+A column set to `null` in `axes` reads its values from the database's options, and setup creates a new
+column with no options. For those columns, add the options in Notion before the first run. The model is
+shown only each value's name, so pick names that explain themselves.
+
 **Run it**
 
 ```bash
@@ -731,7 +752,7 @@ This order means the relation only exists where content landed. If a row write f
 | --- | --- |
 | `target` | The route target you gave the recipe database. Your `routes.json` rules send recipe saves to this name. |
 | `families` | Maps each dish family to a one-line definition. Rows are titled `Family - Variant`. A family is optional: a dish with no siblings takes a bare title. |
-| `axes` | The multi-select columns the model fills, each with its allowed values. Use `null` to read the values live from the column's options. Default `{"Cuisine": null}`. Only these columns are asked of the model and written. |
+| `axes` | The multi-select columns the model fills, each with its allowed values. Use `null` to read the values live from the column's options (add those options in Notion first; `--setup` makes such a column with none). Default `{"Cuisine": null}`. Only these columns are asked of the model and written. |
 | `effort` | The allowed values of an `Effort` select column. When absent, `Effort` is neither asked nor written. |
 | `link_column` | The url column that holds the post link. Default `Video Link`. |
 | `tag_axes` | Maps an archive tag to values for configured axes. They are combined with what the model states. |
@@ -759,10 +780,9 @@ attended only.
    [Biz Research Log config](#biz-research-log-config)). You must fill `business`.
 4. Run `isa run --stage intel --setup`.
 
-Setup first saves a copy of the log's schema to `data/idb/idb-schema-<UTC time>.json`. Then it shows its
-plan and asks before writing. `--yes` skips the question. A non-interactive run refuses without `--yes`.
-
-It then:
+Setup first shows its plan and asks before writing. `--yes` skips the question. A non-interactive run
+refuses without `--yes`. When nothing needs setting up, it says so and stops. Otherwise, once you
+confirm, it saves a copy of the log's schema to `data/idb/idb-schema-<UTC time>.json` and then:
 - renames the title column to `Name`;
 - adds every configured column that is missing. By default these are `Kind` (Brand / Lesson), `Sells`,
   `Price`, `Saved because`, `Instagram URL`, `Website` and `Research Status` (Imported / Enriched /
@@ -855,7 +875,7 @@ generic default.
 | Key | What it does |
 | --- | --- |
 | `business` | Required. One line on what your business makes or sells. |
-| `target` | The route target and database title. Default `Biz Research Log`. |
+| `target` | The route target, and the heading of the Cowork handoff file. Default `Biz Research Log`. |
 | `columns` | The column name → type map (`title`, `select`, `multi_select`, `rich_text` or `url`). The model fills every column here except `Name`, `Research Status`, the kind column and the constant-cell columns. |
 | `kind_column` | The column that holds `Brand` or `Lesson`. `null` writes none. |
 | `type_column` | The column whose values classify a row. `derived_cells` and `teach_rule` read it, and it must then be a multi-select. Default `Kind`. |

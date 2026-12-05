@@ -19,7 +19,6 @@ from insta_save.destinations.shared import (
     _bullet,
     _glue,
     _link_span,
-    _point_block,
     _span,
     entry_blocks,
 )

@@ -516,6 +516,8 @@ def _dispatch_mode(args) -> None:
 
     # Preflight: backend reachable, Notion config present, engines importable, effort valid.
     preflight(env, run_cfg, stages={"extract", "enrich"})
+    if not args.dry_run:
+        ensure_schema(env)
 
     if not cold_start:
         # Guardrail cap: sum remaining (Imported+Queued+Extracted) across all groups as a
@@ -613,6 +615,8 @@ def _print_plan(plan, dry_run: bool) -> None:
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.command == "run":
+        if args.setup and args.stage not in ("distribute", "recipe", "intel"):
+            raise SystemExit("isa run --setup: only with --stage distribute, recipe or intel")
         if args.stage is None:
             _dispatch_mode(args)
             return

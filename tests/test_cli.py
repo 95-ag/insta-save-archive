@@ -446,7 +446,7 @@ def test_route_boundary_check_is_off_unless_the_flag_is_given(monkeypatch):
     monkeypatch.setattr(route_mod, "run_route_stage",
                         lambda *a, **k: seen.append(k["boundary_check"]) or {"routed": 0})
     for argv in (["run", "--stage", "route"], ["run", "--stage", "route", "--boundary-check"]):
-        isa.dispatch_run(isa.build_parser().parse_args(argv))
+        isa.main(argv)
     assert seen == [False, True]
 
 
@@ -902,6 +902,7 @@ def _patch_mode_dispatch(monkeypatch, plan, mode="first-time", dry_run=False):
     monkeypatch.setattr(isa, "ensure_run_json", lambda *a, **k: None)
     monkeypatch.setattr(isa, "run_config_gate", lambda run_cfg, **k: run_cfg)
     monkeypatch.setattr(isa, "_has_collections", lambda: True)   # warm path by default
+    monkeypatch.setattr(isa, "ensure_schema", lambda env: calls.setdefault("schema", env))
 
     # _dispatch_mode now calls run_pipeline via a function-local import.
     # Patch the attribute on the pipeline module so the local import picks it up.
@@ -929,6 +930,23 @@ def test_mode_first_time_dispatches_run_pipeline(monkeypatch, capsys):
     isa._dispatch_mode(args)
     assert calls.get("mode") == "first-time"
     assert "All groups complete" in capsys.readouterr().out
+
+
+def test_mode_run_ensures_the_schema_but_a_dry_run_does_not(monkeypatch):
+    plan = _make_plan("done")
+    args, calls = _patch_mode_dispatch(monkeypatch, plan, mode="incremental")
+    isa._dispatch_mode(args)
+    assert "schema" in calls
+    args, calls = _patch_mode_dispatch(monkeypatch, plan, mode="incremental", dry_run=True)
+    isa._dispatch_mode(args)
+    assert "schema" not in calls
+
+
+@pytest.mark.parametrize("argv", [["run", "--setup"], ["run", "--setup", "--stage", "route"],
+                                  ["run", "--setup", "--mode", "first-time"]])
+def test_setup_is_refused_outside_the_destination_stages(argv):
+    with pytest.raises(SystemExit, match="--setup: only with"):
+        isa.main(argv)
 
 
 def test_mode_incremental_dispatches_run_pipeline(monkeypatch, capsys):

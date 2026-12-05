@@ -50,7 +50,7 @@ def test_the_routes_template_routes_a_primary_topic_ahead_of_a_tag():
 
 def test_the_routes_template_has_one_rule_into_each_destination():
     targets = {target for _tag, target in load_routes("config/routes.example.json").by_tag}
-    assert {"Knowledge Extract", "Recipes", "Biz Research Log"} <= targets
+    assert {"Topic Page A", "Recipes", "Biz Research Log"} <= targets
 
 
 def test_the_destination_examples_name_targets_the_routes_example_routes_to():

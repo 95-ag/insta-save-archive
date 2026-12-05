@@ -24,6 +24,13 @@ ALLOW_LIST = CONFIG / "tests" / "leak-allow.txt"
 MIN_VALUE_LENGTH = 5
 MIN_PROMPT_LINE_LENGTH = 40
 PRIVATE_FILES = ("collections", "routes", "recipes", "intel")
+DATABASE_ID_VARS = (
+    "NOTION_DATABASE_ID",
+    "NOTION_TOPICS_DATABASE_ID",
+    "NOTION_RECIPE_DATABASE_ID",
+    "NOTION_GROCERY_DATABASE_ID",
+    "NOTION_RESEARCH_DATABASE_ID",
+)
 # Prompt lines public before the tier split. A later copy of an owner line into prompts/ must not
 # exempt itself, so the exemption is read from this fixed commit, not the working tree.
 PUBLIC_PROMPT_BASELINE = "fafb04c"
@@ -76,6 +83,15 @@ def gather_private_values() -> list[tuple[str, str]]:
         collections = _load("collections", load_collections, _json_path("collections"))
         found += _listed("collections.groups", collections.groups)
         found += _listed("collections.names", collections.collections)
+        found += _listed(
+            "collections.ids",
+            [
+                str(meta[key])
+                for meta in collections.collections.values()
+                for key in ("slug", "numeric_id")
+                if meta.get(key)
+            ],
+        )
     if _json_path("routes").exists():
         routes = _load("routes", load_routes, _json_path("routes"))
         targets = [t for _tag, t in routes.by_tag]
@@ -104,6 +120,10 @@ def gather_private_values() -> list[tuple[str, str]]:
             ],
         )
     found += _listed("env:IG_USERNAME", [os.environ.get("IG_USERNAME", "").strip()])
+    found += _listed(
+        "env:database ids",
+        [os.environ.get(name, "").strip() for name in DATABASE_ID_VARS],
+    )
     return found
 
 
@@ -170,14 +190,14 @@ def test_no_private_value_appears_in_a_tracked_file():
         pytest.fail(f"{len(hits)} private-value hit(s):\n" + "\n".join(hits))
 
 
-def test_scan_bites_on_a_real_private_value(tmp_path):
+def test_scan_bites_on_a_gathered_label_without_writing_a_real_value(tmp_path):
     values = _private_values_or_skip()
     assert values, "private config present but no value survived the filters"
-    label, value = values[0]
-    (tmp_path / "planted.txt").write_text(f"a line carrying {value} in the middle\n")
-    hits = scan(["planted.txt"], values, root=tmp_path)
-    assert hits and hits[0].startswith(f"{label} in planted.txt:1")
-    assert not any(value in hit for hit in hits)
+    label = values[0][0]
+    stand_in = "synthetic-private-stand-in"
+    (tmp_path / "planted.txt").write_text(f"a line carrying {stand_in} in the middle\n")
+    hits = scan(["planted.txt"], [(label, stand_in)], root=tmp_path)
+    assert hits == [f"{label} in planted.txt:1"]
 
 
 def test_scan_reports_label_path_and_line_but_never_the_value(tmp_path):

@@ -318,18 +318,15 @@ def _env_with_unreadable_recipes(monkeypatch):
     )
 
 
-def test_relation_property_falls_back_to_the_default_when_the_target_is_unreadable(monkeypatch):
+def test_relation_property_raises_when_the_target_is_unreadable(monkeypatch):
     env = _env_with_unreadable_recipes(monkeypatch)
-    assert shared.relation_property(env, "rdb", "Recipes") == "Recipes"
+    with pytest.raises(RuntimeError, match="rdb.*shared with the integration"):
+        shared.relation_property(env, "rdb", "Recipes")
     assert ("db", "rdb") not in shared._relation_cache
 
 
-def test_a_knowledge_extract_read_survives_an_unreadable_recipes_target(monkeypatch):
+def test_a_read_with_an_unreadable_configured_target_stops_instead_of_guessing(monkeypatch):
     env = _env_with_unreadable_recipes(monkeypatch)
     monkeypatch.setattr(shared, "archive_relations", _real_archive_relations)
-    page = _routed_page()
-    page["properties"]["Topic Pages"] = {"relation": [{"id": "kp"}]}
-    client = shared.Client()
-    client.data_sources.query = lambda ds, **kw: {"results": [page], "has_more": False}
-    [item] = shared.query_routed_for_target(env, "Some Page")
-    assert item["knowledge_base"] == ["kp"] and item["recipes"] == []
+    with pytest.raises(RuntimeError, match="rdb"):
+        shared.query_routed_for_target(env, "Some Page")

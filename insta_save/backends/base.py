@@ -198,8 +198,8 @@ def parse_results_jsonl(text: str) -> tuple[list[dict], list[str]]:
     newline, or a pretty-printed object, spans several lines, and splitting on them cut the
     value into an unterminated string plus a meaningless remainder — BOTH counted bad, so
     one newline cost two failures and the item had to be retried.
-    Lines are instead accumulated until the
-    brace/bracket depth returns to zero outside a string, and that whole chunk is parsed."""
+    Lines are instead accumulated until the brace/bracket depth returns to zero outside a
+    string, and that whole chunk is parsed."""
     items: list[dict] = []
     bad_chunks: list[str] = []
     buffer: list[str] = []

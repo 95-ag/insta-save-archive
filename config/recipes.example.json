@@ -7,12 +7,12 @@
   "axes": {
     "Cuisine": ["CuisineOne", "CuisineTwo"],
     "Taste": ["Savory", "Sweet", "Spicy"],
-    "Course": null
+    "Course": ["Starter", "Main", "Dessert"]
   },
   "effort": ["Quick", "Medium", "Slow"],
   "link_column": "Video Link",
   "tag_axes": {
     "tag-a": { "Taste": ["Savory"] },
-    "tag-b": { "Cuisine": ["CuisineOne"], "Course": ["Meal"] }
+    "tag-b": { "Cuisine": ["CuisineOne"], "Course": ["Main"] }
   }
 }

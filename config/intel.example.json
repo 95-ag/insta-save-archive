@@ -1,6 +1,6 @@
 {
   "target": "Biz Research Log",
-  "business": "one line on what your business makes or sells, so the model can judge what is relevant",
+  "business": "",
   "columns": {
     "Name": "title",
     "Kind": "select",
