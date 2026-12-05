@@ -171,6 +171,11 @@ def test_markdown_constructs_become_blocks():
         "- a\n    - b\n      - c",
         "```\nopen",
         "| a |\n| b |",
+        "- a\n    ```\n    x\n    ```",
+        "an *it* word",
+        "an _it_ word",
+        "see <https://x.y>",
+        "a <b>x</b>",
     ],
 )
 def test_outside_the_subset_raises(text):
@@ -249,6 +254,12 @@ def test_ensure_help_names_the_bad_passage_before_writing():
     assert not client.calls
 
 
+def test_ensure_help_names_the_passage_with_inline_markup():
+    readme = _fake_passages().replace("Body of errors.", "an *it* word", 1)
+    with pytest.raises(ValueError, match=r"errors:archive.*unsupported inline markup"):
+        ensure_help(FakeClient(), "parent", readme, ["archive"])
+
+
 def test_help_missing():
     client = FakeClient()
     readme = _fake_passages()
@@ -261,3 +272,21 @@ def test_help_missing():
     assert help_missing(client, "parent", readme, ["archive", "research"]) == {
         p: ["research"] for p in HELP_PARTS
     }
+
+
+def test_snake_case_and_lone_asterisk_are_plain_text():
+    blocks = markdown_to_blocks("use my_var_name and 2 * 3")
+    assert blocks[0]["paragraph"]["rich_text"][0]["text"]["content"] == "use my_var_name and 2 * 3"
+
+
+def test_tiers_are_inserted_in_the_page_order_whatever_the_request_order():
+    client = FakeClient()
+    result = ensure_help(client, "parent", _fake_passages(), ["research", "archive"])
+    assert result["added"]["run"] == ["archive", "research"]
+    texts = [t for k, t in _page_texts(client) if k == "heading_2"]
+    assert texts[:2] == ["Archive", "Biz Research Log"]
+
+
+def test_help_missing_rejects_an_unknown_tier():
+    with pytest.raises(ValueError, match="nope"):
+        help_missing(FakeClient(), "parent", _fake_passages(), ["nope"])

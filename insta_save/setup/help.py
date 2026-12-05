@@ -29,7 +29,7 @@ _HEADING = re.compile(r"^(#{1,6}) (.+)$")
 _BULLET = re.compile(r"^(\s*)- (.*)$")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _TABLE_RULE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
-_UNSUPPORTED = re.compile(r"^(\s*\d+[.)] |\s*[*+] |>|!\[|-{3,}\s*$)")
+_UNSUPPORTED = re.compile(r"^(\s+```|\s*\d+[.)] |\s*[*+] |>|!\[|-{3,}\s*$)")
 
 # Notion rejects any code language outside its fixed list.
 _CODE_LANGUAGES = {
@@ -78,11 +78,23 @@ def _rich_text(text: str, bold=False, code=False, link=None) -> list[dict]:
     return items
 
 
+_UNSUPPORTED_INLINE = re.compile(
+    r"(?<![\w*])\*[^*\s][^*]*\*(?!\*)|(?<!\w)_[^_\s][^_]*_(?!\w)|<https?://[^>]*>|</?[A-Za-z][^>]*>"
+)
+
+
+def _plain_run(text: str, bold: bool, link) -> list[dict]:
+    found = _UNSUPPORTED_INLINE.search(text)
+    if found:
+        raise ValueError(f"unsupported inline markup: {found.group()[:40]!r}")
+    return _rich_text(text, bold=bold, link=link)
+
+
 def _inline(text: str, bold=False, link=None) -> list[dict]:
     items: list[dict] = []
     position = 0
     for match in _INLINE.finditer(text):
-        items += _rich_text(text[position : match.start()], bold=bold, link=link)
+        items += _plain_run(text[position : match.start()], bold, link)
         if match.group("code"):
             items += _rich_text(match.group("code")[1:-1], bold=bold, code=True, link=link)
         elif match.group("bold"):
@@ -92,7 +104,7 @@ def _inline(text: str, bold=False, link=None) -> list[dict]:
             target = url if url.startswith(("http://", "https://")) else link
             items += _inline(match.group("link_text"), bold=bold, link=target)
         position = match.end()
-    return items + _rich_text(text[position:], bold=bold, link=link)
+    return items + _plain_run(text[position:], bold, link)
 
 
 def _block(kind: str, rich_text: list[dict], **extra) -> dict:
@@ -112,12 +124,18 @@ def _table_bullet(cells: list[str]) -> dict:
     return _block("bulleted_list_item", rich_text)
 
 
-def _convert(text: str) -> list[dict]:
+def markdown_to_blocks(text: str) -> list[dict]:
+    """Notion blocks for the README help subset.
+
+    `###` and `####` both become heading_3: Notion has three levels and the page already uses
+    H1 for a section and H2 for a tier. A table becomes one bullet per body row, the header
+    row dropped. A bullet nests one level; a link that is not http(s) keeps its text only.
+    Anything else raises ValueError."""
     lines = text.split("\n")
     blocks: list[dict] = []
     paragraph: list[str] = []
     bullet: dict | None = None
-    nest_depth: dict[int, int] = {}
+    child_depth = 0
     index = 0
 
     def flush_paragraph():
@@ -169,7 +187,9 @@ def _convert(text: str) -> list[dict]:
             if depth == 0:
                 bullet = _block("bulleted_list_item", rich_text)
                 blocks.append(bullet)
-            elif bullet is not None and depth == nest_depth.setdefault(id(bullet), depth):
+                child_depth = 0
+            elif bullet is not None and depth == (child_depth or depth):
+                child_depth = depth
                 child = _block("bulleted_list_item", rich_text)
                 bullet["bulleted_list_item"].setdefault("children", []).append(child)
             else:
@@ -185,16 +205,6 @@ def _convert(text: str) -> list[dict]:
             paragraph.append(line.strip())
     flush_paragraph()
     return blocks
-
-
-def markdown_to_blocks(text: str) -> list[dict]:
-    """Notion blocks for the README help subset (see `_convert`).
-
-    `###` and `####` both become heading_3: Notion has three levels and the page already uses
-    H1 for a section and H2 for a tier. A table becomes one bullet per body row, the header
-    row dropped. A bullet nests one level; a link that is not http(s) keeps its text only.
-    Anything else raises ValueError."""
-    return _convert(text)
 
 
 def _plain(block: dict) -> str:
@@ -225,7 +235,10 @@ def _find_page(client, parent_id: str) -> str | None:
 
 
 def _sections(client, page_id: str) -> dict[str, dict]:
-    """Per H1 text: its block id, its last block id and the tier titles (H2) it holds."""
+    """Per H1 text: its last block id and the tier titles (H2) it holds.
+
+    Sections and tiers are found by title alone, so a user H2 repeating a tier title hides that
+    tier, and a repeated H1 merges into the first section."""
     sections: dict[str, dict] = {}
     current = None
     for block in _children(client, page_id):
@@ -244,7 +257,7 @@ def _missing_tiers(sections: dict[str, dict], tiers: list[str]) -> dict[str, lis
     missing = {}
     for part in HELP_PARTS:
         titles = sections.get(HELP_HEADINGS[part], {}).get("titles", set())
-        absent = [tier for tier in tiers if TIER_TITLES[tier] not in titles]
+        absent = [tier for tier in TIER_TITLES if tier in tiers and TIER_TITLES[tier] not in titles]
         if absent:
             missing[part] = absent
     return missing
@@ -253,6 +266,8 @@ def _missing_tiers(sections: dict[str, dict], tiers: list[str]) -> dict[str, lis
 def help_missing(client, parent_id: str, readme: str, tiers: list[str]) -> dict[str, list[str]]:
     """Part -> tiers whose H2 is absent from the Help page; `{}` when nothing is missing."""
     help_passages(readme)
+    if unknown := [tier for tier in tiers if tier not in TIER_TITLES]:
+        raise ValueError(f"unknown tiers: {', '.join(unknown)}")
     page_id = _find_page(client, parent_id)
     if page_id is None:
         return {part: list(tiers) for part in HELP_PARTS} if tiers else {}
@@ -262,14 +277,12 @@ def help_missing(client, parent_id: str, readme: str, tiers: list[str]) -> dict[
 def _last_appended(client, page_id: str, response: dict, after: str, count: int) -> str:
     """The id of the last block just appended after `after`.
 
-    Notion's append response may list the new blocks or the parent's whole child list, so the
-    new blocks are located by position after `after`; when `after` is not in the response the
-    page is listed again."""
+    The response is taken as the new blocks only when it holds exactly `count`; otherwise the
+    page is listed again and the block `count` places after `after` is the last new one."""
     ids = [block["id"] for block in response["results"]]
-    if after not in ids:
-        if len(ids) == count:
-            return ids[-1]
-        ids = [block["id"] for block in _children(client, page_id)]
+    if len(ids) == count:
+        return ids[-1]
+    ids = [block["id"] for block in _children(client, page_id)]
     return ids[ids.index(after) + count]
 
 
