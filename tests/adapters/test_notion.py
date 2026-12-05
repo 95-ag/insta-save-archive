@@ -449,18 +449,21 @@ def test_ensure_schema_sends_nothing_when_the_schema_is_complete(monkeypatch):
     assert sent == {}, "schema was already current; nothing should be sent"
 
 
-def test_row_carries_title_summary_and_knowledge_base():
+def test_row_carries_title_summary_and_relations_by_property_name():
     page = {"id": "p1", "properties": {
         "title": {"type": "title", "title": [{"plain_text": "A title"}]},
         "summary": {"rich_text": [{"plain_text": "a"}, {"plain_text": "b"}]},
-        "Knowledge Base": {"relation": [{"id": "k1"}, {"id": "k2"}]},
+        "Topic Pages": {"relation": [{"id": "k1"}, {"id": "k2"}]},
+        "Dishes": {"relation": []},
+        "tags": {"multi_select": []},
     }}
     row = notion._row(page)
-    assert (row["title"], row["summary"], row["knowledge_base"]) == ("A title", "ab", ["k1", "k2"])
+    assert (row["title"], row["summary"]) == ("A title", "ab")
+    assert row["relations"] == {"Topic Pages": ["k1", "k2"], "Dishes": []}
 
 
-def test_row_title_summary_none_and_knowledge_base_empty_when_absent():
+def test_row_title_summary_none_and_relations_empty_when_absent():
     row = notion._row({"id": "p2", "properties": {"summary": {"rich_text": []}}})
-    assert (row["title"], row["summary"], row["knowledge_base"]) == (None, None, [])
+    assert (row["title"], row["summary"], row["relations"]) == (None, None, {})
 
 

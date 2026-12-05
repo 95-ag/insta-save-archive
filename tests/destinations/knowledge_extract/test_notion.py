@@ -317,3 +317,129 @@ def test_set_knowledge_relation_writes_the_relation_found_by_target(monkeypatch)
     assert ke_notion.set_knowledge_relation(_Env(), "pg", "kp") is True
     assert updates == [{"Topic Pages": {"relation": [{"id": "kp"}]}}]
     assert seen == [("kdb", "Knowledge Extract")]
+
+
+def _schema_client(archive_props, topics_props, sent):
+    schemas = {"ds-db": archive_props, "ds-kdb": topics_props}
+
+    def retrieve(data_source_id):
+        return {"properties": schemas[data_source_id]}
+
+    def update(data_source_id, properties):
+        sent.append((data_source_id, properties))
+        kind = "relation" if data_source_id == "ds-db" else "multi_select"
+        for name, body in properties.items():
+            schemas[data_source_id][name] = {"type": kind, **body}
+
+    return types.SimpleNamespace(
+        data_sources=types.SimpleNamespace(retrieve=retrieve, update=update)
+    )
+
+
+COLOURS = {"todo": "blue", "later": "gray"}
+
+
+def _action(*names):
+    options = [
+        {"id": f"id-{n}", "name": n, "color": COLOURS.get(n, "default"), "description": None}
+        for n in names
+    ]
+    return {"id": "propid", "type": "multi_select", "multi_select": {"options": options}}
+
+
+def _related(name="Topic Pages"):
+    return {name: {"type": "relation", "relation": {"data_source_id": "ds-kdb"}}}
+
+
+def test_setup_creates_the_relation_and_the_action_property_once(monkeypatch):
+    sent = []
+    _patch(monkeypatch, _schema_client({}, {}, sent))
+    first = ke_notion.setup(_Env())
+    assert sent == [
+        (
+            "ds-db",
+            {
+                "Knowledge Extract": {
+                    "relation": {
+                        "data_source_id": "ds-kdb",
+                        "type": "dual_property",
+                        "dual_property": {},
+                    }
+                }
+            },
+        ),
+        ("ds-kdb", {"stage+action": {"multi_select": {"options": [{"name": "inbox"}]}}}),
+    ]
+    assert first == {"relation": "Knowledge Extract", "action_property": "stage+action"}
+    sent.clear()
+    ke_notion.setup(_Env())
+    assert sent == []
+
+
+def test_setup_sends_nothing_when_everything_exists(monkeypatch):
+    sent = []
+    client = _schema_client(_related(), {"stage+action": _action("inbox", "todo")}, sent)
+    _patch(monkeypatch, client)
+    assert ke_notion.setup(_Env())["relation"] == "Topic Pages"
+    assert sent == []
+
+
+def test_setup_adds_inbox_by_resending_the_existing_options(monkeypatch):
+    sent = []
+    client = _schema_client(_related(), {"stage+action": _action("todo", "later")}, sent)
+    _patch(monkeypatch, client)
+    ke_notion.setup(_Env())
+    assert sent == [
+        (
+            "ds-kdb",
+            {
+                "stage+action": {
+                    "multi_select": {
+                        "options": [
+                            {"id": "id-todo", "name": "todo", "color": "blue", "description": None},
+                            {"id": "id-later", "name": "later", "color": "gray", "description": None},
+                            {"name": "inbox"},
+                        ]
+                    }
+                }
+            },
+        )
+    ]
+
+
+def test_setup_refuses_an_action_property_of_another_type(monkeypatch):
+    sent = []
+    _patch(monkeypatch, _schema_client(_related(), {"stage+action": {"type": "select"}}, sent))
+    with pytest.raises(RuntimeError, match="not a multi-select"):
+        ke_notion.setup(_Env())
+    assert sent == []
+
+
+def test_setup_requires_the_topics_database(monkeypatch):
+    env = _Env()
+    env.notion_knowledge_database_id = None
+    monkeypatch.setattr(ke_notion, "validate_notion", lambda e: None)
+    with pytest.raises(RuntimeError, match="NOTION_TOPICS_DATABASE_ID"):
+        ke_notion.plan_setup(env)
+
+
+def test_setup_refuses_a_non_relation_property_of_the_relations_name(monkeypatch):
+    sent = []
+    archive = {"Knowledge Extract": {"type": "rich_text", "rich_text": {}}}
+    _patch(monkeypatch, _schema_client(archive, {}, sent))
+    with pytest.raises(RuntimeError, match="'Knowledge Extract'"):
+        ke_notion.plan_setup(_Env())
+    with pytest.raises(RuntimeError, match="rich_text property"):
+        ke_notion.setup(_Env())
+    assert sent == []
+
+
+def test_setup_refuses_a_relation_to_another_database_under_the_relations_name(monkeypatch):
+    sent = []
+    archive = {
+        "Knowledge Extract": {"type": "relation", "relation": {"data_source_id": "ds-other"}}
+    }
+    _patch(monkeypatch, _schema_client(archive, {}, sent))
+    with pytest.raises(RuntimeError, match="does not point at the topic pages"):
+        ke_notion.setup(_Env())
+    assert sent == []

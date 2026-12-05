@@ -25,11 +25,12 @@ def _item(pid, *, tags=("tool",), kb=(), target=None, primary=None):
     return {
         "page_id": pid, "source_id": f"s-{pid}", "title": f"t-{pid}", "summary": None,
         "tags": list(tags), "collections": ["coll"], "primary_topic": primary,
-        "knowledge_base": list(kb), "route_target": target,
+        "relations": {"Topic Pages": list(kb), "Dishes": ["d1"]}, "route_target": target,
     }
 
 
 def _build(items, **kw):
+    kw.setdefault("knowledge_relation", "Topic Pages")
     kw.setdefault("not_boundary_targets", frozenset())
     return route_eval.build_answer_key(items, PAGES, ROUTES, _Cfg(), **kw)
 
@@ -69,6 +70,7 @@ def test_idb_and_recipe_targets_are_skipped():
         pages,
         ROUTES,
         _Cfg(),
+        knowledge_relation="Topic Pages",
         not_boundary_targets=frozenset({"Intelligence Database", "My recipes"}),
     )
     assert [k.page_id for k in key] == ["i3"]
@@ -77,7 +79,12 @@ def test_idb_and_recipe_targets_are_skipped():
 def test_without_not_boundary_targets_every_page_is_judged():
     pages = PAGES + [PageBoundary("kp-i", "Intelligence Database", None, None, None)]
     key = route_eval.build_answer_key(
-        [_item("i1", kb=["kp-i"])], pages, ROUTES, _Cfg(), not_boundary_targets=frozenset()
+        [_item("i1", kb=["kp-i"])],
+        pages,
+        ROUTES,
+        _Cfg(),
+        knowledge_relation="Topic Pages",
+        not_boundary_targets=frozenset(),
     )
     assert [k.page_id for k in key] == ["i1"]
 
@@ -104,7 +111,12 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
     from insta_save.routing.notion import PageBoundary
     from insta_save.routing.config import Routes
 
-    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(data_dir=str(tmp_path)))
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
+        data_dir=str(tmp_path), notion_knowledge_database_id="kdb"))
+    monkeypatch.setattr(
+        "insta_save.destinations.shared.relation_property",
+        lambda env, target, default: "Topic Pages" if target == "kdb" else default,
+    )
     monkeypatch.setattr(dest, "_load_collections",
                         lambda: types.SimpleNamespace(group_of=lambda c: "G"))
     monkeypatch.setattr(dest, "ensure_schema",
@@ -112,7 +124,7 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
     monkeypatch.setattr(dest, "load_routes", lambda: Routes())
     item = {"page_id": "aaaa-bbbb", "source_id": "s", "title": "t", "summary": None,
             "tags": [], "collections": [], "primary_topic": None,
-            "knowledge_base": ["kp"], "route_target": None}
+            "relations": {"Topic Pages": ["kp"]}, "route_target": None}
     monkeypatch.setattr(notion_mod, "query_by_status",
                         lambda env, status: [item] if status == "Routed" else [])
     monkeypatch.setattr(route_notion_mod, "query_knowledge_boundaries",
@@ -135,6 +147,7 @@ def test_route_build_key_writes_the_key_and_touches_no_schema(monkeypatch, tmp_p
     monkeypatch.setattr(dest, "load_recipes", lambda: RecipeConfig(target="R"))
     isa.main(["run", "--stage", "route", "--build-key"])
     assert seen["not_boundary_targets"] == frozenset({"R", "I"})
+    assert seen["knowledge_relation"] == "Topic Pages"
     out = capsys.readouterr().out
     assert (tmp_path / "route-answer-key.json").exists()
     assert "answers: 1" in out and "Page A" in out
@@ -259,3 +272,20 @@ def test_a_malformed_recipes_file_exits_cleanly(monkeypatch):
     monkeypatch.setattr(dest, "load_recipes", malformed)
     with pytest.raises(SystemExit):
         dest._not_boundary_targets()
+
+
+def test_a_relation_under_another_name_does_not_place_the_item():
+    (k,) = _build([_item("i1", kb=["kp-b"], target="Page A")], knowledge_relation="Dishes")
+    assert k.expected == "Page A"
+
+
+def test_a_missing_relation_name_is_warned_about(caplog):
+    with caplog.at_level("WARNING"):
+        _build([_item("i1", kb=["kp-b"])], knowledge_relation="Knowledge Base")
+    assert "Knowledge Base" in caplog.text
+
+
+def test_no_warning_when_the_named_relation_is_present(caplog):
+    with caplog.at_level("WARNING"):
+        _build([_item("i1", kb=["kp-b"])])
+    assert caplog.text == ""

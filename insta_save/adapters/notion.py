@@ -232,7 +232,11 @@ def _row(page: dict) -> dict:
         "page_id": page["id"],
         "title": _page_title(page) or None,
         "summary": "".join(s.get("plain_text", "") for s in summary_spans) or None,
-        "knowledge_base": [r["id"] for r in props.get("Knowledge Base", {}).get("relation", [])],
+        "relations": {
+            name: [r["id"] for r in prop["relation"]]
+            for name, prop in props.items()
+            if "relation" in prop
+        },
         "source_id": sid_blocks[0]["text"]["content"] if sid_blocks else None,
         "author": author_blocks[0]["text"]["content"] if author_blocks else None,
         "ig_link": props.get("ig_link", {}).get("url"),
@@ -246,8 +250,8 @@ def _row(page: dict) -> dict:
 
 def query_by_status(env: EnvConfig, status: str) -> list[dict]:
     """Pages where status==status. Paginates.
-    Each row: {page_id, title, summary, knowledge_base, source_id, author, ig_link, type,
-    collections, tags, route_target, primary_topic}."""
+    Each row: {page_id, title, summary, relations (property name -> related page ids), source_id,
+    author, ig_link, type, collections, tags, route_target, primary_topic}."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)

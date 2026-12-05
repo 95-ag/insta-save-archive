@@ -795,6 +795,32 @@ def test_apply_keeps_an_empty_template_heading_when_no_h1_follows(tmp_path, monk
     assert live.trashed == ["e1"]
 
 
+def _apply_blank(tmp_path, monkeypatch, blocks):
+    env, _ = _stage_proposal(
+        tmp_path,
+        ops=[_place("a", under=None)],
+        items=[_routed("a", REEL_A)],
+        page_items=(),
+        blocks=blocks,
+    )
+    live = _Live(blocks)
+    live.install(monkeypatch)
+    return live, _apply(env)
+
+
+def test_blank_page_appends_at_the_end(tmp_path, monkeypatch):
+    live, out = _apply_blank(tmp_path, monkeypatch, [])
+    assert [b["type"] for b in live.blocks] == ["bulleted_list_item"]
+    assert out["placed"] == 1 and live.trashed == []
+
+
+def test_paragraph_only_page_appends_after_it(tmp_path, monkeypatch):
+    blocks = [_tblock("p1", "paragraph", [_span("my own note")])]
+    live, out = _apply_blank(tmp_path, monkeypatch, blocks)
+    assert [b["type"] for b in live.blocks] == ["paragraph", "bulleted_list_item"]
+    assert live.blocks[0]["id"] == "p1" and out["placed"] == 1 and live.trashed == []
+
+
 def test_apply_stops_before_trash_on_verify_mismatch(tmp_path, monkeypatch):
     env, _ = _stage_proposal(
         tmp_path, ops=[_place("a")], items=[_routed("a", REEL_A)], tables=TO_TABLE
@@ -1077,6 +1103,34 @@ def test_rebuild_trashes_only_isa_blocks(tmp_path, monkeypatch):
     counts = dist.rebuild(env, target="Page A")
     assert live.trashed == ["e1", "e2"]  # the user's bullet and the anchor heading stay
     assert counts["isa_blocks_trashed"] == 2
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [],
+        [_tblock("p1", "paragraph", [_span("my own note")])],
+        [
+            _tblock("p1", "paragraph", [_span("my own note")]),
+            _tblock("e2", "bulleted_list_item", [_span("A entry "), _span("t-a", LINK_A)]),
+        ],
+    ],
+    ids=["empty", "paragraph-only", "entry-without-heading"],
+)
+def test_rebuild_and_preview_refuse_a_page_with_no_heading_1(tmp_path, monkeypatch, blocks):
+    live, env = _rebuild(tmp_path, monkeypatch, blocks, TWO_ITEMS)
+    for call in (dist.rebuild_preview, dist.rebuild):
+        with pytest.raises(RuntimeError) as refused:
+            call(env, target="Page A")
+        message = str(refused.value)
+        assert "'Page A'" in message
+        assert "nothing was changed" in message and "no items were reset" in message
+        assert "has no heading_1" in message and "could delete your text" in message
+        assert "add a heading_1 above the content" in message
+        assert "Normal distribute runs still add entries" in message
+    assert live.writes() == []
+    assert all(i["status"] == "Distributed" for i in live.items.values())
+    assert not (dist.staging_dir(env, "Page A") / "rebuild-links.json").exists()
 
 
 def test_rebuild_strips_merged_tail_to_prefix(tmp_path, monkeypatch):

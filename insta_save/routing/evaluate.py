@@ -6,6 +6,7 @@ proposes (the hand placements: `answer`), plus a seeded sample of items where th
 here writes to Notion."""
 
 import json
+import logging
 import random
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Literal
 
 from insta_save.routing.boundary import Decision
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -29,9 +32,9 @@ class KeyItem:
     kind: Literal["answer", "control"]
 
 
-def _expected(item: dict, titles: dict[str, str]) -> str | None:
-    """Where the item actually sits: its related Knowledge page, else its route_target."""
-    for page_id in item.get("knowledge_base", []):
+def _expected(item: dict, titles: dict[str, str], relation: str) -> str | None:
+    """Where the item actually sits: the page in its `relation` property, else its route_target."""
+    for page_id in item.get("relations", {}).get(relation, []):
         if page_id in titles:
             return titles[page_id]
     return item.get("route_target")
@@ -43,16 +46,26 @@ def build_answer_key(
     routes,
     collections_cfg,
     *,
+    knowledge_relation: str,
     not_boundary_targets: frozenset[str],
     control_size: int = 200,
     seed: int = 0,
 ) -> list[KeyItem]:
-    """`not_boundary_targets` names the pages another stage owns (the recipe and research-log
-    destinations); their items are neither answers nor controls."""
+    """`knowledge_relation` names the archive property that relates an item to its Knowledge
+    Extract page. `not_boundary_targets` names the pages another stage owns (the recipe and
+    research-log destinations); their items are neither answers nor controls."""
     titles = {p.page_id: p.title for p in pages}
+    if any(i.get("relations") for i in items) and not any(
+        knowledge_relation in i.get("relations", {}) for i in items
+    ):
+        log.warning(
+            "route evaluate: no item carries a %r relation, so every item's expected page is "
+            "its route_target — check the topic pages relation name",
+            knowledge_relation,
+        )
     answers, agreeing = [], []
     for item in items:
-        expected = _expected(item, titles)
+        expected = _expected(item, titles, knowledge_relation)
         if expected is None or expected in not_boundary_targets:
             continue
         tags, collections = item.get("tags", []), item.get("collections", [])

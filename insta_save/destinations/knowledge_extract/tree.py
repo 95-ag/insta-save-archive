@@ -55,7 +55,9 @@ def build_tree(blocks: list) -> list:
 def content_region(nodes: list) -> list:
     """Everything from the first heading_1 on; the template furniture above it is never read.
 
-    Quick Access is an H3 by convention; as an H1 the content anchor cannot be identified."""
+    Quick Access is an H3 by convention; as an H1 the content anchor cannot be identified.
+    A page with no heading_1 is blank rather than templated, so all of it is the region. A
+    top-level entry then lands at its end; one whose `under` or `after` names a block goes there."""
     for index, node in enumerate(nodes):
         if node.type == "heading_1":
             text = plain_text(node)
@@ -65,7 +67,7 @@ def content_region(nodes: list) -> list:
                     "the content anchor cannot be identified; fix the page template first"
                 )
             return list(nodes[index:])
-    return []
+    return list(nodes)
 
 
 def _span_text(span: dict) -> str:

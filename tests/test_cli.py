@@ -1338,6 +1338,7 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
         distribute=types.SimpleNamespace(
             backend="claude-p", model="m", refuse_pages=("Mine",), widen_tables=("tbl",))))
     monkeypatch.setattr(dest, "ensure_schema", lambda env: None)
+    monkeypatch.setattr(dest, "ensure_routing_schema", lambda env: None)
     monkeypatch.setattr(dest, "load_routes", lambda: "ROUTES")
     monkeypatch.setattr(dest, "load_vocab", lambda: "VOCAB")
     monkeypatch.setattr(dest, "setup_logging", lambda name: "log")
@@ -1452,8 +1453,9 @@ def test_distribute_reports_nothing_left(monkeypatch, tmp_path, capsys):
 
 
 def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
-    """ensure_schema must run before prepare — the distribute props/statuses it creates
-    (distribute_notes/distribute_version, Distributed/Misrouted) must exist first."""
+    """ensure_schema and ensure_routing_schema must run before prepare — the distribute
+    props/statuses ensure_routing_schema creates (distribute_notes/distribute_version,
+    Distributed/Misrouted) must exist first."""
     order = []
     monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
         tmp_dir=str(tmp_path), distribute_version="v3.0-distribute"))
@@ -1461,6 +1463,7 @@ def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
         distribute=types.SimpleNamespace(
             backend="claude-p", model="m", refuse_pages=(), widen_tables=())))
     monkeypatch.setattr(dest, "ensure_schema", lambda env: order.append("schema"))
+    monkeypatch.setattr(dest, "ensure_routing_schema", lambda env: order.append("routing schema"))
     monkeypatch.setattr(dest, "load_routes", lambda: "ROUTES")
     monkeypatch.setattr(dest, "load_vocab", lambda: "VOCAB")
     monkeypatch.setattr(dest, "setup_logging", lambda name: "log")
@@ -1470,7 +1473,73 @@ def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
     monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.prepare",
                         lambda env, **kw: order.append("prepare") or 0)
     isa.main(STAGE)
-    assert order == ["schema", "prepare"]
+    assert order == ["schema", "routing schema", "prepare"]
+
+
+def _stub_distribute_setup(monkeypatch, tmp_path, plan, writes):
+    from insta_save.destinations.knowledge_extract import notion as ke_notion
+
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
+        tmp_dir=str(tmp_path), notion_knowledge_database_id="kdb"))
+    monkeypatch.setattr(dest, "setup_logging", lambda name: "log")
+    monkeypatch.setattr(dest, "ensure_schema", lambda env: pytest.fail("schema write"))
+    monkeypatch.setattr(dest, "ensure_routing_schema", lambda env: pytest.fail("schema write"))
+    monkeypatch.setattr(ke_notion, "plan_setup", lambda env: plan)
+    monkeypatch.setattr(ke_notion, "setup", lambda env: writes.append(1) or {"relation": "R"})
+
+
+SETUP = ["run", "--stage", "distribute", "--setup"]
+_SETUP_PLAN = {"add_relation": True, "add_action": "create"}
+
+
+def test_distribute_setup_needs_no_target_and_writes_with_yes(monkeypatch, tmp_path, capsys):
+    writes = []
+    _stub_distribute_setup(monkeypatch, tmp_path, _SETUP_PLAN, writes)
+    isa.main(SETUP + ["--yes"])
+    assert writes == [1] and "Setup done" in capsys.readouterr().out
+
+
+def test_distribute_setup_non_interactive_without_yes_refuses(monkeypatch, tmp_path):
+    writes = []
+    _stub_distribute_setup(monkeypatch, tmp_path, _SETUP_PLAN, writes)
+    _tty(monkeypatch, False)
+    with pytest.raises(SystemExit, match="without confirmation"):
+        isa.main(SETUP)
+    assert writes == []
+
+
+def test_distribute_setup_cancel_writes_nothing(monkeypatch, tmp_path, capsys):
+    writes = []
+    _stub_distribute_setup(monkeypatch, tmp_path, _SETUP_PLAN, writes)
+    _tty(monkeypatch)
+    monkeypatch.setattr("insta_save.helpers.tui.confirm_action", _make_confirm(["cancel"]))
+    isa.main(SETUP)
+    assert writes == [] and "Cancelled" in capsys.readouterr().out
+
+
+def test_distribute_setup_with_a_complete_schema_asks_nothing(monkeypatch, tmp_path, capsys):
+    writes = []
+    complete = {"add_relation": False, "add_action": None}
+    _stub_distribute_setup(monkeypatch, tmp_path, complete, writes)
+    _tty(monkeypatch, False)
+    isa.main(SETUP)
+    assert writes == [] and "Nothing to set up" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag", ["--apply", "--rebuild", "--tables", "--target=Page A"])
+def test_distribute_setup_refuses_a_combined_flag(monkeypatch, tmp_path, flag):
+    writes = []
+    _stub_distribute_setup(monkeypatch, tmp_path, _SETUP_PLAN, writes)
+    with pytest.raises(SystemExit, match="--setup cannot be combined with"):
+        isa.main(SETUP + ["--yes", flag])
+    assert writes == []
+
+
+def test_distribute_setup_requires_the_topics_database(monkeypatch, tmp_path):
+    monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
+        notion_knowledge_database_id=None))
+    with pytest.raises(SystemExit, match="NOTION_TOPICS_DATABASE_ID"):
+        isa.main(SETUP)
 
 
 def test_distribute_prepare_runtime_error_becomes_system_exit(monkeypatch, tmp_path):

@@ -135,6 +135,14 @@ def test_content_region_starts_at_first_heading_1():
     assert [n.id for n in tree.content_region(nodes)] == ["h", "p"]
 
 
+def test_content_region_of_a_page_with_no_heading_1_is_the_whole_page():
+    nodes = build_tree(
+        [_block("paragraph", [_span("x")], bid="p"), _block("heading_2", [_span("y")], bid="h2")]
+    )
+    assert [n.id for n in tree.content_region(nodes)] == ["p", "h2"]
+    assert tree.content_region([]) == []
+
+
 def test_content_region_refuses_quick_access_h1():
     nodes = build_tree([_block("heading_1", [_span("🔗 Quick Access")])])
     with pytest.raises(RuntimeError, match="Quick Access"):

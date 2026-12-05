@@ -18,6 +18,7 @@ from insta_save.helpers import tui
 from insta_save.helpers.prompts import load_prompt
 from insta_save.helpers.observability import StageProgress, setup_logging
 from insta_save.routing.config import load_routes
+from insta_save.routing.notion import ensure_routing_schema
 
 
 def _distribute_label(source_id, title) -> str:
@@ -135,6 +136,7 @@ def _not_boundary_targets() -> frozenset[str]:
 def _build_route_key(env, collections_cfg) -> list[str]:
     """Build and freeze the route answer key from live Notion; returns the lines to print."""
     from insta_save.adapters.notion import query_by_status
+    from insta_save.destinations.shared import DEFAULT_KNOWLEDGE_RELATION, relation_property
     from insta_save.routing import evaluate as route_eval
     from insta_save.routing.notion import query_knowledge_boundaries
 
@@ -148,6 +150,9 @@ def _build_route_key(env, collections_cfg) -> list[str]:
         pages,
         load_routes(),
         collections_cfg,
+        knowledge_relation=relation_property(
+            env, env.notion_knowledge_database_id, DEFAULT_KNOWLEDGE_RELATION
+        ),
         not_boundary_targets=_not_boundary_targets(),
     )
     route_eval.write_answer_key(path, key)
@@ -267,6 +272,39 @@ def dispatch_route(args) -> None:
     return
 
 
+def _distribute_setup(args) -> None:
+    """`distribute --setup`: add the archive relation and the page action property Knowledge
+    Extract writes. It leaves the routing schema to the first plain run, so every write it makes
+    is one the user confirmed."""
+    from insta_save.destinations.knowledge_extract import notion as notion_knowledge
+
+    env = _guard(_load_env)
+    if not env.notion_knowledge_database_id:
+        raise SystemExit(
+            "isa run --stage distribute --setup: NOTION_TOPICS_DATABASE_ID is not set — point it "
+            "at the topic pages database (and share that database with the integration)"
+        )
+    print(f"Logging to {_rel(setup_logging('distribute'))}")
+    try:
+        plan = notion_knowledge.plan_setup(env)
+        print(f"Setup plan: {plan}")
+        if not any(plan.values()):
+            print("Nothing to set up — the schema is already in place.")
+            return
+        if not _confirmed(
+            args,
+            "isa run --stage distribute --setup",
+            "Change the archive and topic pages schemas as planned?",
+            "Apply the setup",
+            "add the archive relation and the page action property",
+        ):
+            print("Cancelled — nothing written.")
+            return
+        print(f"Setup done: {notion_knowledge.setup(env)}")
+    except RuntimeError as exc:
+        raise SystemExit(str(exc))
+
+
 def dispatch_distribute(args) -> None:
     from insta_save.backends import base
     from insta_save.helpers.observability import flush_logs
@@ -281,10 +319,28 @@ def dispatch_distribute(args) -> None:
         raise SystemExit(
             "isa run --stage distribute: --tables and --rebuild cannot be combined"
         )
+    if args.setup:
+        clashing = [
+            flag
+            for flag, given in (
+                ("--target", args.target),
+                ("--apply", args.apply),
+                ("--rebuild", args.rebuild),
+                ("--tables", args.tables),
+            )
+            if given
+        ]
+        if clashing:
+            raise SystemExit(
+                f"isa run --stage distribute: --setup cannot be combined with {', '.join(clashing)}"
+            )
+        _distribute_setup(args)
+        return
     if not args.target:
         raise SystemExit("isa run --stage distribute: --target '<page name>' is required")
     env = _guard(_load_env)
     ensure_schema(env)
+    ensure_routing_schema(env)
     run_cfg = _guard(_load_run)
     version = f"{run_cfg.distribute.model}/{env.distribute_version}"
     log_path = setup_logging("distribute")

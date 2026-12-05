@@ -12,10 +12,109 @@ from insta_save.destinations.shared import (
     DEFAULT_KNOWLEDGE_RELATION,
     _distribute_row,
     archive_relations,
+    relation_name,
     relation_property,
 )
 
 log = logging.getLogger(__name__)
+
+
+ACTION_PROPERTY = "stage+action"
+ACTION_INBOX = "inbox"
+
+
+def _require_topics_database(env: EnvConfig) -> None:
+    validate_notion(env)
+    if not env.notion_knowledge_database_id:
+        raise RuntimeError("Missing NOTION_TOPICS_DATABASE_ID — set it to the topic pages database")
+
+
+def plan_setup(env: EnvConfig) -> dict:
+    """What `setup` would add. Reads only.
+
+    `add_relation` is True when no archive property points at the topic pages database;
+    `add_action` is "create" when the topic pages have no `stage+action`, "add_inbox" when it
+    lacks the `inbox` option, else None.
+
+    The archive relation is created under `DEFAULT_KNOWLEDGE_RELATION`; if a property of that
+    name already exists and is not the relation to the topic pages database, the update below
+    would convert or repoint it and lose its values, so planning refuses instead."""
+    _require_topics_database(env)
+    client = Client(auth=env.notion_token)
+    topics_ds = _get_data_source_id(client, env.notion_knowledge_database_id)
+    archive = client.data_sources.retrieve(
+        data_source_id=_get_data_source_id(client, env.notion_database_id)
+    )["properties"]
+    topics = client.data_sources.retrieve(data_source_id=topics_ds)["properties"]
+    action = topics.get(ACTION_PROPERTY)
+    if action is None:
+        add_action = "create"
+    elif action.get("type") != "multi_select":
+        raise RuntimeError(
+            f"notion: the topic pages' {ACTION_PROPERTY!r} is a {action.get('type')} property, "
+            "not a multi-select — change it in Notion or rename it, then re-run"
+        )
+    elif ACTION_INBOX in [o["name"] for o in action["multi_select"]["options"]]:
+        add_action = None
+    else:
+        add_action = "add_inbox"
+    add_relation = relation_name(archive, topics_ds) is None
+    taken = archive.get(DEFAULT_KNOWLEDGE_RELATION)
+    if add_relation and taken is not None:
+        raise RuntimeError(
+            f"notion: the archive already has a {taken.get('type')} property named "
+            f"{DEFAULT_KNOWLEDGE_RELATION!r} that does not point at the topic pages database — "
+            "rename or remove it in Notion, then re-run"
+        )
+    return {
+        "add_relation": add_relation,
+        "add_action": add_action,
+    }
+
+
+def setup(env: EnvConfig) -> dict:
+    """Create what Knowledge Extract writes and the archive lacks, then report what is live.
+
+    Additive only (planning refuses rather than touch a clashing property); a complete schema
+    sends no write. Notion replaces a multi-select's whole
+    option set on update, so adding `inbox` resends the existing options unchanged."""
+    plan = plan_setup(env)
+    client = Client(auth=env.notion_token)
+    topics_ds = _get_data_source_id(client, env.notion_knowledge_database_id)
+    try:
+        if plan["add_relation"]:
+            client.data_sources.update(
+                data_source_id=_get_data_source_id(client, env.notion_database_id),
+                properties={
+                    DEFAULT_KNOWLEDGE_RELATION: {
+                        "relation": {
+                            "data_source_id": topics_ds,
+                            "type": "dual_property",
+                            "dual_property": {},
+                        }
+                    }
+                },
+            )
+        if plan["add_action"]:
+            existing = []
+            if plan["add_action"] == "add_inbox":
+                topics = client.data_sources.retrieve(data_source_id=topics_ds)["properties"]
+                existing = topics[ACTION_PROPERTY]["multi_select"]["options"]
+            client.data_sources.update(
+                data_source_id=topics_ds,
+                properties={
+                    ACTION_PROPERTY: {
+                        "multi_select": {"options": existing + [{"name": ACTION_INBOX}]}
+                    }
+                },
+            )
+    except _DISTRIBUTE_WRITE_ERRORS as e:
+        raise RuntimeError(f"notion: Knowledge Extract setup failed: {e}") from e
+
+    archive = client.data_sources.retrieve(
+        data_source_id=_get_data_source_id(client, env.notion_database_id)
+    )["properties"]
+    return {"relation": relation_name(archive, topics_ds), "action_property": ACTION_PROPERTY}
 
 
 def _relation(env: EnvConfig) -> str:

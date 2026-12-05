@@ -920,12 +920,25 @@ def _classified_region(env, target, page_id, urls) -> list:
     return region
 
 
+_NO_HEADING_REFUSAL = (
+    "distribute --rebuild did not run for the page {target!r}, and nothing was changed: no items "
+    "were reset and no blocks were touched.\n"
+    "Why: the page has no heading_1. ISA tells its own entries from your writing by looking "
+    "under the page's first heading_1. Without one it cannot tell which blocks are its own, so "
+    "a rebuild could delete your text.\n"
+    "What to do: either add a heading_1 above the content in Notion and run --rebuild again, "
+    "or leave the page alone. Normal distribute runs still add entries to this page."
+)
+
+
 def _plan_rebuild(env, target):
     page_id = get_knowledge_page(env, target)
     rows = query_items_on_page(env, target, page_id)
     urls = {r["ig_link"] for r in _page_items(rows, page_id) if r.get("ig_link")}
     urls |= _remembered_links(env, target)
     region = _classified_region(env, target, page_id, urls)
+    if not region or region[0].type != "heading_1":
+        raise RuntimeError(_NO_HEADING_REFUSAL.format(target=target))
     return page_id, rows, urls, region, _rebuild_plan(region, _link_keys(urls))
 
 
