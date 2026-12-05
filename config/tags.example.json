@@ -2,6 +2,7 @@
   "content_type": {
     "tool": "A specific app/site/repo to use.",
     "tutorial": "A step-by-step how-to.",
+    "inspo": "Something saved to try, make or copy.",
     "explainer": "Educational — how something works / a concept."
   },
   "groups": {

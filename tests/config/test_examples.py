@@ -6,6 +6,11 @@ load-tested. Copying it to `config/routes.json` raised
 `ValueError: too many values to unpack (expected 2)`.
 """
 
+import json
+import re
+from itertools import product
+from pathlib import Path
+
 import pytest
 
 from insta_save.config.collections import load_collections
@@ -50,7 +55,44 @@ def test_the_routes_template_routes_a_primary_topic_ahead_of_a_tag():
 
 def test_the_routes_template_has_one_rule_into_each_destination():
     targets = {target for _tag, target in load_routes("config/routes.example.json").by_tag}
-    assert {"Topic Page A", "Recipes", "Biz Research Log"} <= targets
+    assert {
+        "Tips & How-tos",
+        "Ideas & Inspiration",
+        "Tools & Resources",
+        "Recipes",
+        "Biz Research Log",
+    } <= targets
+
+
+def test_routes_example_routes_content_types_to_the_sample_topics():
+    by_tag = load_routes("config/routes.example.json").by_tag
+    assert ("tutorial", "Tips & How-tos") in by_tag
+    assert ("inspo", "Ideas & Inspiration") in by_tag
+    assert ("tool", "Tools & Resources") in by_tag
+
+
+def test_tags_example_has_inspo():
+    assert "inspo" in load_vocab("config/tags.example.json").content_types
+
+
+def test_recipes_example_cuisines_are_real():
+    raw = json.loads(Path("config/recipes.example.json").read_text())
+    assert raw["axes"]["Cuisine"] == ["Indian", "Italian", "Mexican", "East Asian"]
+    values = list(raw["axes"].values()) + [
+        v for axes in raw["tag_axes"].values() for v in axes.values()
+    ]
+    assert not [v for group in values for v in group if re.search(r"One|Two", v)]
+
+
+PARTS = ["run", "use", "config", "errors"]
+TIERS = ["archive", "knowledge", "meals", "research"]
+
+
+@pytest.mark.parametrize("part,tier", list(product(PARTS, TIERS)))
+def test_readme_marks_every_help_passage(part, tier):
+    text = Path("README.md").read_text()
+    assert text.count(f"<!-- help:{part}:{tier} -->") == 1
+    assert text.count("<!-- help:") == text.count("<!-- /help -->")
 
 
 def test_the_destination_examples_name_targets_the_routes_example_routes_to():

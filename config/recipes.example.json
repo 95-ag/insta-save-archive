@@ -5,7 +5,7 @@
     "FamilyTwo": "Second dish family. A family is optional; a one-off dish takes a bare title."
   },
   "axes": {
-    "Cuisine": ["CuisineOne", "CuisineTwo"],
+    "Cuisine": ["Indian", "Italian", "Mexican", "East Asian"],
     "Taste": ["Savory", "Sweet", "Spicy"],
     "Course": ["Starter", "Main", "Dessert"]
   },
@@ -13,6 +13,6 @@
   "link_column": "Video Link",
   "tag_axes": {
     "tag-a": { "Taste": ["Savory"] },
-    "tag-b": { "Cuisine": ["CuisineOne"], "Course": ["Main"] }
+    "tag-b": { "Cuisine": ["Indian"], "Course": ["Main"] }
   }
 }
