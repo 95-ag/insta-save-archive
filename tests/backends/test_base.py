@@ -93,7 +93,7 @@ def test_terminal_backend_error_is_exception():
 
 
 def test_is_terminal_error_flags_expired_oauth():
-    # 2026-09-08 incident: claude -p returned this in its error envelope. It must be TERMINAL
+    # claude -p returned this in its error envelope. It must be TERMINAL
     # (stop + re-auth), never retried-as-transient and mislabelled "malformed model output".
     assert is_terminal_error(RuntimeError(
         "claude -p error: Failed to authenticate. API Error: 401 OAuth access token has "
@@ -118,8 +118,8 @@ def test_parse_results_jsonl_parses_every_good_line():
 
 
 def test_parse_results_jsonl_keeps_good_lines_and_returns_bad_ones():
-    # the live failure mode: one unescaped quote in one summary. Under the array contract
-    # that one line killed all 15 items; here the other lines must survive.
+    # one unescaped quote in one summary: under an array contract that line loses the whole
+    # batch; here the other lines must survive.
     text = ('{"page_id": "p1", "summary": "fine"}\n'
             '{"page_id": "p2", "summary": "he said "no" here"}\n'
             '{"page_id": "p3", "summary": "also fine"}\n')

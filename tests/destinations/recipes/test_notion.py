@@ -92,7 +92,7 @@ def test_query_grocery_rows_keys_on_both_the_full_and_the_bare_name(monkeypatch)
 
 
 def test_grocery_keys_strips_a_buy_extra_qualifier():
-    """23 live rows are named `X + Extra` (the user's "buy extra" note). The bare name must
+    """A grocery row named `X + Extra` carries the user's "buy extra" note. The bare name must
     still be a lookup key, or `2 tsp salt` never matches `Spice - Salt + Extra`."""
     keys = recipe_notion.grocery_keys("Spice - Salt + Extra")
     assert "salt" in keys

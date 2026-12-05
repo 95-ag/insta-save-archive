@@ -1014,7 +1014,7 @@ def _run_vision_prepare(env, cfg, vocab_g):
 
 def test_prepare_warns_when_a_vision_item_s_slide_images_are_missing(monkeypatch, tmp_path, caplog):
     """Notion keeps the slide PATHS but tmp/slides is transient. After a cleanup the vision lane
-    silently degraded to caption+OCR — 59 items were tagged blind before anyone noticed."""
+    silently degraded to caption+OCR."""
     env, cfg, vocab_g = _vision_env(monkeypatch, tmp_path, ["/nope/slide1.jpg", "/nope/slide2.jpg"])
     with caplog.at_level("WARNING"):
         assert _run_vision_prepare(env, cfg, vocab_g) == 1  # still staged, never skipped
@@ -1044,7 +1044,7 @@ def _counting_prepare(returns, calls):
 
 def test_drain_confirms_a_drained_lane_with_a_second_prepare(tmp_path, monkeypatch):
     """`data_sources.query` lags writes by seconds, so one empty result is not proof the lane
-    is empty — it cost a Carousel a second vision run on 2026-10-01. Confirm before believing."""
+    is empty — it can cost a Carousel a second vision run. Confirm before believing."""
     calls = {"prepare": 0, "apply": 0}
     slept = []
     monkeypatch.setattr(enrich, "prepare", _counting_prepare([0, 0], calls))

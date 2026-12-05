@@ -102,7 +102,7 @@ def test_the_example_config_loads():
 
 
 def test_ingredient_aliases_load(tmp_path):
-    """Curated by the user: lime juice is what you get from a lime, and Sonamasoori/Ponni are
+    """Curated by the user: lime juice is what you get from a lime, and a house rice brand is
     the default rice. Neither is inferable, so neither is guessed."""
     cfg = load_recipes(
         _write(
@@ -124,7 +124,7 @@ def test_ingredient_aliases_default_to_empty(tmp_path):
 
 
 def test_ingredient_ignore_loads(tmp_path):
-    """`water` is 22 of 200 unmatched lines and will never be a grocery row — reporting it as
+    """`water` will never be a grocery row — reporting it as
     unmatched is pure noise, so it is excluded rather than aliased."""
     cfg = load_recipes(
         _write(

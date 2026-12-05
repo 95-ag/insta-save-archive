@@ -121,8 +121,8 @@ def test_fill_normalizes_identity_from_batch(tmp_path, monkeypatch):
 
 
 def test_sync_fill_parses_jsonl_and_reports_unparsed(tmp_path, monkeypatch):
-    """Review round 1, Fix 1: the api backend must read the v2.1 JSON-Lines contract like
-    claude_p.fill does, not the old JSON-array parser — a realistic reply with one bad
+    """The api backend must read the v2.1 JSON-Lines contract like
+    claude_p.fill does, not a JSON-array parser — a realistic reply with one bad
     line must not raise, must write the good items, and must report the unparsed count."""
     items = [{"page_id": f"p{n}", "source_id": f"s{n}", "caption": "c"} for n in (1, 2, 3, 4)]
     d = _enrich_dir(tmp_path, items)

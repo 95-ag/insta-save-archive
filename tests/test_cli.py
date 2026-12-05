@@ -1319,7 +1319,7 @@ def _default_rebuild_counts():
 
 def _make_confirm(values):
     """A scripted `tui.confirm_action` replacement — needs `*args, **kwargs` since
-    confirm_action is called positionally with (message, actions) (see lessons.md)."""
+    confirm_action is called positionally with (message, actions)."""
     it = iter(values)
     return lambda *a, **k: next(it)
 

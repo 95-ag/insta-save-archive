@@ -234,8 +234,8 @@ def test_the_prompt_forbids_inventing_a_family():
 
 
 def test_the_real_prompt_carries_every_placeholder_the_renderer_substitutes():
-    """A stand-in template in a test proves nothing about the shipped file. The first live run
-    returned "I don't see any post data" because prompts/recipe_v1.0.txt had no {items} slot."""
+    """A stand-in template in a test proves nothing about the shipped file. A shipped
+    prompt with no {items} slot makes the model answer "I don't see any post data"."""
     from pathlib import Path
 
     text = Path("prompts/recipe_v1.0.txt").read_text(encoding="utf-8")
@@ -245,8 +245,9 @@ def test_the_real_prompt_carries_every_placeholder_the_renderer_substitutes():
 
 def test_render_items_includes_the_enrich_summary_labelled_as_derived():
     """enrich distils a foreign-language post into English; dropping that threw away a real
-    method (a Tamil chicken fry whose transcript was unusable but whose summary carried the
-    quantities). It is passed ALONGSIDE the raw content, never instead of it."""
+    method (a post whose transcript is unusable but whose summary carries the
+    quantities). It is passed
+    ALONGSIDE the raw content, never instead of it."""
     out = recipes._render_items(
         [
             {
@@ -403,7 +404,7 @@ def test_shortcodes_on_file_collects_every_video_link_shortcode():
 
 
 def test_content_words_ignores_the_template_scaffolding():
-    """9 live rows hold 17 blocks of headings, dividers and empty paragraphs and no text at all;
+    """A row of headings, dividers and empty paragraphs holds no text at all;
     a word count that credited the headings would call them filled."""
     assert recipes.content_words(_shell_blocks()) == 0
     assert recipes.content_words(_shell_blocks() + [_para("350F for 50-60 minutes")]) == 4
@@ -411,8 +412,7 @@ def test_content_words_ignores_the_template_scaffolding():
 
 def test_content_words_counts_text_nested_inside_columns():
     """Live rows keep every ingredient and step inside column -> children, so a top-level-only
-    read reports 0 words for a fully written recipe. That misread blocked all 42 related items
-    on the first live run."""
+    read reports 0 words for a fully written recipe."""
     nested = [
         {
             "type": "column_list",
@@ -623,7 +623,7 @@ def test_fill_writes_proposals_and_rejections_separately(tmp_path, monkeypatch):
 
 def test_fill_keeps_the_raw_reply_when_a_chunk_leaves_items_unanswered(tmp_path, monkeypatch):
     """A chunk that silently omits items is undiagnosable without the reply text — the same gap
-    enrich closed with raw_reply.txt. Measured: 5 of 82 items got no line back."""
+    enrich closed with raw_reply.txt."""
     env = _staged(
         tmp_path,
         [{**_item("a"), "content": {"caption": "c"}}, {**_item("b"), "content": {"caption": "c"}}],
@@ -927,7 +927,7 @@ def test_a_multi_word_grocery_name_still_matches():
 
 
 def test_a_line_naming_several_groceries_links_all_of_them():
-    """Measured on live data: "tahini peanut marinade" names two stocked items and the
+    """A real post: "tahini peanut marinade" names two stocked items and the
     longest-wins rule linked only `peanut`, silently losing the tahini. One line is not one
     ingredient."""
     grocery = {"tahini": "g-tahini", "peanut": "g-peanut"}

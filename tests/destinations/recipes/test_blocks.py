@@ -66,7 +66,7 @@ def test_the_tips_heading_is_omitted_when_there_are_no_tips_at_all():
 
 def test_no_embed_is_emitted():
     """The old template embedded the source in column 2; the agreed new shape does not - the
-    URL lives in the Video Link property instead."""
+    URL lives in the row's link property instead."""
     out = recipe_blocks(ingredients=["a"], steps=["s"], tips={})
     kinds = {b["type"] for col in _cols(out) for b in col["column"]["children"]}
     assert "embed" not in kinds and "video" not in kinds
