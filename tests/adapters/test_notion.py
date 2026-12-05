@@ -33,7 +33,6 @@ def test_schema_property_additions_only_missing():
     existing = {"tags": {}, "title": {}}  # tags already present
     add = notion._schema_property_additions(existing)
     assert "tags" not in add
-    assert add["route_target"] == {"select": {}}
     assert add["extract_version"] == {"rich_text": {}}
     assert add["enrich_version"] == {"rich_text": {}}
 
@@ -42,13 +41,13 @@ def test_status_option_additions_appends_missing_keeping_existing():
     existing = ["Imported", "Queued", "Extracted", "Summarized", "Failed"]
     opts = notion._status_option_additions(existing)
     names = [o["name"] for o in opts]
-    assert "Tagged" in names and "Routed" in names
+    assert "Tagged" in names and "Routed" not in names
     # existing options preserved (Notion replaces the full option list on update)
     assert {"Imported", "Queued", "Extracted", "Summarized", "Failed"} <= set(names)
 
 
 def test_status_option_additions_noop_when_all_present():
-    existing = ["Imported", "Queued", "Extracted", "Tagged", "Routed", "Distributed", "Misrouted", "Failed"]
+    existing = ["Imported", "Queued", "Extracted", "Tagged", "Routed", "Failed"]
     assert notion._status_option_additions(existing) is None
 
 
@@ -224,7 +223,12 @@ def test_row_route_target_none_when_absent():
     assert notion._row(page)["route_target"] is None
 
 
-def test_requeue_for_retag_sets_extracted_and_clears_route(monkeypatch):
+@pytest.fixture(autouse=True)
+def _fresh_schema_cache():
+    notion._archive_has_property.cache_clear()
+
+
+def _requeue(monkeypatch, schema_properties):
     captured = {}
 
     class _Pages:
@@ -232,17 +236,34 @@ def test_requeue_for_retag_sets_extracted_and_clears_route(monkeypatch):
             captured["page_id"] = page_id
             captured["props"] = properties
 
+    class _DataSources:
+        def retrieve(self, data_source_id=None, **kw):
+            return {"properties": schema_properties}
+
     class _Client:
         def __init__(self, auth):
             self.pages = _Pages()
+            self.data_sources = _DataSources()
 
     monkeypatch.setattr(notion, "Client", _Client)
     monkeypatch.setattr(notion, "validate_notion", lambda env: None)
-    notion.requeue_for_retag(type("E", (), {"notion_token": "t"})(), "pg7")
+    monkeypatch.setattr(notion, "_get_data_source_id", lambda c, db: "ds")
+    env = type("E", (), {"notion_token": "t", "notion_database_id": "db"})()
+    notion.requeue_for_retag(env, "pg7")
+    return captured
+
+
+def test_requeue_for_retag_sets_extracted_and_clears_route(monkeypatch):
+    captured = _requeue(monkeypatch, {"route_target": {}})
     assert captured == {
         "page_id": "pg7",
         "props": {"status": {"select": {"name": "Extracted"}}, "route_target": {"select": None}},
     }
+
+
+def test_requeue_for_retag_leaves_route_target_alone_on_a_tier_one_archive(monkeypatch):
+    captured = _requeue(monkeypatch, {"tags": {}})
+    assert captured["props"] == {"status": {"select": {"name": "Extracted"}}}
 
 
 def test_get_item_status_reads_live_status(monkeypatch):
@@ -360,17 +381,14 @@ def test_schema_property_additions_includes_primary_topic():
     assert add["primary_topic"] == {"select": {}}
 
 
-def test_schema_additions_include_distribute_properties():
-    add = notion._schema_property_additions({"tags": {}})
-    assert add["distribute_notes"] == {"rich_text": {}}
-    assert add["distribute_version"] == {"rich_text": {}}
+def test_schema_additions_hold_tier_one_properties_only():
+    add = notion._schema_property_additions({})
+    assert set(add) == {"tags", "extract_version", "enrich_version", "primary_topic"}
 
 
-def test_status_additions_include_distributed_and_misrouted():
-    existing = ["Imported", "Queued", "Extracted", "Tagged", "Routed", "Failed"]
-    names = [o["name"] for o in notion._status_option_additions(existing)]
-    assert "Distributed" in names and "Misrouted" in names
-    assert set(existing) <= set(names)
+def test_status_additions_hold_tier_one_options_only():
+    names = [o["name"] for o in notion._status_option_additions(["Imported", "Weird"])]
+    assert names == ["Imported", "Weird", "Queued", "Extracted", "Tagged", "Failed"]
 
 
 def test_row_includes_primary_topic():
@@ -388,9 +406,6 @@ def test_row_primary_topic_none_when_absent():
 class _SchemaEnv:
     notion_token = "t"
     notion_database_id = "db"
-
-    def __init__(self, recipe_db=""):
-        self.notion_recipe_database_id = recipe_db
 
 
 def _schema_client(monkeypatch, *, properties, status_options, sent):
@@ -412,40 +427,25 @@ def _schema_client(monkeypatch, *, properties, status_options, sent):
     monkeypatch.setattr(notion, "Client", _Client)
 
 
-def test_recipe_relation_spec_is_a_dual_property_to_the_recipe_data_source():
-    spec = notion._recipe_relation_spec("ds-1")
-    assert spec["relation"]["data_source_id"] == "ds-1"
-    assert spec["relation"]["type"] == "dual_property"
-    assert spec["relation"]["dual_property"] == {}
-
-
-def test_ensure_schema_adds_the_recipes_relation_when_the_db_is_configured(monkeypatch):
-    """Adding a property to the code is not enough - it must be created on the live DB.
-    enrich shipped without this once and every batch failed (lessons.md)."""
+def test_ensure_schema_on_an_empty_archive_adds_no_routing_or_relation_properties(monkeypatch):
     sent = {}
     _schema_client(monkeypatch, properties={}, status_options=[], sent=sent)
-    notion.ensure_schema(_SchemaEnv(recipe_db="rdb"))
-    assert sent["properties"]["Recipes"]["relation"]["data_source_id"] == "ds-rdb"
+    notion.ensure_schema(_SchemaEnv())
+    added = sent["properties"]
+    assert set(added) == {"tags", "extract_version", "enrich_version", "primary_topic", "status"}
+    options = added["status"]["select"]["options"]
+    assert options == [{"name": n} for n in ("Imported", "Queued", "Extracted", "Tagged", "Failed")]
 
 
-def test_ensure_schema_skips_the_relation_when_no_recipe_db_is_set(monkeypatch):
+def test_ensure_schema_sends_nothing_when_the_schema_is_complete(monkeypatch):
     sent = {}
-    _schema_client(monkeypatch, properties={}, status_options=[], sent=sent)
-    notion.ensure_schema(_SchemaEnv(recipe_db=""))
-    assert "Recipes" not in sent["properties"]
-
-
-def test_ensure_schema_does_not_re_add_an_existing_relation(monkeypatch):
-    sent = {}
-    current = {k: {} for k in notion._V2_PROPERTIES}
-    current["Recipes"] = {"type": "relation", "relation": {}}
     _schema_client(
         monkeypatch,
-        properties=current,
+        properties={k: {} for k in notion._V2_PROPERTIES},
         status_options=list(notion._V2_STATUS_OPTIONS),
         sent=sent,
     )
-    notion.ensure_schema(_SchemaEnv(recipe_db="rdb"))
+    notion.ensure_schema(_SchemaEnv())
     assert sent == {}, "schema was already current; nothing should be sent"
 
 

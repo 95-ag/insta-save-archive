@@ -1,5 +1,5 @@
-"""Notion calls for the route stage: writing and clearing an item's route, and reading each
-Knowledge page's boundary."""
+"""Notion calls for the route stage: adding the routing schema, writing and clearing an item's
+route, and reading each Knowledge page's boundary."""
 
 import logging
 from dataclasses import dataclass
@@ -11,6 +11,37 @@ from insta_save.adapters.notion import _get_data_source_id, _page_title, _select
 from insta_save.config.env import EnvConfig, validate_notion
 
 log = logging.getLogger(__name__)
+
+
+_ROUTING_PROPERTIES = {
+    "route_target": {"select": {}},
+    "distribute_notes": {"rich_text": {}},
+    "distribute_version": {"rich_text": {}},
+}
+_ROUTING_STATUS_OPTIONS = ("Routed", "Distributed", "Misrouted")
+
+
+def ensure_routing_schema(env: EnvConfig) -> None:
+    """Idempotently add the properties and status options routing and the destinations write.
+    Additive only; a complete schema sends no write. Notion replaces the whole option set on
+    update, so the status update carries the existing options plus the missing ones."""
+    validate_notion(env)
+    client = Client(auth=env.notion_token)
+    ds_id = _get_data_source_id(client, env.notion_database_id)
+    props = client.data_sources.retrieve(data_source_id=ds_id).get("properties", {})
+
+    to_add = {name: spec for name, spec in _ROUTING_PROPERTIES.items() if name not in props}
+    existing = [o["name"] for o in props.get("status", {}).get("select", {}).get("options", [])]
+    missing = [name for name in _ROUTING_STATUS_OPTIONS if name not in existing]
+    if missing:
+        options = [{"name": n} for n in existing + missing]
+        to_add["status"] = {"select": {"options": options}}
+
+    if not to_add:
+        log.info("notion: routing schema already up to date")
+        return
+    client.data_sources.update(data_source_id=ds_id, properties=to_add)
+    log.info("notion: added routing schema elements: %s", sorted(to_add))
 
 
 def write_route(env: EnvConfig, page_id: str, route_target: str) -> None:

@@ -1,7 +1,15 @@
 import pytest
 
 import insta_save.routing.stage as route
+from insta_save.routing import notion as route_notion
 from insta_save.routing.config import Routes
+
+
+@pytest.fixture(autouse=True)
+def schema_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(route, "ensure_routing_schema", lambda env: calls.append(env))
+    return calls
 
 
 class _Cfg:
@@ -889,3 +897,79 @@ def test_a_corrupt_decisions_file_is_refused_with_the_one_line_message(monkeypat
     _no_writes(monkeypatch)
     with pytest.raises(RuntimeError, match="dry run"):
         _route(boundary_check=True)
+
+
+def test_route_stages_ensure_the_routing_schema_before_writing_but_not_on_a_dry_run(
+    monkeypatch, schema_calls
+):
+    monkeypatch.setattr(route, "run_priority_stage", lambda *a, **k: {})
+    monkeypatch.setattr(route, "_finish_replay", lambda *a, **k: None)
+    for stage in (route.run_route_stage, route.run_reroute_stage):
+        schema_calls.clear()
+        stage("env", Routes(), _Cfg(), None, dry_run=True)
+        assert schema_calls == []
+        stage("env", Routes(), _Cfg(), None)
+        assert schema_calls == ["env"]
+
+
+class _SchemaEnv:
+    notion_token = "t"
+    notion_database_id = "db"
+
+
+def _schema_client(monkeypatch, *, properties, status_options):
+    updates = []
+
+    class _DataSources:
+        def retrieve(self, data_source_id=None, **kw):
+            props = dict(properties)
+            props["status"] = {"select": {"options": [{"name": n} for n in status_options]}}
+            return {"properties": props}
+
+        def update(self, data_source_id=None, properties=None, **kw):
+            updates.append(properties)
+
+    class _Client:
+        def __init__(self, auth=None):
+            self.data_sources = _DataSources()
+
+    monkeypatch.setattr(route_notion, "validate_notion", lambda env: None)
+    monkeypatch.setattr(route_notion, "_get_data_source_id", lambda c, db: "ds")
+    monkeypatch.setattr(route_notion, "Client", _Client)
+    return updates
+
+
+_TIER_ONE_STATUSES = ["Imported", "Queued", "Extracted", "Tagged", "Failed"]
+
+
+def test_ensure_routing_schema_adds_properties_and_keeps_every_existing_status(monkeypatch):
+    updates = _schema_client(
+        monkeypatch, properties={"tags": {}}, status_options=_TIER_ONE_STATUSES
+    )
+    route_notion.ensure_routing_schema(_SchemaEnv())
+    assert len(updates) == 1
+    sent = updates[0]
+    assert {"route_target", "distribute_notes", "distribute_version"} <= set(sent)
+    assert "tags" not in sent
+    assert sent["status"]["select"]["options"] == [
+        {"name": n} for n in _TIER_ONE_STATUSES + ["Routed", "Distributed", "Misrouted"]
+    ]
+
+
+def test_ensure_routing_schema_completes_a_partial_status_set_with_the_full_list(monkeypatch):
+    present = _TIER_ONE_STATUSES + ["Routed", "Custom"]
+    complete_props = {"route_target": {}, "distribute_notes": {}, "distribute_version": {}}
+    updates = _schema_client(monkeypatch, properties=complete_props, status_options=present)
+    route_notion.ensure_routing_schema(_SchemaEnv())
+    assert list(updates[0]) == ["status"]
+    assert updates[0]["status"]["select"]["options"] == [
+        {"name": n} for n in present + ["Distributed", "Misrouted"]
+    ]
+
+
+def test_ensure_routing_schema_sends_no_write_on_a_complete_schema(monkeypatch):
+    complete_props = {"route_target": {}, "distribute_notes": {}, "distribute_version": {}}
+    statuses = _TIER_ONE_STATUSES + ["Routed", "Distributed", "Misrouted"]
+    updates = _schema_client(monkeypatch, properties=complete_props, status_options=statuses)
+    route_notion.ensure_routing_schema(_SchemaEnv())
+    assert updates == []

@@ -10,7 +10,12 @@ from pathlib import Path
 from insta_save.adapters.notion import get_item_status
 from insta_save.orchestrator.runner import run_priority_stage
 from insta_save.routing.boundary import Decision, check_boundaries
-from insta_save.routing.notion import query_knowledge_boundaries, write_route, write_unroute
+from insta_save.routing.notion import (
+    ensure_routing_schema,
+    query_knowledge_boundaries,
+    write_route,
+    write_unroute,
+)
 
 log = logging.getLogger(__name__)
 
@@ -224,6 +229,8 @@ def run_route_stage(
 
     dry_run: when True, no Notion writes are made and write_delay is forced to 0
     (there is nothing to throttle when nothing is written)."""
+    if not dry_run:
+        ensure_routing_schema(env)
     effective_delay = 0.0 if dry_run else write_delay
     decided: dict = {"primary": 0, "order": 0}
     decisions: dict = {}
@@ -413,6 +420,8 @@ def run_reroute_stage(
     versus decided by plain by_tag/collection/group order (review fix round 1).
 
     dry_run: no Notion writes; write_delay is forced to 0 (nothing to throttle)."""
+    if not dry_run:
+        ensure_routing_schema(env)
     effective_delay = 0.0 if dry_run else write_delay
     moves: dict = {}
     decided: dict = {"primary": 0, "order": 0}

@@ -6,6 +6,7 @@ to EnvConfig and extract_version. ensure_schema is additive + idempotent (never 
 import json
 import logging
 import os
+from functools import lru_cache
 
 from notion_client import Client
 from notion_client.errors import APIResponseError
@@ -16,17 +17,14 @@ from insta_save.helpers import observability
 
 log = logging.getLogger(__name__)
 
-# v2 schema additions (additive only — removals/migration are out of scope, see plan).
+# The archive's own schema (additive only — removals/migration are out of scope, see plan).
 _V2_PROPERTIES = {
     "tags": {"multi_select": {}},
-    "route_target": {"select": {}},
     "extract_version": {"rich_text": {}},
     "enrich_version": {"rich_text": {}},
-    "distribute_notes": {"rich_text": {}},
-    "distribute_version": {"rich_text": {}},
     "primary_topic": {"select": {}},
 }
-_V2_STATUS_OPTIONS = ("Tagged", "Routed", "Distributed", "Misrouted")
+_V2_STATUS_OPTIONS = ("Imported", "Queued", "Extracted", "Tagged", "Failed")
 
 OCR_MAX_CHARS = 12000  # enrich-read OCR safety cap: bounds pathological frame-OCR jitter
                        # (raw_extraction keeps the full OCR; D13). ~typical cleaned text is far below.
@@ -187,7 +185,7 @@ def _schema_property_additions(existing_props: dict) -> dict:
 
 
 def _status_option_additions(existing_option_names: list[str]):
-    """Return the FULL option list (existing + missing v2 statuses) or None if nothing to add.
+    """Return the FULL option list (existing + missing archive statuses) or None if nothing to add.
     Notion replaces the whole option set on update, so existing names must be preserved."""
     missing = [s for s in _V2_STATUS_OPTIONS if s not in existing_option_names]
     if not missing:
@@ -195,22 +193,10 @@ def _status_option_additions(existing_option_names: list[str]):
     return [{"name": n} for n in existing_option_names] + [{"name": n} for n in missing]
 
 
-def _recipe_relation_spec(data_source_id: str) -> dict:
-    """The `Recipes` relation, mirroring `Knowledge Base`. `dual_property: {}` asks Notion to
-    create the synced property on the recipe side and name it after this database; a name passed
-    here is ignored on create, so the resulting name is verified after the fact, not asserted."""
-    return {
-        "relation": {
-            "data_source_id": data_source_id,
-            "type": "dual_property",
-            "dual_property": {},
-        }
-    }
-
-
 # --- API surface -----------------------------------------------------------
 def ensure_schema(env: EnvConfig) -> None:
-    """Idempotently add v2 properties and status options. Additive only."""
+    """Idempotently add the archive's own properties and status options. Additive only; routing
+    and destination properties are added by routing.notion.ensure_routing_schema."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
     ds_id = _get_data_source_id(client, env.notion_database_id)
@@ -224,11 +210,6 @@ def ensure_schema(env: EnvConfig) -> None:
     new_status_opts = _status_option_additions(existing_status)
     if new_status_opts is not None:
         to_add = {**to_add, "status": {"select": {"options": new_status_opts}}}
-
-    # The relation's target comes from the environment, so it cannot live in _V2_PROPERTIES.
-    if env.notion_recipe_database_id and "Recipes" not in props:
-        recipe_ds = _get_data_source_id(client, env.notion_recipe_database_id)
-        to_add = {**to_add, "Recipes": _recipe_relation_spec(recipe_ds)}
 
     if not to_add:
         log.info("notion: schema already up to date")
@@ -441,15 +422,23 @@ def write_deterministic(env: EnvConfig, page_id: str, title: str, tags: list, ve
         raise RuntimeError(f"notion: failed to write deterministic for {page_id}: {e}") from e
 
 
+@lru_cache(maxsize=None)
+def _archive_has_property(token: str, database_id: str, name: str) -> bool:
+    """Cached per process: retag asks once per item and the schema does not change under it."""
+    client = Client(auth=token)
+    ds_id = _get_data_source_id(client, database_id)
+    return name in client.data_sources.retrieve(data_source_id=ds_id).get("properties", {})
+
+
 def requeue_for_retag(env: EnvConfig, page_id: str) -> None:
     """Send a Tagged/Routed item back to Extracted so enrich re-tags it. route_target is
-    cleared because route recomputes it from the new tags; a stale one would read as decided."""
+    cleared because route recomputes it from the new tags; a stale one would read as decided.
+    An archive that never ran routing has no route_target property, and writing it would fail."""
     validate_notion(env)
     client = Client(auth=env.notion_token)
-    props = {
-        "status": _select("Extracted"),
-        "route_target": {"select": None},
-    }
+    props = {"status": _select("Extracted")}
+    if _archive_has_property(env.notion_token, env.notion_database_id, "route_target"):
+        props["route_target"] = {"select": None}
     try:
         client.pages.update(page_id=page_id, properties=props)
         log.info("notion: requeued %s -> Extracted for re-tag", page_id)

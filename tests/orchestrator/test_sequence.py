@@ -825,6 +825,7 @@ def test_sequencer_route_step_never_runs_the_boundary_check(monkeypatch, tmp_pat
 
     monkeypatch.setattr(route_mod, "run_priority_stage", runner)
     monkeypatch.setattr(route_mod, "write_route", lambda *a: None)
+    monkeypatch.setattr(route_mod, "ensure_routing_schema", lambda env: None)
     monkeypatch.setattr(route_mod, "check_boundaries",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("check ran")))
     step = SimpleNamespace(action="route", group="Hustling")
