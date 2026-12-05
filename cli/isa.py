@@ -1,11 +1,16 @@
 """isa — the Insta-Save CLI: argument parsing and dispatch to the stages."""
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
 from datetime import datetime
 from pathlib import Path
+
+from dotenv import dotenv_values
+from notion_client import Client
+from notion_client.errors import NotionClientErrorBase
 
 from insta_save.config.env import load_env as _load_env
 from insta_save.config.run import load_run_config as _load_run
@@ -29,6 +34,14 @@ from insta_save.orchestrator.status_report import (
     retry_failed as _retry_failed,
 )
 from insta_save.orchestrator.config_gate import ensure_run_json, run_config_gate
+from insta_save.setup.files import copy_examples, fill_env_values
+from insta_save.setup.help import ensure_help, help_missing
+from insta_save.setup.workspace import (
+    ARCHIVE_SECTION,
+    apply_workspace,
+    parse_page_id,
+    plan_workspace,
+)
 
 STAGES = ["discover", "ingest", "select", "extract", "calibrate", "enrich", "deterministic",
           "route", "distribute", "recipe", "intel"]
@@ -72,6 +85,18 @@ def _print_status_table(rows: list[dict]) -> None:
         )
 
     Console().print(table)
+
+
+# The checkout `load_env` reads `.env` from; config/ and the README sit beside it.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+_SETUP_ENV_FIELDS = {
+    "NOTION_DATABASE_ID": "notion_database_id",
+    "NOTION_TOPICS_DATABASE_ID": "notion_knowledge_database_id",
+    "NOTION_RECIPE_DATABASE_ID": "notion_recipe_database_id",
+    "NOTION_GROCERY_DATABASE_ID": "notion_grocery_database_id",
+    "NOTION_RESEARCH_DATABASE_ID": "notion_intel_database_id",
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -136,6 +161,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Requeue all Failed items back to their inferred prior status.")
     bk = sub.add_parser("backup", help="Snapshot Notion to JSON.")
     bk.add_argument("--restore-check", action="store_true")
+    su = sub.add_parser("setup", help="Build the Notion workspace under one page you connected.")
+    su.add_argument("--page", default=None, help="Link or id of the Notion page to build under.")
+    su.add_argument(
+        "--with",
+        dest="with_names",
+        default=None,
+        help="Destinations to set up too: knowledge, meals, research, or all "
+        "(comma-separated). Without it, only the archive.",
+    )
+    su.add_argument("--yes", action="store_true", help="Skip the confirmation.")
     return p
 
 
@@ -612,6 +647,159 @@ def _print_plan(plan, dry_run: bool) -> None:
         print(f"\nNext: {na.group} — {na.detail}{label}")
 
 
+def _setup_names(raw: str | None, valid: tuple[str, ...]) -> list[str]:
+    parts = [part.strip() for part in (raw or "").split(",") if part.strip()]
+    if unknown := [part for part in parts if part not in (*valid, "all")]:
+        raise SystemExit(
+            f"isa setup --with: unknown {', '.join(unknown)} — use {', '.join(valid)} or all"
+        )
+    if "all" in parts:
+        return list(valid)
+    return [name for name in valid if name in parts]
+
+
+_SETUP_ERRORS = (RuntimeError, FileNotFoundError, ValueError, KeyError, NotionClientErrorBase)
+
+
+def _setup_parent(page: str | None, env_path: Path) -> tuple[str, bool]:
+    """The page to build under, and whether `.env` already stores it.
+
+    `--page` or the stored page; two different pages are refused."""
+    stored_raw = (dotenv_values(env_path).get("NOTION_PARENT_PAGE_ID") or "").strip()
+    try:
+        given = parse_page_id(page) if page else None
+    except ValueError as exc:
+        raise SystemExit(f"isa setup: --page: {exc}")
+    try:
+        stored = parse_page_id(stored_raw) if stored_raw else None
+    except ValueError as exc:
+        raise SystemExit(f"isa setup: NOTION_PARENT_PAGE_ID in .env: {exc}")
+    if given and stored and given != stored:
+        raise SystemExit(
+            f"isa setup: --page ({given}) is not the page stored as NOTION_PARENT_PAGE_ID "
+            f"({stored}). Use the stored page, or change that line in .env yourself"
+        )
+    if not (given or stored):
+        raise SystemExit('isa setup: pass --page "<link to your Notion page>"')
+    return given or stored, stored is not None
+
+
+_SETUP_CHECKS = {
+    "knowledge": "Knowledge Extract: add missing columns; sample topics and the guard file "
+    "only if the topics database has no pages",
+    "meals": "Meal Planning: add missing columns and the Recipes/Ingredients relations",
+    "research": "Biz Research Log: add missing columns, options and the archive relation",
+}
+
+
+def _print_setup_plan(plan, sections, copies, help_gaps, names, parent_stored) -> None:
+    print("Setup plan:")
+    env_keys = [] if parent_stored else ["NOTION_PARENT_PAGE_ID"]
+    env_keys += plan["databases"]
+    if env_keys:
+        print(f"  fill in .env (only empty lines): {', '.join(env_keys)}")
+    if plan["sections"]:
+        headings = {section.key: section.heading for section in sections}
+        print(f"  add sections: {', '.join(headings[key] for key in plan['sections'])}")
+    for section in sections:
+        titles = [spec.title for spec in section.databases if spec.env_key in plan["databases"]]
+        if titles:
+            print(f"  create databases under {section.heading}: {', '.join(titles)}")
+    if plan["intro"]:
+        print("  add the intro line and the ISA Help page")
+    elif help_gaps:
+        print("  add the missing passages to the ISA Help page")
+    if copies:
+        print(f"  copy example configs (never over a file you have): {', '.join(copies)}")
+    for name in names:
+        print(f"  check {_SETUP_CHECKS[name]}")
+
+
+def _print_setup_result(created, written, copied, help_result, summary, sections) -> None:
+    print("Setup done.")
+    titles = {spec.env_key: spec.title for section in sections for spec in section.databases}
+    for env_key in created:
+        print(f"  created database: {titles[env_key]}")
+    if help_result["created"]:
+        print("  created the ISA Help page")
+    for part, tiers in help_result["added"].items():
+        print(f"  added to ISA Help ({part}): {', '.join(tiers)}")
+    if written:
+        print(f"  wrote to .env: {', '.join(written)}")
+    if copied:
+        print(f"  copied config files: {', '.join(f'config/{name}.json' for name in copied)}")
+    for name, result in summary.items():
+        if result.get("schema"):
+            print(f"  {name}: columns and relations added")
+        if result.get("sample_topics"):
+            print(f"  {name}: sample topics created: {', '.join(result['sample_topics'])}")
+        if result.get("guard_file"):
+            print(f"  {name}: created the data/kb-user-blocks.json guard file")
+        if result.get("note"):
+            print(f"  {name}: {result['note']}")
+    print("Next:")
+    print("  1. isa discover            (find your Instagram collections)")
+    print("  2. isa run --mode first-time")
+    if summary:
+        print("  Then add topic rules for your own tags to config/routes.json after calibrate.")
+
+
+def _dispatch_setup(args) -> None:
+    """`isa setup`: build the Notion workspace under one connected page, then fill `.env`."""
+    from cli import destinations as tier_two
+
+    env_path = _REPO_ROOT / ".env"
+    config_dir = Path("config")
+    names = _setup_names(args.with_names, tier_two.WORKSPACE_NAMES)
+    env = _guard(_load_env)
+    if not env.notion_token:
+        raise SystemExit("isa setup: NOTION_TOKEN is empty — put your integration token in .env")
+    parent_id, parent_stored = _setup_parent(args.page, env_path)
+    sections = [ARCHIVE_SECTION, *tier_two.workspace_sections(names)]
+    examples = ["run", *tier_two.workspace_examples(names)]
+    copies = [name for name in examples if not (config_dir / f"{name}.json").exists()]
+    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    tiers = ["archive", *names]
+
+    client = Client(auth=env.notion_token)
+    try:
+        plan = plan_workspace(client, parent_id, sections, env_path)
+        help_gaps = help_missing(client, parent_id, readme, tiers)
+    except _SETUP_ERRORS as exc:
+        raise SystemExit(f"isa setup: {exc}")
+    if not (any(plan.values()) or copies or help_gaps or names or not parent_stored):
+        print("Nothing to set up — the workspace is already in place.")
+        return
+    _print_setup_plan(plan, sections, copies, help_gaps, names, parent_stored)
+    if not _confirmed(
+        args,
+        "isa setup",
+        "Build the workspace as planned?",
+        "Apply the setup",
+        "create what is missing; nothing existing is changed",
+    ):
+        print("Cancelled — nothing written.")
+        return
+
+    try:
+        written = fill_env_values(env_path, {"NOTION_PARENT_PAGE_ID": parent_id})
+        copied = copy_examples(config_dir, examples)
+        created = apply_workspace(client, parent_id, plan, sections, env_path)
+        written += list(created)
+        env = dataclasses.replace(
+            env, **{_SETUP_ENV_FIELDS[key]: value for key, value in created.items()}
+        )
+        ensure_schema(env)
+        summary = tier_two.finish_workspace(env, names, config_dir) if names else {}
+        help_result = ensure_help(client, parent_id, readme, tiers)
+    except _SETUP_ERRORS as exc:
+        raise SystemExit(
+            f"isa setup: {exc}\nWhat was already created is kept and its ids are in .env — "
+            "fix this and run isa setup again."
+        )
+    _print_setup_result(created, written, copied, help_result, summary, sections)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.command == "run":
@@ -621,6 +809,9 @@ def main(argv: list[str] | None = None) -> None:
             _dispatch_mode(args)
             return
         dispatch_run(args)
+        return
+    if args.command == "setup":
+        _dispatch_setup(args)
         return
     if args.command == "discover":
         env = _guard(_load_env)

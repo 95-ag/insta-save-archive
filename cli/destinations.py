@@ -6,19 +6,99 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
+from notion_client import Client
+
 from cli.isa import _confirmed, _guard, _rel
-from insta_save.adapters.notion import ensure_schema
+from insta_save.adapters.notion import _get_data_source_id, ensure_schema
 from insta_save.backends.base import TerminalBackendError
 from insta_save.config.collections import load_collections as _load_collections
 from insta_save.config.env import load_env as _load_env
 from insta_save.config.run import load_run_config as _load_run
 from insta_save.config.tags import load_vocab
+from insta_save.destinations.biz_research_log.config import load_intel_config
 from insta_save.destinations.recipes.config import load_recipes
+from insta_save.destinations.workspace import CONFIG_EXAMPLES, SAMPLE_TOPICS, TIER_TWO_SECTIONS
 from insta_save.helpers import tui
 from insta_save.helpers.prompts import load_prompt
 from insta_save.helpers.observability import StageProgress, setup_logging
 from insta_save.routing.config import load_routes
 from insta_save.routing.notion import ensure_routing_schema
+from insta_save.setup.files import ensure_guard_file
+from insta_save.setup.workspace import Section
+
+
+WORKSPACE_NAMES = tuple(TIER_TWO_SECTIONS)
+
+
+def _canonical(names: list[str]) -> list[str]:
+    if unknown := [name for name in names if name not in TIER_TWO_SECTIONS]:
+        raise ValueError(f"unknown destinations: {', '.join(unknown)}")
+    return [name for name in WORKSPACE_NAMES if name in names]
+
+
+def workspace_sections(names: list[str]) -> list[Section]:
+    """The tier 2 sections for `isa setup --with`, in the order they appear on the page."""
+    return [TIER_TWO_SECTIONS[name] for name in _canonical(names)]
+
+
+def workspace_examples(names: list[str]) -> list[str]:
+    """The example configs the named destinations need, each once."""
+    return list(
+        dict.fromkeys(example for name in _canonical(names) for example in CONFIG_EXAMPLES[name])
+    )
+
+
+def _topics_database_is_empty(env) -> bool:
+    """Samples and the guard file belong to a fresh topics database; a database with pages is
+    the user's, and an empty guard file would switch off the protection of their text."""
+    client = Client(auth=env.notion_token)
+    data_source = _get_data_source_id(client, env.notion_knowledge_database_id)
+    return not client.data_sources.query(data_source, page_size=1).get("results")
+
+
+def finish_workspace(env, names: list[str], config_dir: Path) -> dict:
+    """Bring each named destination's databases up to what its stage writes, and seed them.
+
+    Every step skips what is already in place, so a re-run changes nothing. Returns one summary
+    per name; a refusal from a setup (a clashing property, an unreadable database) propagates."""
+    from insta_save.destinations.biz_research_log import notion as notion_intel
+    from insta_save.destinations.knowledge_extract import notion as notion_knowledge
+    from insta_save.destinations.recipes import notion as notion_recipes
+
+    ordered = _canonical(names)
+    summary: dict[str, dict] = {}
+    if not ordered:
+        return summary
+    ensure_routing_schema(env)
+    for name in ordered:
+        if name == "knowledge":
+            plan = notion_knowledge.plan_setup(env)
+            schema = notion_knowledge.setup(env) if any(plan.values()) else None
+            summary[name] = {"schema": schema}
+            if _topics_database_is_empty(env):
+                summary[name]["guard_file"] = ensure_guard_file(Path(env.kb_user_blocks))
+                summary[name]["sample_topics"] = notion_knowledge.create_sample_topics(
+                    env, SAMPLE_TOPICS
+                )
+            else:
+                summary[name][
+                    "note"
+                ] = "topics database already has pages — no samples or guard file written"
+        elif name == "meals":
+            cfg = load_recipes(config_dir / "recipes.json")
+            plan = notion_recipes.plan_setup(env, cfg)
+            schema = notion_recipes.setup(env, cfg) if any(plan.values()) else None
+            summary[name] = {"schema": schema}
+        else:
+            cfg = load_intel_config(config_dir / "intel.json")
+            plan = notion_intel.plan_intel_schema(env, cfg)
+            schema = None
+            if any(plan.values()):
+                schema = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb", cfg)
+            summary[name] = {"schema": schema}
+            if not cfg.business:
+                summary[name]["note"] = "fill business in config/intel.json"
+    return summary
 
 
 def _distribute_label(source_id, title) -> str:
@@ -273,9 +353,9 @@ def dispatch_route(args) -> None:
 
 
 def _distribute_setup(args) -> None:
-    """`distribute --setup`: add the archive relation and the page action property Knowledge
-    Extract writes. It leaves the routing schema to the first plain run, so every write it makes
-    is one the user confirmed."""
+    """`distribute --setup`: add the archive relation, the page action property and the Boundary
+    columns Knowledge Extract uses. It leaves the routing schema to the first plain run, so every
+    write it makes is one the user confirmed."""
     from insta_save.destinations.knowledge_extract import notion as notion_knowledge
 
     env = _guard(_load_env)
@@ -296,7 +376,7 @@ def _distribute_setup(args) -> None:
             "isa run --stage distribute --setup",
             "Change the archive and topic pages schemas as planned?",
             "Apply the setup",
-            "add the archive relation and the page action property",
+            "add the archive relation, the page action property and the Boundary columns",
         ):
             print("Cancelled — nothing written.")
             return

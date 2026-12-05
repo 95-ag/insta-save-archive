@@ -2554,3 +2554,436 @@ def test_intel_apply_shows_the_preview_before_it_writes(monkeypatch, tmp_path, c
     args = ["run", "--stage", "intel", "--apply", "--yes"]
     isa.dispatch_run(isa.build_parser().parse_args(args))
     assert "Zorvex" in capsys.readouterr().out
+
+
+# --- isa setup -----------------------------------------------------------------------------
+
+_PAGE = "a" * 32
+_OTHER_PAGE = "b" * 32
+
+
+def _setup_world(monkeypatch, tmp_path, *, plan=None, help_gaps=None, token="tok", env_text=""):
+    """A fake checkout and every collaborator `isa setup` calls, recording the call order."""
+    import cli.isa as isa
+    from cli import destinations as tier_two
+    from insta_save.config.env import EnvConfig
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config").mkdir()
+    for name in ("run", "routes", "recipes", "intel"):
+        (tmp_path / "config" / f"{name}.example.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "README.md").write_text("readme text", encoding="utf-8")
+    (tmp_path / ".env").write_text(env_text, encoding="utf-8")
+    monkeypatch.setattr(isa, "_REPO_ROOT", tmp_path)
+
+    calls = []
+    env = EnvConfig(
+        notion_token=token,
+        notion_database_id="",
+        tmp_dir="tmp",
+        extract_version="v",
+        enrich_version="v",
+        notion_write_delay=0.0,
+        extract_delay_min=0.0,
+        extract_delay_max=0.0,
+        display_mode="none",
+        cookies_file="c.json",
+    )
+    monkeypatch.setattr(isa, "_load_env", lambda: env)
+    monkeypatch.setattr(isa, "Client", lambda auth: "client")
+    full = {"intro": True, "sections": ["archive"], "databases": ["NOTION_DATABASE_ID"]}
+    the_plan = full if plan is None else plan
+    monkeypatch.setattr(
+        isa, "plan_workspace", lambda c, p, s, e: calls.append(("plan", p)) or the_plan
+    )
+    gaps = {} if help_gaps is None else help_gaps
+    monkeypatch.setattr(isa, "help_missing", lambda c, p, r, t: gaps)
+    monkeypatch.setattr(
+        isa,
+        "fill_env_values",
+        lambda path, values: calls.append(("parent", values)) or list(values),
+    )
+    monkeypatch.setattr(
+        isa, "copy_examples", lambda cfg, names: calls.append(("copies", names)) or list(names)
+    )
+    monkeypatch.setattr(
+        isa,
+        "apply_workspace",
+        lambda c, p, pl, s, e: calls.append(("workspace", [x.key for x in s]))
+        or {"NOTION_DATABASE_ID": "d" * 32},
+    )
+    monkeypatch.setattr(
+        isa, "ensure_schema", lambda e: calls.append(("schema", e.notion_database_id))
+    )
+    monkeypatch.setattr(
+        tier_two,
+        "finish_workspace",
+        lambda e, names, cfg: calls.append(("finish", names)) or {n: {} for n in names},
+    )
+    monkeypatch.setattr(
+        isa,
+        "ensure_help",
+        lambda c, p, r, tiers: calls.append(("help", tiers)) or {"created": True, "added": {}},
+    )
+    return isa, calls
+
+
+def _setup(isa, *argv):
+    isa.main(["setup", *argv])
+
+
+def test_setup_is_listed_in_the_help(capsys):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "setup Build the Notion workspace under one page you connected." in out
+
+
+def test_setup_happy_path_runs_in_order(monkeypatch, tmp_path, capsys):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    _setup(isa, "--page", _PAGE, "--with", "research,knowledge", "--yes")
+    assert [c[0] for c in calls] == [
+        "plan",
+        "parent",
+        "copies",
+        "workspace",
+        "schema",
+        "finish",
+        "help",
+    ]
+    by_name = dict(calls)
+    assert by_name["parent"] == {"NOTION_PARENT_PAGE_ID": _PAGE}
+    assert by_name["copies"] == ["run", "routes", "intel"]
+    assert by_name["workspace"] == ["archive", "knowledge", "research"]
+    assert by_name["schema"] == "d" * 32
+    assert by_name["finish"] == ["knowledge", "research"]
+    assert by_name["help"] == ["archive", "knowledge", "research"]
+    out = capsys.readouterr().out
+    assert "isa discover" in out and "first-time" in out
+
+
+def test_setup_without_with_is_tier_one_only(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    _setup(isa, "--page", _PAGE, "--yes")
+    assert "finish" not in [c[0] for c in calls]
+    assert dict(calls)["copies"] == ["run"]
+    assert dict(calls)["help"] == ["archive"]
+
+
+def test_setup_with_all_takes_the_three(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    _setup(isa, "--page", _PAGE, "--with", "all", "--yes")
+    assert dict(calls)["finish"] == ["knowledge", "meals", "research"]
+
+
+def test_setup_uses_the_stored_page_when_none_is_given(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path, env_text=f"NOTION_PARENT_PAGE_ID={_PAGE}\n")
+    _setup(isa, "--yes")
+    assert ("plan", _PAGE) in calls
+
+
+def test_setup_refuses_a_page_that_differs_from_the_stored_one(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path, env_text=f"NOTION_PARENT_PAGE_ID={_PAGE}\n")
+    with pytest.raises(SystemExit) as exc:
+        _setup(isa, "--page", _OTHER_PAGE, "--yes")
+    assert _PAGE in str(exc.value) and _OTHER_PAGE in str(exc.value)
+    assert calls == []
+
+
+def test_setup_refuses_with_no_page_anywhere(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit, match="--page"):
+        _setup(isa, "--yes")
+    assert calls == []
+
+
+def test_setup_refuses_a_bad_page_link(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit, match="not a Notion page"):
+        _setup(isa, "--page", "nonsense", "--yes")
+    assert calls == []
+
+
+def test_setup_refuses_an_unknown_with_name(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit, match="knowledge, meals, research"):
+        _setup(isa, "--page", _PAGE, "--with", "knowledge,bogus", "--yes")
+    assert calls == []
+
+
+def test_setup_refuses_an_empty_token(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path, token="")
+    with pytest.raises(SystemExit, match=".env"):
+        _setup(isa, "--page", _PAGE, "--yes")
+    assert calls == []
+
+
+def test_setup_non_interactive_without_yes_writes_nothing(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+    with pytest.raises(SystemExit, match="non-interactive"):
+        _setup(isa, "--page", _PAGE)
+    assert [c[0] for c in calls] == ["plan"]
+
+
+def test_setup_cancel_writes_nothing(monkeypatch, tmp_path, capsys):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(isa.tui, "confirm_action", lambda *a, **k: "cancel")
+    _setup(isa, "--page", _PAGE)
+    assert [c[0] for c in calls] == ["plan"]
+    assert "Cancelled" in capsys.readouterr().out
+
+
+def test_setup_with_nothing_to_do_says_so_and_asks_nothing(monkeypatch, tmp_path, capsys):
+    empty = {"intro": False, "sections": [], "databases": []}
+    isa, calls = _setup_world(
+        monkeypatch, tmp_path, plan=empty, env_text=f"NOTION_PARENT_PAGE_ID={_PAGE}\n"
+    )
+    (tmp_path / "config" / "run.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: False))
+    _setup(isa, "--page", _PAGE)
+    assert [c[0] for c in calls] == ["plan"]
+    assert "Nothing to set up" in capsys.readouterr().out
+
+
+def test_setup_an_unstored_parent_page_is_work(monkeypatch, tmp_path):
+    empty = {"intro": False, "sections": [], "databases": []}
+    isa, calls = _setup_world(monkeypatch, tmp_path, plan=empty)
+    (tmp_path / "config" / "run.json").write_text("{}", encoding="utf-8")
+    _setup(isa, "--page", _PAGE, "--yes")
+    assert ("parent", {"NOTION_PARENT_PAGE_ID": _PAGE}) in calls
+
+
+def test_setup_names_a_malformed_stored_page_as_coming_from_env(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path, env_text="NOTION_PARENT_PAGE_ID=junk\n")
+    with pytest.raises(SystemExit, match="NOTION_PARENT_PAGE_ID in .env"):
+        _setup(isa, "--yes")
+    assert calls == []
+
+
+def test_setup_plan_lists_env_lines_and_checks(monkeypatch, tmp_path, capsys):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    monkeypatch.setattr(isa.sys, "stdin", types.SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(isa.tui, "confirm_action", lambda *a, **k: "cancel")
+    _setup(isa, "--page", _PAGE, "--with", "knowledge")
+    out = capsys.readouterr().out
+    assert "NOTION_PARENT_PAGE_ID" in out and "NOTION_DATABASE_ID" in out
+    assert "sample topics and the guard file" in out
+
+
+def test_setup_plan_time_failure_is_a_clean_exit(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+
+    def refuse(*args):
+        raise ValueError("bad readme passage")
+
+    monkeypatch.setattr(isa, "help_missing", refuse)
+    with pytest.raises(SystemExit, match="isa setup: bad readme passage"):
+        _setup(isa, "--page", _PAGE, "--yes")
+    assert "parent" not in [c[0] for c in calls]
+
+
+def test_setup_apply_time_failure_is_a_clean_exit(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+
+    def fail(*args):
+        raise FileNotFoundError("missing example config: run.example.json")
+
+    monkeypatch.setattr(isa, "copy_examples", fail)
+    with pytest.raises(SystemExit, match="isa setup: missing example config") as exc:
+        _setup(isa, "--page", _PAGE, "--yes")
+    assert "already created is kept" in str(exc.value)
+
+
+def _notion_error():
+    import httpx
+    from notion_client import APIResponseError
+
+    return APIResponseError("unauthorized", 401, "token refused", httpx.Headers(), "{}")
+
+
+def test_setup_plan_time_notion_errors_are_a_clean_exit(monkeypatch, tmp_path):
+    from notion_client.errors import RequestTimeoutError
+
+    for number, error in enumerate((_notion_error(), RequestTimeoutError())):
+        (tmp_path / str(number)).mkdir()
+        isa, calls = _setup_world(monkeypatch, tmp_path / str(number))
+
+        def refuse(*args, error=error):
+            raise error
+
+        monkeypatch.setattr(isa, "plan_workspace", refuse)
+        with pytest.raises(SystemExit, match="isa setup:") as exc:
+            _setup(isa, "--page", _PAGE, "--yes")
+        assert "already created" not in str(exc.value)
+
+
+def test_setup_apply_time_notion_errors_are_a_clean_exit(monkeypatch, tmp_path):
+    from notion_client.errors import RequestTimeoutError
+
+    for number, error in enumerate((_notion_error(), RequestTimeoutError())):
+        (tmp_path / str(number)).mkdir()
+        isa, calls = _setup_world(monkeypatch, tmp_path / str(number))
+
+        def refuse(*args, error=error):
+            raise error
+
+        monkeypatch.setattr(isa, "apply_workspace", refuse)
+        with pytest.raises(SystemExit, match="isa setup:") as exc:
+            _setup(isa, "--page", _PAGE, "--yes")
+        assert "already created is kept" in str(exc.value)
+
+
+def test_setup_puts_every_created_id_on_its_env_field(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    ids = {key: str(n) * 32 for n, key in enumerate(isa._SETUP_ENV_FIELDS)}
+    monkeypatch.setattr(isa, "apply_workspace", lambda c, p, pl, s, e: ids)
+    seen = {}
+    monkeypatch.setattr(isa, "ensure_schema", lambda e: seen.update(vars(e)))
+    _setup(isa, "--page", _PAGE, "--with", "all", "--yes")
+    assert {seen[field] for field in isa._SETUP_ENV_FIELDS.values()} == set(ids.values())
+    assert len(seen) > 5 and all(seen[f] for f in isa._SETUP_ENV_FIELDS.values())
+
+
+def test_setup_with_names_still_finishes_when_the_workspace_is_complete(monkeypatch, tmp_path):
+    empty = {"intro": False, "sections": [], "databases": []}
+    isa, calls = _setup_world(monkeypatch, tmp_path, plan=empty)
+    for name in ("run", "routes", "recipes"):
+        (tmp_path / "config" / f"{name}.json").write_text("{}", encoding="utf-8")
+    _setup(isa, "--page", _PAGE, "--with", "meals", "--yes")
+    assert ("finish", ["meals"]) in calls
+
+
+def test_setup_help_gaps_alone_are_work(monkeypatch, tmp_path, capsys):
+    empty = {"intro": False, "sections": [], "databases": []}
+    isa, calls = _setup_world(monkeypatch, tmp_path, plan=empty, help_gaps={"run": ["archive"]})
+    (tmp_path / "config" / "run.json").write_text("{}", encoding="utf-8")
+    _setup(isa, "--page", _PAGE, "--yes")
+    assert "help" in [c[0] for c in calls]
+
+
+# --- cli.destinations: the workspace entries -----------------------------------------------
+
+
+def test_workspace_sections_and_examples_use_the_canonical_order():
+    assert [s.key for s in dest.workspace_sections(["research", "knowledge"])] == [
+        "knowledge",
+        "research",
+    ]
+    assert dest.workspace_examples(["research", "meals"]) == ["routes", "recipes", "intel"]
+    assert dest.workspace_examples([]) == []
+    with pytest.raises(ValueError, match="bogus"):
+        dest.workspace_sections(["bogus"])
+
+
+def _finish_world(monkeypatch, tmp_path, plans, business="Acme", empty=True):
+    from insta_save.destinations.biz_research_log import notion as intel
+    from insta_save.destinations.knowledge_extract import notion as knowledge
+    from insta_save.destinations.recipes import notion as recipes
+
+    calls = []
+    monkeypatch.setattr(dest, "ensure_routing_schema", lambda e: calls.append("routing"))
+    monkeypatch.setattr(dest, "_topics_database_is_empty", lambda e: empty)
+    monkeypatch.setattr(dest, "load_recipes", lambda p: "RCFG")
+    monkeypatch.setattr(
+        dest, "load_intel_config", lambda p: types.SimpleNamespace(business=business)
+    )
+    monkeypatch.setattr(knowledge, "plan_setup", lambda e: plans["knowledge"])
+    monkeypatch.setattr(knowledge, "setup", lambda e: calls.append("ke-setup") or {"ok": 1})
+    monkeypatch.setattr(
+        knowledge, "create_sample_topics", lambda e, t: calls.append(("topics", t)) or ["x"]
+    )
+    monkeypatch.setattr(recipes, "plan_setup", lambda e, c: plans["meals"])
+    monkeypatch.setattr(recipes, "setup", lambda e, c: calls.append(("rc-setup", c)) or {"ok": 1})
+    monkeypatch.setattr(intel, "plan_intel_schema", lambda e, c: plans["research"])
+    monkeypatch.setattr(
+        intel,
+        "apply_intel_schema",
+        lambda e, p, d, c: calls.append(("intel-apply", str(d))) or {"ok": 1},
+    )
+    env = types.SimpleNamespace(
+        kb_user_blocks=str(tmp_path / "data" / "kb.json"), data_dir=str(tmp_path / "data")
+    )
+    return env, calls
+
+
+def test_finish_workspace_runs_each_name_after_one_routing_schema(monkeypatch, tmp_path):
+    plans = {"knowledge": {"a": True}, "meals": {"a": True}, "research": {"a": True}}
+    env, calls = _finish_world(monkeypatch, tmp_path, plans)
+    summary = dest.finish_workspace(env, ["research", "knowledge", "meals"], tmp_path)
+    assert calls[0] == "routing" and calls.count("routing") == 1
+    assert calls[1:] == [
+        "ke-setup",
+        ("topics", ("Tips & How-tos", "Ideas & Inspiration", "Tools & Resources")),
+        ("rc-setup", "RCFG"),
+        ("intel-apply", str(tmp_path / "data" / "idb")),
+    ]
+    assert (tmp_path / "data" / "kb.json").exists()
+    assert list(summary) == ["knowledge", "meals", "research"]
+    assert "note" not in summary["research"]
+
+
+def test_finish_workspace_skips_setups_with_nothing_to_do(monkeypatch, tmp_path):
+    plans = {"knowledge": {"a": None}, "meals": {"a": False}, "research": {"a": []}}
+    env, calls = _finish_world(monkeypatch, tmp_path, plans, business=None)
+    summary = dest.finish_workspace(env, ["knowledge", "meals", "research"], tmp_path)
+    assert calls == [
+        "routing",
+        ("topics", ("Tips & How-tos", "Ideas & Inspiration", "Tools & Resources")),
+    ]
+    assert summary["research"]["note"] == "fill business in config/intel.json"
+
+
+def test_finish_workspace_writes_the_guard_file_before_the_samples(monkeypatch, tmp_path):
+    from insta_save.destinations.knowledge_extract import notion as knowledge
+
+    plans = {"knowledge": {"a": None}, "meals": {}, "research": {}}
+    env, calls = _finish_world(monkeypatch, tmp_path, plans)
+
+    def fail(e, titles):
+        assert (tmp_path / "data" / "kb.json").exists()
+        raise RuntimeError("sample create failed")
+
+    monkeypatch.setattr(knowledge, "create_sample_topics", fail)
+    with pytest.raises(RuntimeError):
+        dest.finish_workspace(env, ["knowledge"], tmp_path)
+
+
+def test_finish_workspace_leaves_a_topics_database_with_pages_alone(monkeypatch, tmp_path):
+    plans = {"knowledge": {"a": True}, "meals": {}, "research": {}}
+    env, calls = _finish_world(monkeypatch, tmp_path, plans, empty=False)
+    summary = dest.finish_workspace(env, ["knowledge"], tmp_path)
+    assert calls == ["routing", "ke-setup"]
+    assert not (tmp_path / "data" / "kb.json").exists()
+    assert "no samples or guard file" in summary["knowledge"]["note"]
+
+
+def test_topics_database_is_empty_asks_for_one_page(monkeypatch):
+    seen = {}
+
+    class Fake:
+        def __init__(self, auth):
+            self.data_sources = self
+
+        def query(self, data_source, **kwargs):
+            seen.update(kwargs)
+            return {"results": seen.get("rows", [])}
+
+    monkeypatch.setattr(dest, "Client", Fake)
+    monkeypatch.setattr(dest, "_get_data_source_id", lambda c, d: "ds")
+    env = types.SimpleNamespace(notion_token="t", notion_knowledge_database_id="k")
+    assert dest._topics_database_is_empty(env) is True
+    assert seen["page_size"] == 1
+    seen["rows"] = [{"id": "p"}]
+    assert dest._topics_database_is_empty(env) is False
+
+
+def test_finish_workspace_only_touches_the_named_destinations(monkeypatch, tmp_path):
+    plans = {"knowledge": {"a": True}, "meals": {"a": True}, "research": {"a": True}}
+    env, calls = _finish_world(monkeypatch, tmp_path, plans)
+    dest.finish_workspace(env, ["meals"], tmp_path)
+    assert calls == ["routing", ("rc-setup", "RCFG")]
+    assert dest.finish_workspace(env, [], tmp_path) == {}
+    with pytest.raises(ValueError):
+        dest.finish_workspace(env, ["bogus"], tmp_path)
