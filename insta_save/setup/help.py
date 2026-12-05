@@ -294,8 +294,13 @@ def _insert_after(client, page_id: str, after: str, blocks: list[dict]) -> str:
     return after
 
 
-def ensure_help(client, parent_id: str, readme: str, tiers: list[str]) -> dict:
-    """Make the `ISA Help` page hold every requested tier's passages; never touch a block."""
+def ensure_help(
+    client, parent_id: str, readme: str, tiers: list[str], help_page_id: str | None = None
+) -> dict:
+    """Make the `ISA Help` page hold every requested tier's passages; never touch a block.
+
+    `help_page_id` is a page the caller just created: it is used as is, because listing the
+    parent right after a create can lag and miss it."""
     passages = help_passages(readme)
     converted = {}
     for part in HELP_PARTS:
@@ -305,9 +310,9 @@ def ensure_help(client, parent_id: str, readme: str, tiers: list[str]) -> dict:
             except ValueError as error:
                 raise ValueError(f"README help passage {part}:{tier}: {error}") from error
 
-    page_id = _find_page(client, parent_id)
-    created = page_id is None
-    if created:
+    page_id = help_page_id or _find_page(client, parent_id)
+    created = help_page_id is not None or page_id is None
+    if page_id is None:
         page = client.pages.create(
             parent={"page_id": parent_id},
             properties={"title": {"title": _rich_text(HELP_PAGE_TITLE)}},
@@ -321,8 +326,14 @@ def ensure_help(client, parent_id: str, readme: str, tiers: list[str]) -> dict:
         if HELP_HEADINGS[part] not in sections
     ]
     if absent_headings:
-        client.blocks.children.append(block_id=page_id, children=absent_headings)
-        sections = _sections(client, page_id)
+        response = client.blocks.children.append(block_id=page_id, children=absent_headings)
+        new_ids = [block["id"] for block in response["results"]]
+        if len(new_ids) == len(absent_headings):
+            for block, new_id in zip(absent_headings, new_ids):
+                heading = block["heading_1"]["rich_text"][0]["text"]["content"]
+                sections[heading] = {"last": new_id, "titles": set()}
+        else:
+            sections = _sections(client, page_id)
 
     added: dict[str, list[str]] = {}
     for part, absent in _missing_tiers(sections, tiers).items():

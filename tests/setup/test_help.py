@@ -290,3 +290,13 @@ def test_tiers_are_inserted_in_the_page_order_whatever_the_request_order():
 def test_help_missing_rejects_an_unknown_tier():
     with pytest.raises(ValueError, match="nope"):
         help_missing(FakeClient(), "parent", _fake_passages(), ["nope"])
+
+
+def test_ensure_help_uses_the_given_page_without_listing_the_parent():
+    client = FakeClient()
+    client.blocks_by_parent["made"] = []
+    result = ensure_help(client, "parent", _fake_passages(), ["archive"], help_page_id="made")
+    assert result["created"] is True
+    assert not any(call[0] == "create" for call in client.calls)
+    assert client.blocks_by_parent["made"]
+    assert client.blocks_by_parent["parent"] == []

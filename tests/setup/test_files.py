@@ -162,3 +162,12 @@ def test_copy_examples_missing_example_copies_nothing(tmp_path):
     with pytest.raises(FileNotFoundError, match="nope.example.json"):
         copy_examples(tmp_path, ["run", "nope"])
     assert not (tmp_path / "run.json").exists()
+
+
+def test_symlinked_env_is_written_through(tmp_path):
+    real = _write(tmp_path / "real.env", "A=1\n")
+    link = tmp_path / ".env"
+    link.symlink_to(real)
+    assert fill_env_values(link, {"KEY": "new"}) == ["KEY"]
+    assert link.is_symlink()
+    assert real.read_text() == "A=1\nKEY=new\n"

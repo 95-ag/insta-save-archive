@@ -715,7 +715,9 @@ def _print_setup_plan(plan, sections, copies, help_gaps, names, parent_stored) -
         print(f"  check {_SETUP_CHECKS[name]}")
 
 
-def _print_setup_result(created, written, copied, help_result, summary, sections) -> None:
+def _print_setup_result(
+    created, written, copied, help_result, summary, sections, guard_file
+) -> None:
     print("Setup done.")
     titles = {spec.env_key: spec.title for section in sections for spec in section.databases}
     for env_key in created:
@@ -734,7 +736,7 @@ def _print_setup_result(created, written, copied, help_result, summary, sections
         if result.get("sample_topics"):
             print(f"  {name}: sample topics created: {', '.join(result['sample_topics'])}")
         if result.get("guard_file"):
-            print(f"  {name}: created the data/kb-user-blocks.json guard file")
+            print(f"  {name}: created the guard file {guard_file}")
         if result.get("note"):
             print(f"  {name}: {result['note']}")
     print("Next:")
@@ -758,6 +760,11 @@ def _dispatch_setup(args) -> None:
     sections = [ARCHIVE_SECTION, *tier_two.workspace_sections(names)]
     examples = ["run", *tier_two.workspace_examples(names)]
     copies = [name for name in examples if not (config_dir / f"{name}.json").exists()]
+    if missing := [name for name in examples if not (config_dir / f"{name}.example.json").exists()]:
+        raise SystemExit(
+            "isa setup: run isa setup from the repo folder "
+            f"(config/{missing[0]}.example.json not found)"
+        )
     readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
     tiers = ["archive", *names]
 
@@ -784,20 +791,22 @@ def _dispatch_setup(args) -> None:
     try:
         written = fill_env_values(env_path, {"NOTION_PARENT_PAGE_ID": parent_id})
         copied = copy_examples(config_dir, examples)
-        created = apply_workspace(client, parent_id, plan, sections, env_path)
+        created, help_page_id = apply_workspace(client, parent_id, plan, sections, env_path)
         written += list(created)
         env = dataclasses.replace(
             env, **{_SETUP_ENV_FIELDS[key]: value for key, value in created.items()}
         )
         ensure_schema(env)
         summary = tier_two.finish_workspace(env, names, config_dir) if names else {}
-        help_result = ensure_help(client, parent_id, readme, tiers)
+        help_result = ensure_help(client, parent_id, readme, tiers, help_page_id)
     except _SETUP_ERRORS as exc:
         raise SystemExit(
             f"isa setup: {exc}\nWhat was already created is kept and its ids are in .env — "
             "fix this and run isa setup again."
         )
-    _print_setup_result(created, written, copied, help_result, summary, sections)
+    _print_setup_result(
+        created, written, copied, help_result, summary, sections, env.kb_user_blocks
+    )
 
 
 def main(argv: list[str] | None = None) -> None:

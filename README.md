@@ -162,7 +162,7 @@ thing every time.
 On your page it makes these sections, in this order:
 
 - **Archive (Tier 1)** — the `Insta Saves` database. One row per saved post.
-- **Knowledge Extract (Tier 2)** — a database of topic pages, with three sample topics: `Tips & How-tos`, `Ideas & Inspiration` and `Tools & Resources`.
+- **Knowledge Extract (Tier 2)** — a database of topic pages, with the `Boundary`, `Boundary owns` and `Boundary redirects` columns. When that database has no pages yet, setup adds three sample topics: `Tips & How-tos`, `Ideas & Inspiration` and `Tools & Resources`.
 - **Meal Planning (Tier 2)** — the `Recipes` and `Grocery` databases.
 - **Biz Research Log (Tier 2)** — a database with a row per brand or lesson.
 
@@ -178,7 +178,7 @@ It also tidies up your folder:
   Nothing is overwritten. The archive gets `run.json`. Knowledge Extract gets `routes.json`. Meals get
   `routes.json` and `recipes.json`. Research gets `routes.json` and `intel.json`.
 - **Guard file** — for Knowledge Extract it writes `{}` to `data/kb-user-blocks.json` (or the path in `KB_USER_BLOCKS`) when that file
-  is missing. A fresh page has none of your writing to protect.
+  is missing, and only when the topics database has no pages yet. A fresh database has none of your writing to protect.
 
 `collections.json` and `tags.json` are not copied. `isa discover` and calibration write them.
 
@@ -589,7 +589,7 @@ a Knowledge Extract page, of the recipe database, or of the research database:
 ```
 
 The first three `by_tag` rules send the content types to the three sample topics that `isa setup`
-makes. That way a save reaches a topic with no edits. The last two send recipes and brand research to
+makes in an empty topics database. That way a save reaches a topic with no edits. The last two send recipes and brand research to
 their own databases. A `by_primary_topic`, `by_collection` and `by_group` rule is an example: rename
 the names to your own, or delete them.
 
@@ -693,7 +693,7 @@ its target topic page and sets a two-way relation back to the archive item. It i
 every apply goes through a review. A page holds your own writing as well as ISA's, so distribute only
 ever **adds after** your blocks and removes only what it wrote itself.
 
-**Notion setup.** `isa setup --with knowledge` makes all of this for you: the database, the three sample topic pages, the relation, `stage+action`, and the guard file. If you made your own, create a database whose rows are your topic pages (one page per route target, titled
+**Notion setup.** `isa setup --with knowledge` makes all of this for you: the database, the relation, `stage+action`, and, when the topics database has no pages yet, the three sample topic pages and the guard file. If you made your own, create a database whose rows are your topic pages (one page per route target, titled
 exactly as the target is named in `routes.json`), share it, set `NOTION_TOPICS_DATABASE_ID`, then run
 `isa run --stage distribute --setup`. Setup creates:
 - the two-way relation from the archive to the pages (named `Knowledge Extract`), when no archive

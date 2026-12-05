@@ -16,7 +16,7 @@ INTRO_TEXT = (
     "The sections below hold the databases it fills; the Help page says how to run it."
 )
 
-_NOTION_HOSTS = {"notion.so", "www.notion.so", "notion.site"}
+_NOTION_HOSTS = {"notion.so", "www.notion.so", "notion.com", "www.notion.com", "notion.site"}
 _BARE_ID = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _PATH_ID = re.compile(r"(?:^|[-/])([0-9a-fA-F]{32})$")
 
@@ -95,9 +95,13 @@ def _raise_if_token_refused(error: APIResponseError) -> None:
         raise RuntimeError("Notion refused the token; check NOTION_TOKEN in .env") from error
 
 
+def _in_trash(response: dict) -> bool:
+    return bool(response.get("in_trash") or response.get("archived"))
+
+
 def _check_readable(client, env_key: str, database_id: str) -> None:
     try:
-        client.databases.retrieve(database_id=database_id)
+        database = client.databases.retrieve(database_id=database_id)
     except APIResponseError as error:
         _raise_if_token_refused(error)
         if not _is_not_found(error):
@@ -106,12 +110,17 @@ def _check_readable(client, env_key: str, database_id: str) -> None:
             f"{env_key} is set but Notion cannot read that database; "
             "check it is shared with the integration"
         ) from error
+    if _in_trash(database):
+        raise RuntimeError(
+            f"{env_key} is set but that database is in the Notion trash — restore it, "
+            "or empty the line in .env"
+        )
 
 
 def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Path) -> dict:
     """What is missing under the parent: the intro, section headings, and databases without an id."""
     try:
-        client.pages.retrieve(page_id=parent_id)
+        parent = client.pages.retrieve(page_id=parent_id)
     except APIResponseError as error:
         _raise_if_token_refused(error)
         if not _is_not_found(error):
@@ -120,6 +129,10 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
             "Notion cannot read that page; connect the integration to this page "
             "(page menu, Connections) and run setup again"
         ) from error
+    if _in_trash(parent):
+        raise RuntimeError(
+            "that Notion page is in the trash — restore the page or pass another --page"
+        )
 
     blocks = _children(client, parent_id)
     has_help = any(
@@ -138,28 +151,37 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
                 databases.append(spec.env_key)
     return {
         "intro": not has_help,
-        "sections": [s.key for s in sections if s.heading not in headings],
+        "sections": [
+            section.key
+            for section in sections
+            if section.heading not in headings
+            and any(spec.env_key in databases for spec in section.databases)
+        ],
         "databases": databases,
     }
 
 
 def apply_workspace(
     client, parent_id: str, plan: dict, sections: list[Section], env_path: Path
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str | None]:
     """Create what the plan lists, writing each database id to `.env` right after its create.
+
+    Returns the new database ids by env key, and the Help page's id when this call made it.
 
     A crash between the intro append and the Help page create repeats the intro on the next run.
     A database planned under an already-present heading lands at the page bottom: the API cannot
     position it.
     """
+    help_page_id = None
     if plan["intro"]:
         client.blocks.children.append(
             block_id=parent_id, children=[_block("paragraph", INTRO_TEXT)]
         )
-        client.pages.create(
+        help_page = client.pages.create(
             parent={"page_id": parent_id},
             properties={"title": {"title": _rich_text(HELP_PAGE_TITLE)}},
         )
+        help_page_id = help_page["id"]
 
     created: dict[str, str] = {}
     for section in sections:
@@ -183,4 +205,4 @@ def apply_workspace(
             database_id = database["id"].replace("-", "")
             fill_env_values(env_path, {spec.env_key: database_id})
             created[spec.env_key] = database_id
-    return created
+    return created, help_page_id

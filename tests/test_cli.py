@@ -2610,7 +2610,7 @@ def _setup_world(monkeypatch, tmp_path, *, plan=None, help_gaps=None, token="tok
         isa,
         "apply_workspace",
         lambda c, p, pl, s, e: calls.append(("workspace", [x.key for x in s]))
-        or {"NOTION_DATABASE_ID": "d" * 32},
+        or ({"NOTION_DATABASE_ID": "d" * 32}, None),
     )
     monkeypatch.setattr(
         isa, "ensure_schema", lambda e: calls.append(("schema", e.notion_database_id))
@@ -2623,7 +2623,8 @@ def _setup_world(monkeypatch, tmp_path, *, plan=None, help_gaps=None, token="tok
     monkeypatch.setattr(
         isa,
         "ensure_help",
-        lambda c, p, r, tiers: calls.append(("help", tiers)) or {"created": True, "added": {}},
+        lambda c, p, r, tiers, page_id=None: calls.append(("help", tiers))
+        or {"created": True, "added": {}},
     )
     return isa, calls
 
@@ -2796,6 +2797,38 @@ def test_setup_apply_time_failure_is_a_clean_exit(monkeypatch, tmp_path):
     assert "already created is kept" in str(exc.value)
 
 
+def test_setup_missing_example_stops_before_the_prompt_and_writes_nothing(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    (tmp_path / "config" / "run.example.json").unlink()
+    with pytest.raises(SystemExit, match="run isa setup from the repo folder.*run.example.json"):
+        _setup(isa, "--page", _PAGE)
+    assert calls == []
+
+
+def test_setup_passes_the_new_help_page_id_and_prints_the_guard_path(
+    monkeypatch, tmp_path, capsys
+):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    seen = {}
+    monkeypatch.setattr(isa, "apply_workspace", lambda c, p, pl, s, e: ({}, "help-id"))
+    monkeypatch.setattr(
+        isa,
+        "ensure_help",
+        lambda c, p, r, t, page_id=None: seen.update(page_id=page_id)
+        or {"created": True, "added": {}},
+    )
+    from cli import destinations as tier_two
+
+    monkeypatch.setattr(
+        tier_two,
+        "finish_workspace",
+        lambda e, names, cfg: {"knowledge": {"guard_file": True}},
+    )
+    _setup(isa, "--page", _PAGE, "--with", "knowledge", "--yes")
+    assert seen["page_id"] == "help-id"
+    assert "created the guard file data/kb-user-blocks.json" in capsys.readouterr().out
+
+
 def _notion_error():
     import httpx
     from notion_client import APIResponseError
@@ -2838,7 +2871,7 @@ def test_setup_apply_time_notion_errors_are_a_clean_exit(monkeypatch, tmp_path):
 def test_setup_puts_every_created_id_on_its_env_field(monkeypatch, tmp_path):
     isa, calls = _setup_world(monkeypatch, tmp_path)
     ids = {key: str(n) * 32 for n, key in enumerate(isa._SETUP_ENV_FIELDS)}
-    monkeypatch.setattr(isa, "apply_workspace", lambda c, p, pl, s, e: ids)
+    monkeypatch.setattr(isa, "apply_workspace", lambda c, p, pl, s, e: (ids, None))
     seen = {}
     monkeypatch.setattr(isa, "ensure_schema", lambda e: seen.update(vars(e)))
     _setup(isa, "--page", _PAGE, "--with", "all", "--yes")

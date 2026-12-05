@@ -37,12 +37,13 @@ class _Namespace:
 
 
 class FakeClient:
-    def __init__(self, blocks=None, fail_on_create=None, unreadable=None):
+    def __init__(self, blocks=None, fail_on_create=None, unreadable=None, trashed=()):
         self.calls = []
         self.blocks_on_page = blocks or []
         self.fail_on_create = fail_on_create
         self.unreadable = dict(unreadable or {})
         self.parent_code = None
+        self.trashed = set(trashed)
         self.created = 0
         self.paragraphs = []
         self.blocks = _Namespace(
@@ -54,7 +55,7 @@ class FakeClient:
     def _retrieve(self, page_id):
         if self.parent_code:
             raise _NotFound(self.parent_code)
-        return {"id": page_id}
+        return {"id": page_id, "in_trash": page_id in self.trashed}
 
     def _list(self, **kwargs):
         return {"results": self.blocks_on_page, "has_more": False}
@@ -87,7 +88,7 @@ class FakeClient:
     def _db_retrieve(self, database_id):
         if database_id in self.unreadable:
             raise _NotFound(self.unreadable[database_id])
-        return {"id": database_id}
+        return {"id": database_id, "in_trash": database_id in self.trashed}
 
 
 def _h1(text):
@@ -137,7 +138,8 @@ def test_fresh_parent_builds_in_order_and_records_ids(tmp_path):
         "sections": ["archive", "knowledge"],
         "databases": ["NOTION_DATABASE_ID", "NOTION_TOPICS_DATABASE_ID"],
     }
-    created = apply_workspace(client, PAGE, plan, SECTIONS, env)
+    created, help_page_id = apply_workspace(client, PAGE, plan, SECTIONS, env)
+    assert help_page_id == "page-id"
     kinds = [call[0] if call[0] != "append" else call[1] for call in client.calls]
     assert kinds == [
         ["paragraph"],
@@ -201,7 +203,8 @@ def test_crash_then_rerun_creates_only_what_is_missing(tmp_path):
         "databases": ["NOTION_TOPICS_DATABASE_ID"],
     }
     before = client.created
-    created = apply_workspace(client, PAGE, replan, SECTIONS, env)
+    created, help_page_id = apply_workspace(client, PAGE, replan, SECTIONS, env)
+    assert help_page_id is None
     assert list(created) == ["NOTION_TOPICS_DATABASE_ID"]
     assert client.created == before + 1
 
@@ -246,3 +249,51 @@ def test_help_page_present_means_no_intro(tmp_path):
     client = FakeClient(blocks=[{"type": "child_page", "child_page": {"title": HELP_PAGE_TITLE}}])
     plan = plan_workspace(client, PAGE, [ARCHIVE_SECTION], tmp_path / ".env")
     assert plan["intro"] is False
+
+
+def test_trashed_database_is_refused_naming_the_key(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(f"NOTION_DATABASE_ID={PAGE}\n")
+    client = FakeClient(trashed={PAGE})
+    with pytest.raises(RuntimeError, match="NOTION_DATABASE_ID.*in the Notion trash.*restore it"):
+        plan_workspace(client, "f" * 32, SECTIONS, env)
+
+
+def test_archived_flag_counts_as_trash(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(f"NOTION_DATABASE_ID={PAGE}\n")
+    client = FakeClient()
+    client._db_retrieve = lambda database_id: {"id": database_id, "archived": True}
+    client.databases.retrieve = client._db_retrieve
+    with pytest.raises(RuntimeError, match="in the Notion trash"):
+        plan_workspace(client, "f" * 32, SECTIONS, env)
+
+
+def test_trashed_parent_is_refused(tmp_path):
+    client = FakeClient(trashed={PAGE})
+    with pytest.raises(RuntimeError, match="in the trash.*pass another --page"):
+        plan_workspace(client, PAGE, SECTIONS, tmp_path / ".env")
+
+
+def test_heading_is_planned_only_when_one_of_its_databases_is_created(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(f"NOTION_TOPICS_DATABASE_ID={PAGE}\n")
+    client = FakeClient()
+    plan = plan_workspace(client, "f" * 32, SECTIONS, env)
+    assert plan["sections"] == ["archive"]
+    apply_workspace(client, "f" * 32, plan, SECTIONS, env)
+    headings = [c for c in client.calls if c[0] == "append" and "heading_1" in c[1]]
+    assert len(headings) == 1
+
+
+def test_missing_database_under_present_heading_adds_no_second_heading(tmp_path):
+    env = tmp_path / ".env"
+    client = FakeClient(blocks=[_h1("Archive"), _h1("Knowledge Extract")])
+    plan = plan_workspace(client, PAGE, SECTIONS, env)
+    assert plan["sections"] == []
+    assert plan["databases"] == ["NOTION_DATABASE_ID", "NOTION_TOPICS_DATABASE_ID"]
+
+
+@pytest.mark.parametrize("host", ["notion.com", "www.notion.com"])
+def test_parse_page_id_accepts_notion_com(host):
+    assert parse_page_id(f"https://{host}/Setup-{PAGE}") == PAGE
