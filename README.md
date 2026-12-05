@@ -172,12 +172,12 @@ and a sub-page called `ISA Help`, which holds the how-to text for the tiers you 
 
 It also tidies up your folder:
 
-- **`.env`** — it writes each database id into `.env`, but only on a line that is empty. A value
+- **`.env`** — it writes each database id into `.env`, but only on a line that is missing or empty. A value
   already there is never changed. Every other line stays as it was.
 - **`config/`** — it copies each template to its real name, but only when that file does not exist yet.
   Nothing is overwritten. The archive gets `run.json`. Knowledge Extract gets `routes.json`. Meals get
   `routes.json` and `recipes.json`. Research gets `routes.json` and `intel.json`.
-- **Guard file** — for Knowledge Extract it writes `{}` to `data/kb-user-blocks.json` when that file
+- **Guard file** — for Knowledge Extract it writes `{}` to `data/kb-user-blocks.json` (or the path in `KB_USER_BLOCKS`) when that file
   is missing. A fresh page has none of your writing to protect.
 
 `collections.json` and `tags.json` are not copied. `isa discover` and calibration write them.
@@ -259,7 +259,7 @@ Template: `run.example.json`.
 }
 ```
 
-- **`enrich.backend`** — which AI runs enrichment: `claude-p`, `api`, `local`, `cowork` or `claude-code` (see [Backends](#backends)).
+- **`enrich.backend`** — which AI runs enrichment: `claude-p`, `api`, `local`, `cowork` or `claude-code` (see Backends in the README).
 - **`enrich.model`, `enrich.effort`** — for `api`, effort sets the thinking budget. For `local`, it sets the model size. For session backends, it is advice only.
 - **`extract.transcript.model`** — the speech model: `base`, `small` or `distil-large-v3`.
 - **`extract.transcript.vad`** — a filter that skips non-speech. Leave it on.
@@ -267,7 +267,7 @@ Template: `run.example.json`.
 - **`batch.max_image_tokens`** — the most image tokens in one vision batch (about 1600 per slide). The text lane uses `max_char_budget` instead.
 - **`guardrails`** — hard caps. A run stops before passing them. Set `max_spend_usd` if you use the `api` backend.
 
-The `route`, `distribute`, `recipe` and `intel` blocks belong to Tier 2 — see [Tier 2 setup and config](#tier-2-setup-and-config).
+The `route`, `distribute`, `recipe` and `intel` blocks belong to Tier 2 — see Tier 2 setup and config in the README.
 
 ### `collections.json` — groups, grouping and extract
 
@@ -305,7 +305,7 @@ Private, never committed. The list of tags the AI may use, each with a one-line 
 
 Enrichment also picks one **primary topic** per post: what the post is mainly about. It must be one
 of the post's own topics. If the AI's answer is not valid, the primary topic is left empty, not
-guessed. It helps [routing](#routing) decide a post whose tags point at more than one page.
+guessed. It helps routing decide a post whose tags point at more than one page.
 <!-- /help -->
 
 ## Running
@@ -463,7 +463,7 @@ Common errors and what to do about them.
 
 | Symptom | Fix |
 |---|---|
-| `isa setup` stops and names an id in `.env` | that database cannot be read. Check it is shared with the integration (••• → Connections), or empty the line to let setup make a new one |
+| `isa setup` stops and names an id in `.env` | that database cannot be read. First check it is shared with the integration (••• → Connections). Emptying the line makes setup create a new, empty database instead |
 | `isa setup` says the page cannot be read | connect the integration to the page you gave `--page` |
 | `isa setup` refuses a different `--page` | a page is already stored as `NOTION_PARENT_PAGE_ID`. Use that one, or change the line yourself |
 | `Ollama not reachable` | `sudo systemctl start ollama` (or `ollama serve`); the startup check looks at `localhost:11434` (the Ollama client itself reads `OLLAMA_HOST`) |
@@ -700,7 +700,9 @@ exactly as the target is named in `routes.json`), share it, set `NOTION_TOPICS_D
   property already points at that database;
 - the `stage+action` multi-select on the topic pages database, with an `inbox` option, when it is
   missing (an existing `stage+action` without `inbox` gets the option). An apply that placed at least
-  one item adds `inbox` to the page's `stage+action`.
+  one item adds `inbox` to the page's `stage+action`;
+- `Boundary`, `Boundary owns` and `Boundary redirects` rich-text columns on the topic pages database,
+  when missing, empty for you to fill (an existing column of any type is left alone).
 
 It refuses when `stage+action` exists as another type, or when the archive already has a different
 property named `Knowledge Extract`.
@@ -805,7 +807,7 @@ and clears the page's staging directory. After it, run the stage and `--apply` t
 #### Knowledge Extract config
 
 - **`config/routes.json`** — says which tag goes to which topic page. A target is a page title in your
-  Knowledge Extract database. Add a rule for each of your own tags. See [Routing](#routing).
+  Knowledge Extract database. Add a rule for each of your own tags. See Routing in the README.
 - **`config/run.json`, `distribute`** — `model`, `refuse_pages` (pages of your own writing that nothing
   is filed into) and `widen_tables` (your tables a table pass may add columns to).
 - **`data/kb-user-blocks.json`** — the guard file. `{}` is right for a fresh workspace.
@@ -821,8 +823,8 @@ post (`🔗`, or `🎬 Watch:` for a reel) and a few labelled points such as `Wh
 - **Jump from a post.** On a row in `Insta Saves`, the `Knowledge Extract` column links to the page that holds it.
 - **Write your own.** Add anything you like to a page. ISA only adds after your blocks, and it never
   rewrites or removes them.
-- **Pick the right page.** Give a page the `Boundary` columns (what it owns, what it redirects) and
-  the boundary check can place saves by them.
+- **Pick the right page.** Setup adds the `Boundary` columns (empty). Fill in what a page owns and
+  what it redirects, and the boundary check can place saves by them.
 <!-- /help -->
 
 <!-- help:errors:knowledge -->
@@ -838,8 +840,8 @@ post (`🔗`, or `🎬 Watch:` for a reel) and a few labelled points such as `Wh
 | `--setup` stops on a property | a property of that name has another type. Rename or remove it |
 <!-- /help -->
 
-**Advanced — the boundary check.** Give pages `Boundary`, `Boundary owns` and `Boundary redirects`
-text properties describing what each page is for, and `isa run --stage route --boundary-check` asks a
+**Advanced — the boundary check.** Setup adds `Boundary`, `Boundary owns` and `Boundary redirects`
+text columns to the topic pages. Fill them in to describe what each page is for, and `isa run --stage route --boundary-check` asks a
 model whether the page the tags picked really owns each item. See
 [Boundary check](#boundary-check-optional-a-flag).
 
@@ -857,7 +859,7 @@ Like `distribute`, it is attended only.
 relations and the starting options from `recipes.json`. To use databases you already have:
 
 1. Create a database named `Recipes`. Its title column must be `Name`. Share it with your integration.
-2. Create a database named `Groceries`. Its title column must be `Name`. Share it too. The stage matches
+2. Create a database named `Grocery`. Its title column must be `Name`. Share it too. The stage matches
    each ingredient line against it, and `--apply` stops with an error without it.
 3. Set `NOTION_RECIPE_DATABASE_ID` and `NOTION_GROCERY_DATABASE_ID`.
 4. Copy `config/recipes.example.json` to `config/recipes.json` and edit it (see

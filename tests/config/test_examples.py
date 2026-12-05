@@ -92,7 +92,20 @@ TIERS = ["archive", "knowledge", "meals", "research"]
 def test_readme_marks_every_help_passage(part, tier):
     text = Path("README.md").read_text()
     assert text.count(f"<!-- help:{part}:{tier} -->") == 1
-    assert text.count("<!-- help:") == text.count("<!-- /help -->")
+
+
+def test_readme_help_markers_open_and_close_in_strict_alternation():
+    text = Path("README.md").read_text()
+    markers = re.findall(r"<!-- (help:\w+:\w+|/help) -->", text)
+    assert len(markers) == 2 * len(PARTS) * len(TIERS)
+    for opened, closed in zip(markers[::2], markers[1::2]):
+        assert opened.startswith("help:") and closed == "/help"
+
+
+def test_readme_help_passages_hold_no_anchor_links():
+    text = Path("README.md").read_text()
+    for body in re.findall(r"<!-- help:\w+:\w+ -->(.*?)<!-- /help -->", text, re.S):
+        assert "](#" not in body
 
 
 def test_the_destination_examples_name_targets_the_routes_example_routes_to():
