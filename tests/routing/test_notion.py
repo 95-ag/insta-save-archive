@@ -87,3 +87,44 @@ def test_query_knowledge_boundaries_reads_all_three_properties_across_pages(monk
     assert cursors == [None, "c1"]
     assert pages[0] == route_notion.PageBoundary("p1", "Page A", "test", "owns", "to B")
     assert pages[1] == route_notion.PageBoundary("p2", "Page B", None, None, None)
+
+
+def _routing_schema_client(monkeypatch, properties):
+    updates = []
+
+    class _DataSources:
+        def retrieve(self, data_source_id=None, **kw):
+            return {"properties": dict(properties)}
+
+        def update(self, data_source_id=None, properties=None, **kw):
+            updates.append(properties)
+
+    class _Client:
+        def __init__(self, auth=None):
+            self.data_sources = _DataSources()
+
+    monkeypatch.setattr(route_notion, "validate_notion", lambda env: None)
+    monkeypatch.setattr(route_notion, "_get_data_source_id", lambda c, db: "ds")
+    monkeypatch.setattr(route_notion, "Client", _Client)
+    return updates
+
+
+_ENV = type("E", (), {"notion_token": "t", "notion_database_id": "db"})()
+
+
+def test_every_routing_column_ensure_creates_carries_a_description(monkeypatch):
+    updates = _routing_schema_client(monkeypatch, {})
+    route_notion.ensure_routing_schema(_ENV)
+    created = {name: spec for name, spec in updates[0].items() if name != "status"}
+    assert set(created) == set(route_notion._ROUTING_PROPERTIES)
+    for name, spec in updates[0].items():
+        assert 0 < len(spec["description"]) <= 280, name
+
+
+def test_a_status_option_update_on_an_existing_status_column_sends_no_description(monkeypatch):
+    present = {n: {} for n in route_notion._ROUTING_PROPERTIES}
+    present["status"] = {"select": {"options": [{"name": "Imported"}]}}
+    updates = _routing_schema_client(monkeypatch, present)
+    route_notion.ensure_routing_schema(_ENV)
+    assert list(updates[0]) == ["status"]
+    assert "description" not in updates[0]["status"]

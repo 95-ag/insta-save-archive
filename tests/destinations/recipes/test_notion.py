@@ -290,17 +290,44 @@ def test_setup_on_an_empty_database_creates_columns_and_both_relations(monkeypat
     client = _setup_client(monkeypatch)
     recipe_notion.setup(_SetupEnv(), _Cfg())
     recipes_update = dict(client.updates)["ds-recipes"]
-    assert recipes_update["Mood"] == {
-        "multi_select": {"options": [{"name": "Calm"}, {"name": "Loud"}]}
+    assert recipes_update["Mood"]["multi_select"] == {
+        "options": [{"name": "Calm"}, {"name": "Loud"}]
     }
-    assert recipes_update["Effort"] == {
-        "select": {"options": [{"name": "Quick"}, {"name": "Slow"}]}
+    assert recipes_update["Effort"]["select"] == {
+        "options": [{"name": "Quick"}, {"name": "Slow"}]
     }
-    assert recipes_update["Source"] == {"url": {}}
+    assert recipes_update["Source"]["url"] == {}
     assert recipes_update["Ingredients"]["relation"]["data_source_id"] == "ds-grocery"
     archive_update = dict(client.updates)["ds-archive"]
     assert archive_update["Recipes"]["relation"]["data_source_id"] == "ds-recipes"
     assert archive_update["Recipes"]["relation"]["type"] == "dual_property"
+    for update in (recipes_update, archive_update):
+        for name, spec in update.items():
+            assert 0 < len(spec["description"]) <= 280, name
+    assert recipes_update["Effort"]["description"] == recipe_notion.RECIPE_DESCRIPTIONS["Effort"]
+    assert "Mood" in recipes_update["Mood"]["description"]
+
+
+def test_describe_recipe_column_falls_back_to_a_text_built_from_the_name():
+    assert recipe_notion.describe_recipe_column("Effort") == (
+        recipe_notion.RECIPE_DESCRIPTIONS["Effort"]
+    )
+    text = recipe_notion.describe_recipe_column("Spice level")
+    assert "Spice level" in text and 0 < len(text) <= 280
+    assert all(0 < len(t) <= 280 for t in recipe_notion.RECIPE_DESCRIPTIONS.values())
+
+
+def test_adding_options_to_an_existing_column_sends_no_description(monkeypatch):
+    recipes = _complete_recipes()
+    recipes["Mood"] = _multi("Calm")
+    client = _setup_client(
+        monkeypatch,
+        recipes=recipes,
+        archive={"title": {"type": "title"}, "Recipes": _relation("ds-recipes")},
+    )
+    recipe_notion.setup(_SetupEnv(), _Cfg())
+    [(_, update)] = client.updates
+    assert list(update) == ["Mood"] and "description" not in update["Mood"]
 
 
 def test_setup_creates_no_ingredients_relation_without_a_grocery_database(monkeypatch):
@@ -321,7 +348,7 @@ def test_a_null_axis_is_created_with_no_options(monkeypatch):
         effort = None
 
     recipe_notion.setup(_SetupEnv(), _Live())
-    assert dict(client.updates)["ds-recipes"]["Mood"] == {"multi_select": {"options": []}}
+    assert dict(client.updates)["ds-recipes"]["Mood"]["multi_select"] == {"options": []}
     assert "Effort" not in dict(client.updates)["ds-recipes"]
 
 

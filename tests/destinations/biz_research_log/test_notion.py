@@ -443,6 +443,18 @@ def test_generic_setup_on_an_empty_log_adds_every_column_option_and_the_relation
     assert live["Saved because"]["multi_select"]["options"] == []
     assert live["Instagram URL"]["url"] == {}
     assert "Biz Research Log" in client.ds["ds-db"]["properties"]
+    sent = {n: spec for c in client.calls if c[0] == "update" for n, spec in c[2].items()}
+    assert set(sent) == set(plan["add_columns"]) | {"Biz Research Log"}
+    for name, spec in sent.items():
+        assert 0 < len(spec["description"]) <= 280, name
+
+
+def test_describe_intel_column_falls_back_to_a_text_built_from_the_name():
+    assert notion_intel.describe_intel_column("Kind") == notion_intel.INTEL_DESCRIPTIONS["Kind"]
+    text = notion_intel.describe_intel_column("Margin")
+    assert "Margin" in text and 0 < len(text) <= 280
+    assert all(0 < len(t) <= 280 for t in notion_intel.INTEL_DESCRIPTIONS.values())
+    assert set(GENERIC_COLUMN_TYPES) - {"Name"} <= set(notion_intel.INTEL_DESCRIPTIONS)
 
 
 def test_a_complete_generic_schema_has_nothing_to_add_and_sends_no_write(monkeypatch, tmp_path):

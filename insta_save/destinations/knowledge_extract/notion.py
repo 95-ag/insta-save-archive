@@ -21,6 +21,30 @@ log = logging.getLogger(__name__)
 
 ACTION_PROPERTY = "stage+action"
 ACTION_INBOX = "inbox"
+BOUNDARY_PROPERTIES = ("Boundary", "Boundary owns", "Boundary redirects")
+
+TOPIC_DESCRIPTIONS = {
+    "Knowledge Extract": (
+        "The topic page a save was filed into. Written by the file-into-topic step once the "
+        "entry is on the page; edit it by hand only to move a save."
+    ),
+    ACTION_PROPERTY: (
+        "Marks a topic page for the file-into-topic step; `inbox` means new saves are waiting "
+        "to be filed. Set by hand."
+    ),
+    "Boundary": (
+        "One sentence on what this topic page is for. Fill it by hand; the boundary check "
+        "reads it when it re-judges where saves belong."
+    ),
+    "Boundary owns": (
+        "What belongs on this page, in plain words. Fill it by hand; the boundary check reads "
+        "it when it re-judges where saves belong."
+    ),
+    "Boundary redirects": (
+        "What looks like it belongs here but goes to another page, and which page. Fill it by "
+        "hand; the boundary check reads it."
+    ),
+}
 
 
 def _require_topics_database(env: EnvConfig) -> None:
@@ -34,7 +58,8 @@ def plan_setup(env: EnvConfig) -> dict:
 
     `add_relation` is True when no archive property points at the topic pages database;
     `add_action` is "create" when the topic pages have no `stage+action`, "add_inbox" when it
-    lacks the `inbox` option, else None.
+    lacks the `inbox` option, else None; `add_boundary` lists the Boundary columns the topic
+    pages lack (one that exists, of any type, is the user's and is left alone).
 
     The archive relation is created under `DEFAULT_KNOWLEDGE_RELATION`; if a property of that
     name already exists and is not the relation to the topic pages database, the update below
@@ -69,6 +94,7 @@ def plan_setup(env: EnvConfig) -> dict:
     return {
         "add_relation": add_relation,
         "add_action": add_action,
+        "add_boundary": [name for name in BOUNDARY_PROPERTIES if name not in topics],
     }
 
 
@@ -91,21 +117,33 @@ def setup(env: EnvConfig) -> dict:
                             "data_source_id": topics_ds,
                             "type": "dual_property",
                             "dual_property": {},
-                        }
+                        },
+                        "description": TOPIC_DESCRIPTIONS[DEFAULT_KNOWLEDGE_RELATION],
                     }
                 },
             )
         if plan["add_action"]:
-            existing = []
+            existing, action = [], {}
             if plan["add_action"] == "add_inbox":
                 topics = client.data_sources.retrieve(data_source_id=topics_ds)["properties"]
                 existing = topics[ACTION_PROPERTY]["multi_select"]["options"]
+            else:
+                action = {"description": TOPIC_DESCRIPTIONS[ACTION_PROPERTY]}
             client.data_sources.update(
                 data_source_id=topics_ds,
                 properties={
                     ACTION_PROPERTY: {
-                        "multi_select": {"options": existing + [{"name": ACTION_INBOX}]}
+                        "multi_select": {"options": existing + [{"name": ACTION_INBOX}]},
+                        **action,
                     }
+                },
+            )
+        if plan["add_boundary"]:
+            client.data_sources.update(
+                data_source_id=topics_ds,
+                properties={
+                    name: {"rich_text": {}, "description": TOPIC_DESCRIPTIONS[name]}
+                    for name in plan["add_boundary"]
                 },
             )
     except _DISTRIBUTE_WRITE_ERRORS as e:

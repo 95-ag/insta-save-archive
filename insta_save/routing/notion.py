@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from notion_client import Client
 from notion_client.errors import APIResponseError
 
-from insta_save.adapters.notion import _get_data_source_id, _page_title, _select
+from insta_save.adapters.notion import (
+    _V2_DESCRIPTIONS,
+    _get_data_source_id,
+    _page_title,
+    _select,
+)
 from insta_save.config.env import EnvConfig, validate_notion
 
 log = logging.getLogger(__name__)
@@ -20,6 +25,20 @@ _ROUTING_PROPERTIES = {
 }
 _ROUTING_STATUS_OPTIONS = ("Routed", "Distributed", "Misrouted")
 
+_ROUTING_DESCRIPTIONS = {
+    "route_target": (
+        "The topic page this save goes to. Written by the route step from your routes file; "
+        "edit it by hand to send one save elsewhere."
+    ),
+    "distribute_notes": (
+        "Notes the file-into-topic step leaves about how it placed the save. Written by ISA; "
+        "do not edit."
+    ),
+    "distribute_version": (
+        "Which prompt version filed this save into its topic page. Written by ISA; do not edit."
+    ),
+}
+
 
 def ensure_routing_schema(env: EnvConfig) -> None:
     """Idempotently add the properties and status options routing and the destinations write.
@@ -30,12 +49,18 @@ def ensure_routing_schema(env: EnvConfig) -> None:
     ds_id = _get_data_source_id(client, env.notion_database_id)
     props = client.data_sources.retrieve(data_source_id=ds_id).get("properties", {})
 
-    to_add = {name: spec for name, spec in _ROUTING_PROPERTIES.items() if name not in props}
+    to_add = {
+        name: {**spec, "description": _ROUTING_DESCRIPTIONS[name]}
+        for name, spec in _ROUTING_PROPERTIES.items()
+        if name not in props
+    }
     existing = [o["name"] for o in props.get("status", {}).get("select", {}).get("options", [])]
     missing = [name for name in _ROUTING_STATUS_OPTIONS if name not in existing]
     if missing:
         options = [{"name": n} for n in existing + missing]
         to_add["status"] = {"select": {"options": options}}
+        if "status" not in props:
+            to_add["status"]["description"] = _V2_DESCRIPTIONS["status"]
 
     if not to_add:
         log.info("notion: routing schema already up to date")

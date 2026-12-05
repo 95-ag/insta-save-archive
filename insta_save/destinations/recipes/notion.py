@@ -23,6 +23,34 @@ from insta_save.destinations.shared import (
 
 INGREDIENTS_RELATION = "Ingredients"
 
+RECIPE_DESCRIPTIONS = {
+    "Effort": (
+        "How much work the dish is, judged by the recipe step from the method. Edit freely; "
+        "your edit is kept."
+    ),
+    "link": (
+        "Link to the post the recipe came from. Written by the recipe step; edit it by hand if "
+        "it is wrong."
+    ),
+    INGREDIENTS_RELATION: (
+        "Grocery items this recipe uses. Written by the recipe step by matching ingredient "
+        "names; add or remove links by hand."
+    ),
+    DEFAULT_RECIPES_RELATION: (
+        "The recipes made from this save. Written by the recipe step when it adds a row; edit "
+        "by hand only to correct a mix-up."
+    ),
+}
+
+
+def describe_recipe_column(name: str) -> str:
+    """The description for a recipe column; a column from the user's config has no fixed text, so
+    it gets one built from its name."""
+    return RECIPE_DESCRIPTIONS.get(name) or (
+        f"{name} for this recipe, picked by the recipe step from the options listed here. "
+        "Edit freely; add options in Notion or in config/recipes.json."
+    )
+
 
 def write_misrouted(env: EnvConfig, page_id: str, reason: str | None, version: str) -> None:
     """Item -> Misrouted: dropped as off-topic for its target page. Its tags need fixing,
@@ -348,10 +376,13 @@ def setup(env: EnvConfig, cfg) -> dict:
     for name, kind in plan["add_columns"].items():
         values = wanted[name][1]
         if kind == "url":
-            properties[name] = {"url": {}}
+            properties[name] = {"url": {}, "description": RECIPE_DESCRIPTIONS["link"]}
         else:
             options = [{"name": value} for value in values or ()]
-            properties[name] = {kind: {"options": options}}
+            properties[name] = {
+                kind: {"options": options},
+                "description": describe_recipe_column(name),
+            }
     if plan["add_options"]:
         live = _recipe_properties(client, env)
         for name, lacking in plan["add_options"].items():
@@ -360,14 +391,22 @@ def setup(env: EnvConfig, cfg) -> dict:
             properties[name] = {kind: {"options": existing + [{"name": v} for v in lacking]}}
     if plan["add_ingredients"]:
         grocery_ds = _get_data_source_id(client, env.notion_grocery_database_id)
-        properties[INGREDIENTS_RELATION] = _dual_relation(grocery_ds)
+        properties[INGREDIENTS_RELATION] = {
+            **_dual_relation(grocery_ds),
+            "description": RECIPE_DESCRIPTIONS[INGREDIENTS_RELATION],
+        }
     try:
         if properties:
             client.data_sources.update(data_source_id=recipes_ds, properties=properties)
         if plan["add_recipes_relation"]:
             client.data_sources.update(
                 data_source_id=_get_data_source_id(client, env.notion_database_id),
-                properties={DEFAULT_RECIPES_RELATION: _dual_relation(recipes_ds)},
+                properties={
+                    DEFAULT_RECIPES_RELATION: {
+                        **_dual_relation(recipes_ds),
+                        "description": RECIPE_DESCRIPTIONS[DEFAULT_RECIPES_RELATION],
+                    }
+                },
             )
     except _DISTRIBUTE_WRITE_ERRORS as e:
         raise RuntimeError(f"notion: recipe setup failed: {e}") from e

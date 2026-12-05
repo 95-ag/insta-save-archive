@@ -33,8 +33,8 @@ def test_schema_property_additions_only_missing():
     existing = {"tags": {}, "title": {}}  # tags already present
     add = notion._schema_property_additions(existing)
     assert "tags" not in add
-    assert add["extract_version"] == {"rich_text": {}}
-    assert add["enrich_version"] == {"rich_text": {}}
+    assert "rich_text" in add["extract_version"]
+    assert "rich_text" in add["enrich_version"]
 
 
 def test_status_option_additions_appends_missing_keeping_existing():
@@ -378,7 +378,7 @@ def test_query_all_pages_paginates_and_returns_all(monkeypatch):
 
 def test_schema_property_additions_includes_primary_topic():
     add = notion._schema_property_additions({"tags": {}})
-    assert add["primary_topic"] == {"select": {}}
+    assert "select" in add["primary_topic"]
 
 
 def test_schema_additions_hold_tier_one_properties_only():
@@ -438,7 +438,7 @@ def test_ensure_schema_on_an_empty_archive_adds_no_routing_or_relation_propertie
     notion.ensure_schema(_SchemaEnv())
     added = sent["properties"]
     assert set(added) == set(notion._V2_PROPERTIES) | {"status"}
-    assert added["posted_date"] == {"date": {}} and added["ig_link"] == {"url": {}}
+    assert "date" in added["posted_date"] and "url" in added["ig_link"]
     options = added["status"]["select"]["options"]
     assert options == [{"name": n} for n in ("Imported", "Queued", "Extracted", "Tagged", "Failed")]
 
@@ -462,7 +462,43 @@ def test_ensure_schema_leaves_an_existing_property_alone_whatever_its_type(monke
     _schema_client(monkeypatch, properties=existing, status_options=list(notion._V2_STATUS_OPTIONS),
                    sent=sent)
     notion.ensure_schema(_SchemaEnv())
-    assert sent["properties"] == {"caption": {"rich_text": {}}}
+    assert list(sent["properties"]) == ["caption"]
+    assert "rich_text" in sent["properties"]["caption"]
+
+
+def test_every_created_column_carries_a_description_within_the_notion_limit(monkeypatch):
+    sent = {}
+    _schema_client(monkeypatch, properties={}, status_options=[], sent=sent)
+
+    class _NoStatus:
+        def retrieve(self, data_source_id=None, **kw):
+            return {"properties": {}}
+
+        def update(self, data_source_id=None, properties=None, **kw):
+            sent["properties"] = properties
+
+    monkeypatch.setattr(
+        notion, "Client", lambda auth=None: types.SimpleNamespace(data_sources=_NoStatus())
+    )
+    notion.ensure_schema(_SchemaEnv())
+    assert "status" in sent["properties"]
+    for name, spec in sent["properties"].items():
+        assert 0 < len(spec["description"]) <= 280, name
+    assert all(0 < len(text) <= 280 for text in notion._V2_DESCRIPTIONS.values())
+    assert set(notion._V2_DESCRIPTIONS) == set(notion._V2_PROPERTIES) | {"status"}
+
+
+def test_adding_a_status_option_to_an_existing_status_column_sends_no_description(monkeypatch):
+    sent = {}
+    _schema_client(
+        monkeypatch,
+        properties={k: {} for k in notion._V2_PROPERTIES},
+        status_options=["Imported", "Queued"],
+        sent=sent,
+    )
+    notion.ensure_schema(_SchemaEnv())
+    assert list(sent["properties"]) == ["status"]
+    assert "description" not in sent["properties"]["status"]
 
 
 def test_row_carries_title_summary_and_relations_by_property_name():

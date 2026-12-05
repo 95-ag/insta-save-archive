@@ -41,6 +41,38 @@ STATUS_OPTIONS = ("Imported", "Enriched", "Reviewed")
 _OPTION_TYPES = ("select", "multi_select")
 _CREATE_CHUNK = 100  # Notion caps children per pages.create call
 
+INTEL_DESCRIPTIONS = {
+    "Kind": (
+        "Whether the row is a Brand or a Lesson. Written by the research step when it adds a "
+        "row; edit freely."
+    ),
+    "Sells": "What the brand sells. Filled from the save when it says; edit or add by hand.",
+    "Price": "The price range, as the save states it. Filled when stated; edit by hand.",
+    "Saved because": (
+        "Why the save is worth keeping, as options you define. Fill by hand; the research step "
+        "never writes it."
+    ),
+    "Instagram URL": "The brand's Instagram page. Filled by the research step; edit by hand.",
+    "Website": "The brand's own site. Filled when the save shows it; edit by hand.",
+    "Research Status": (
+        "Imported when the research step adds the row, Enriched once more is filled in, "
+        "Reviewed when you have checked it. Move it by hand."
+    ),
+    DEFAULT_ARCHIVE_RELATION: (
+        "The research rows this save fed. Written by the research step; edit by hand only to "
+        "correct a mix-up."
+    ),
+}
+
+
+def describe_intel_column(name: str) -> str:
+    """The description for a research column; a column from the user's config has no fixed text,
+    so it gets one built from its name."""
+    return INTEL_DESCRIPTIONS.get(name) or (
+        f"{name} for this research row. Filled by the research step when the save states it; "
+        "edit by hand."
+    )
+
 
 def _require_idb(env) -> None:
     validate_notion(env)
@@ -145,6 +177,7 @@ def apply_intel_schema(
             properties[name] = {column_type: {"options": options}}
         else:
             properties[name] = {column_type: {}}
+        properties[name]["description"] = describe_intel_column(name)
     for name, lacking in plan.get("add_options", {}).items():
         column_type = wanted[name][0]
         existing = before["properties"][name][column_type]["options"]
@@ -167,7 +200,8 @@ def apply_intel_schema(
                             "data_source_id": idb_ds,
                             "type": "dual_property",
                             "dual_property": {},
-                        }
+                        },
+                        "description": INTEL_DESCRIPTIONS[DEFAULT_ARCHIVE_RELATION],
                     }
                 },
             )

@@ -355,7 +355,8 @@ def test_setup_creates_the_relation_and_the_action_property_once(monkeypatch):
     sent = []
     _patch(monkeypatch, _schema_client({}, {}, sent))
     first = ke_notion.setup(_Env())
-    assert sent == [
+    description = ke_notion.TOPIC_DESCRIPTIONS
+    assert sent[:2] == [
         (
             "ds-db",
             {
@@ -364,11 +365,20 @@ def test_setup_creates_the_relation_and_the_action_property_once(monkeypatch):
                         "data_source_id": "ds-kdb",
                         "type": "dual_property",
                         "dual_property": {},
-                    }
+                    },
+                    "description": description["Knowledge Extract"],
                 }
             },
         ),
-        ("ds-kdb", {"stage+action": {"multi_select": {"options": [{"name": "inbox"}]}}}),
+        (
+            "ds-kdb",
+            {
+                "stage+action": {
+                    "multi_select": {"options": [{"name": "inbox"}]},
+                    "description": description["stage+action"],
+                }
+            },
+        ),
     ]
     assert first == {"relation": "Knowledge Extract", "action_property": "stage+action"}
     sent.clear()
@@ -376,9 +386,58 @@ def test_setup_creates_the_relation_and_the_action_property_once(monkeypatch):
     assert sent == []
 
 
+def _boundary_columns(kind):
+    return {name: {"type": kind, kind: {}} for name in ke_notion.BOUNDARY_PROPERTIES}
+
+
+def test_setup_creates_the_boundary_columns_as_described_rich_text(monkeypatch):
+    sent = []
+    _patch(monkeypatch, _schema_client(_related(), {"stage+action": _action("inbox")}, sent))
+    assert ke_notion.plan_setup(_Env())["add_boundary"] == list(ke_notion.BOUNDARY_PROPERTIES)
+    ke_notion.setup(_Env())
+    [(ds, props)] = sent
+    assert ds == "ds-kdb" and list(props) == ["Boundary", "Boundary owns", "Boundary redirects"]
+    for name, spec in props.items():
+        assert spec["rich_text"] == {} and 0 < len(spec["description"]) <= 280, name
+
+
+def test_every_topic_column_setup_creates_has_a_description_within_the_limit():
+    assert set(ke_notion.TOPIC_DESCRIPTIONS) == {
+        "Knowledge Extract",
+        "stage+action",
+        *ke_notion.BOUNDARY_PROPERTIES,
+    }
+    assert all(0 < len(text) <= 280 for text in ke_notion.TOPIC_DESCRIPTIONS.values())
+
+
+def test_a_boundary_column_of_any_type_is_left_alone(monkeypatch):
+    sent = []
+    topics = {
+        "stage+action": _action("inbox"),
+        "Boundary": {"type": "select", "select": {"options": []}},
+        "Boundary owns": {"type": "rich_text", "rich_text": {}},
+    }
+    _patch(monkeypatch, _schema_client(_related(), topics, sent))
+    assert ke_notion.plan_setup(_Env())["add_boundary"] == ["Boundary redirects"]
+    ke_notion.setup(_Env())
+    assert [list(props) for _, props in sent] == [["Boundary redirects"]]
+
+
+def test_a_boundary_select_alone_plans_no_change_for_it(monkeypatch):
+    sent = []
+    topics = {"stage+action": _action("inbox")}
+    topics.update(_boundary_columns("select"))
+    _patch(monkeypatch, _schema_client(_related(), topics, sent))
+    assert ke_notion.plan_setup(_Env())["add_boundary"] == []
+    ke_notion.setup(_Env())
+    assert sent == []
+
+
 def test_setup_sends_nothing_when_everything_exists(monkeypatch):
     sent = []
-    client = _schema_client(_related(), {"stage+action": _action("inbox", "todo")}, sent)
+    topics = {"stage+action": _action("inbox", "todo")}
+    topics.update(_boundary_columns("rich_text"))
+    client = _schema_client(_related(), topics, sent)
     _patch(monkeypatch, client)
     assert ke_notion.setup(_Env())["relation"] == "Topic Pages"
     assert sent == []
@@ -386,7 +445,9 @@ def test_setup_sends_nothing_when_everything_exists(monkeypatch):
 
 def test_setup_adds_inbox_by_resending_the_existing_options(monkeypatch):
     sent = []
-    client = _schema_client(_related(), {"stage+action": _action("todo", "later")}, sent)
+    topics = {"stage+action": _action("todo", "later")}
+    topics.update(_boundary_columns("rich_text"))
+    client = _schema_client(_related(), topics, sent)
     _patch(monkeypatch, client)
     ke_notion.setup(_Env())
     assert sent == [

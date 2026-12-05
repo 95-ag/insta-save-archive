@@ -41,6 +41,51 @@ _V2_PROPERTIES = {
 }
 _V2_STATUS_OPTIONS = ("Imported", "Queued", "Extracted", "Tagged", "Failed")
 
+# Shown in Notion beside each column ISA creates; a column that already exists keeps its own.
+_V2_DESCRIPTIONS = {
+    "status": (
+        "Where the save is in the pipeline: Imported, Queued, Extracted, Tagged, Failed, then "
+        "Routed and Distributed. ISA moves it as each step finishes; edit it by hand only to "
+        "send a save back a step."
+    ),
+    "source_id": "The post's Instagram shortcode. Written when the save is imported; do not edit.",
+    "collection": (
+        "The Instagram collections the post is saved in. Written by the import step; edits are "
+        "overwritten on the next import."
+    ),
+    "ig_link": "Link to the original Instagram post. Written by the import step; do not edit.",
+    "author": "The account that posted it. Written by the import and extract steps.",
+    "type": "Reel, carousel or single post. Written by the import step.",
+    "caption": "The post's caption as saved. Written by the import step; edits are not used later.",
+    "posted_date": "When the post went up on Instagram. Written by the import step.",
+    "summary": (
+        "A short summary of what the post says. Written by the tagging step; safe to edit by "
+        "hand."
+    ),
+    "externals": (
+        "Links, tools and names the post mentions. Written by the tagging step; safe to edit by "
+        "hand."
+    ),
+    "tags": (
+        "Content type and subject tags. Written by the tagging step from your tag list; safe to "
+        "edit, and filters and routing read them."
+    ),
+    "primary_topic": (
+        "The one subject the post is mainly about. Written by the tagging step; routing reads "
+        "it, so edit it with care."
+    ),
+    "extract_version": "Which extract step version read this post. Written by ISA; do not edit.",
+    "enrich_version": "Which tagging prompt version tagged this post. Written by ISA; do not edit.",
+    "raw_extraction": (
+        "Everything the extract step pulled from the post, kept as JSON. Written by ISA; do not "
+        "edit."
+    ),
+    "last_processed_at": "When the extract step last ran on this post. Written by ISA.",
+    "transcript": "Speech from the video, transcribed locally. Written by the extract step.",
+    "ocr_text": "Text read from the post's images. Written by the extract step; do not edit.",
+    "failure_notes": "Why a step failed for this post. Written by ISA; clear it once fixed.",
+}
+
 OCR_MAX_CHARS = 12000  # enrich-read OCR safety cap: bounds pathological frame-OCR jitter
                        # (raw_extraction keeps the full OCR). Typical cleaned text is far below.
 
@@ -196,7 +241,11 @@ def _build_ingest_properties(metadata: dict) -> dict:
 
 
 def _schema_property_additions(existing_props: dict) -> dict:
-    return {name: spec for name, spec in _V2_PROPERTIES.items() if name not in existing_props}
+    return {
+        name: {**spec, "description": _V2_DESCRIPTIONS[name]}
+        for name, spec in _V2_PROPERTIES.items()
+        if name not in existing_props
+    }
 
 
 def _status_option_additions(existing_option_names: list[str]):
@@ -224,7 +273,10 @@ def ensure_schema(env: EnvConfig) -> None:
     existing_status = [o["name"] for o in status_prop.get("options", [])]
     new_status_opts = _status_option_additions(existing_status)
     if new_status_opts is not None:
-        to_add = {**to_add, "status": {"select": {"options": new_status_opts}}}
+        status_spec = {"select": {"options": new_status_opts}}
+        if "status" not in props:
+            status_spec["description"] = _V2_DESCRIPTIONS["status"]
+        to_add = {**to_add, "status": status_spec}
 
     if not to_add:
         log.info("notion: schema already up to date")
