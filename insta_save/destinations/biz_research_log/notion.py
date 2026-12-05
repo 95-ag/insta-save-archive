@@ -1,4 +1,4 @@
-"""Notion adapter for the Biz Research Log (the IDB in code).
+"""Notion adapter for the Biz Research Log.
 
 Every read and write of it lives here. The log is the user's own database, so its schema is changed
 only by `apply_intel_schema`, a one-off the user confirms. The relation's names are discovered

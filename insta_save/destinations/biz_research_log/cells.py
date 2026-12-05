@@ -281,7 +281,7 @@ def validate_options(
 
 
 def _plan_type(row: IdbRow, field: FieldValue, plan: CellPlan, rule: TeachRule) -> None:
-    """Only a row ISA made gains the rule's value in a filled type column; on the owner's row it is
+    """Only a row ISA made gains the rule's value in a filled type column; on the user's row it is
     listed."""
     proposed = field.value
     if row.isa_made and rule.value in proposed and rule.value not in row.brand_type:

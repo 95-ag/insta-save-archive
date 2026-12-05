@@ -501,7 +501,7 @@ def _render_buckets(buckets) -> str:
 
 
 # Fallback note for an item the model reports as skipped without giving a reason — it
-# restates what 'skipped' means, and never invents a specific one (data-integrity.md).
+# restates what 'skipped' means, and never invents a specific one.
 _SKIP_NOTE = "no new information — already covered on the page"
 
 
@@ -550,7 +550,7 @@ def _load_staged(env, target) -> _Staged:
 @dataclass(frozen=True)
 class ApplyPreview:
     """Read-only summary of what `apply` would do for a target, built from staged files alone —
-    makes no Notion calls. `title` is None when the source item has none (data-integrity.md);
+    makes no Notion calls. `title` is None when the source item has none;
     the CLI falls back to the source_id for display. `placed` carries `(source_id, title, op)`,
     `skipped` `(source_id, title, reason)`, `unplaced` `(source_id, title)`."""
 

@@ -1,7 +1,7 @@
 """Builds a recipe page body as Notion blocks directly.
 
-NOT markdown: the body is a two-column `column_list`, which `markdown_to_blocks` cannot express
-and `blocks_to_markdown` cannot read back. A recipe is a brand-new page, so there is nothing to
+NOT markdown: the body is a two-column `column_list`, which markdown cannot express
+and cannot be read back from. A recipe is a brand-new page, so there is nothing to
 merge and no round-trip is needed — the model returns structured fields and this assembles them.
 Notion requires the column_list's `column` children in the same create call, each carrying its
 own children inline.
@@ -45,7 +45,7 @@ def _instructions(steps) -> list:
     A source offering two COMPLETE alternatives for one dish (Instant Pot and stovetop, oven and
     air-fryer) gets a labelled subsection each, in the reply's own order. Flattening them loses
     which step belongs to which method, and parking the second in a Variations tip produced a
-    single 333-character line on the first live row."""
+    single over-long line."""
     if isinstance(steps, dict):
         out = [_heading(2, "INSTRUCTIONS"), _divider()]
         for name, lines in steps.items():
@@ -55,7 +55,7 @@ def _instructions(steps) -> list:
 
 
 def recipe_blocks(*, ingredients, steps, tips) -> list:
-    """The body for one recipe. No embed: the source URL lives in the Video Link property."""
+    """The body for one recipe. No embed: the source URL lives in the row's link property."""
     if not steps or (isinstance(steps, dict) and not all(steps.values())):
         raise ValueError("recipe_blocks: steps are required — a recipe needs a method")
     unknown = [k for k in tips if k not in TIP_SECTIONS]

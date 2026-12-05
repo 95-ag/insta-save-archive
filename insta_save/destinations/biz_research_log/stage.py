@@ -1,7 +1,7 @@
 """The `intel` stage: file each save routed to the Biz Research Log into a row.
 
-Sibling of `recipe`: prepare (reads, no model) -> fill (model, staged, nothing written to the IDB)
--> apply (write, re-read, relate, then Distributed). The IDB is the user's own database, so a row
+Sibling of `recipe`: prepare (reads, no model) -> fill (model, staged, nothing written to the log)
+-> apply (write, re-read, relate, then Distributed). The log is the user's own database, so a row
 they filled is never changed — only empty cells are written — and a save is related and marked
 Distributed only after every one of its rows has been read back with the save's link on the page.
 """
@@ -145,7 +145,7 @@ def _render_options(options: dict) -> str:
 
 
 def _render_prompt(template: str, options: dict, items, business: str | None = None) -> str:
-    """Fill the template's slots. A template without `{business}` (an owner copy) renders as it
+    """Fill the template's slots. A template without `{business}` (a private override) renders as it
     always did; one with it needs the business line, or the model would judge relevance blind."""
     if "{business}" in template:
         if not business:
@@ -279,7 +279,7 @@ def fill(
     config: IntelConfig | None = None,
 ) -> dict:
     """One checked model call per chunk. Stages the raw reply objects and a preview; writes nothing
-    to the IDB."""
+    to the log."""
     config = resolve(config)
     call = call or claude_p.consolidate
     d = staging_dir(env)
@@ -289,8 +289,7 @@ def fill(
     rows = [_row_from_json(data) for data in batch["rows"]]
     raw_objects: list[dict] = []
     parsed: list[SaveReply] = []
-    # Hiding every non-model column would also change the owner's prompt; the kind column is
-    # code-written and absent from the owner's schema, so dropping it alone leaves that prompt as is.
+    # The kind column is written by code, never by the model, so its options stay out of the prompt.
     prompt_options = {c: v for c, v in options.items() if c != config.kind_column}
     chunks = [items[start : start + chunk_size] for start in range(0, len(items), chunk_size)]
     failed_chunks, last_error = 0, None

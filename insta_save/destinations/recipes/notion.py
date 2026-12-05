@@ -41,8 +41,8 @@ def write_misrouted(env: EnvConfig, page_id: str, reason: str | None, version: s
         raise RuntimeError(f"notion: failed to mark {page_id} Misrouted: {e}") from e
 
 
-# "Salt  + Extra" is the user's "buy extra" note, not part of the item's name — 23 live rows
-# carry one, and the bare name must still be addressable.
+# "Salt  + Extra" is the user's "buy extra" note, not part of the item's name — the bare name
+# must still be addressable.
 _GROCERY_QUALIFIER_RE = re.compile(r"\s*\+.*$")
 
 
@@ -66,7 +66,7 @@ def normalise_grocery_name(name: str) -> str:
 
 def _plural_variants(key: str) -> set:
     """The other of the singular/plural pair, when the stem is long enough to be safe.
-    Live rows are named `Onions` and `Potatoes` while recipe lines say `onion`, `Potatoes`."""
+    A grocery row may be named `Onions` while a recipe line says `onion`."""
     if len(key) < _MIN_STEM_FOR_VARIANT:
         return set()
     out = set()
@@ -140,7 +140,7 @@ def query_recipe_rows(env: EnvConfig, link_column: str = DEFAULT_LINK_COLUMN) ->
 def query_grocery_rows(env: EnvConfig) -> dict:
     """Lookup name -> grocery page id, keyed on BOTH the full title and the bare item.
 
-    Stripping the `Family - Item` prefix can conflate distinct items: measured live, `Garlic`
+    Stripping the `Family - Item` prefix can conflate distinct items: `Garlic`
     and `Pickle - Garlic` both reduce to "garlic", and a garlic pickle is not garlic. So a
     contested bare name is owned by the row whose full title IS that name, and dropped when no
     row claims it outright — the ingredient is then reported as unmatched. A missed link is

@@ -1,8 +1,8 @@
 """The Cowork handoff file: the latest state of every value ISA wrote to the Biz Research Log.
 
-One-way, rebuilt after every apply from all run records plus a live read of the IDB, so a cell the
-user edited since ISA wrote it is shown as `changed since ISA` with no trust level to lean on. A
-queue entry the live IDB or archive has since settled is left out.
+One-way, rebuilt after every apply from all run records plus a live read of the research log, so a
+cell the user edited since ISA wrote it is shown as `changed since ISA` with no trust level
+to lean on. A queue entry the live research log or archive has since settled is left out.
 """
 
 import json
@@ -30,7 +30,7 @@ def load_run_records(runs_dir: Path) -> list[dict]:
 
 
 def load_queue(queue_dir: Path) -> dict:
-    """Every apply's queue merged, so a pilot's entries survive the run after it — except
+    """Every apply's queue merged, so an earlier apply's entries survive the next one — except
     `on_reviewed`, which only the latest apply's queue supplies: no live signal says the user
     has read a reviewed row's new save, so an older entry would never leave."""
     merged = {"missing_options": [], "disagreements": [], "on_reviewed": [], "none": []}
@@ -75,7 +75,7 @@ def live_values_from_pages(
 
 
 def live_options(props: dict, config: IntelConfig) -> dict[str, set[str]]:
-    """column -> the option names the IDB holds now, for the select columns ISA writes."""
+    """column -> the option names the research log holds now, for the select columns ISA writes."""
     return {
         column: {o["name"] for o in props[column][props[column]["type"]]["options"]}
         for column, column_type in config.columns.items()
@@ -84,8 +84,8 @@ def live_options(props: dict, config: IntelConfig) -> dict[str, set[str]]:
 
 
 def read_live_values(env, config: IntelConfig) -> tuple[dict[str, dict], dict[str, set[str]]]:
-    """One query of the whole IDB, for comparing against what ISA recorded, and the live option
-    sets."""
+    """One query of the whole research log, for comparing against what ISA recorded, and the live
+    option sets."""
     client = Client(auth=env.notion_token)
     idb_ds, props, _ = idb._idb_schema(client, env)
     title_name, _ = idb._title_property(props)
@@ -272,7 +272,8 @@ def write_handoff(env, text: str) -> Path:
 
 
 def build_handoff(env, config: IntelConfig | None = None) -> Path:
-    """Rebuild the handoff from every run record, every apply's queue and a live IDB read."""
+    """Rebuild the handoff from every run record, every apply's queue and a live
+    research log read."""
     config = resolve(config)
     records = load_run_records(Path(env.data_dir) / "idb" / "runs")
     queue = load_queue(Path(env.data_dir) / "idb" / "queue")

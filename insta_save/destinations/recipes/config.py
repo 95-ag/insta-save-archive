@@ -37,10 +37,10 @@ class RecipeConfig:
     # only what no tag can state (Effort, Spicy, Course for a drink).
     tag_axes: dict = field(default_factory=dict)
     # ingredient word -> the grocery row it should resolve to. Curated, because neither half is
-    # inferable: lime juice is what you get FROM a lime, and Sonamasoori is the default rice.
+    # inferable: lime juice is what you get FROM a lime, and the default rice is a house choice.
     ingredient_aliases: dict = field(default_factory=dict)
     # Ingredient words that are not groceries and never will be ("water"). Reporting them as
-    # unmatched every run is noise, not a finding — 22 of 200 lines were water.
+    # unmatched every run is noise, not a finding.
     ingredient_ignore: list = field(default_factory=list)
     # multi-select column -> its allowed values, or None to read them from the database's live
     # options. Only these columns are asked of the model and written.

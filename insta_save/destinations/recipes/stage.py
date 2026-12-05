@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 _SHORTCODE = re.compile(r"instagram\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)")
 # Section headings the template writes whether or not the row was ever filled, so they must not
-# count as content: 9 live rows hold 17 blocks of pure scaffolding and no text.
+# count as content.
 _SCAFFOLD = {"INSTRUCTIONS", "TIPS", "INGREDIENTS"}
 _CONTENT_BLOCKS = ("paragraph", "bulleted_list_item", "numbered_list_item")
 
@@ -171,8 +171,7 @@ def content_words(blocks) -> int:
     """Words of real body text, excluding the template's own section headings and dividers.
 
     Recurses: a recipe row keeps every ingredient and step inside `column -> children`, so a
-    top-level-only count reports 0 for a fully written recipe. Measured on the first live run —
-    that misread blocked all 42 related items."""
+    top-level-only count reports 0 for a fully written recipe and blocks its items."""
     total = 0
     for block in blocks:
         kind = block.get("type")
@@ -364,9 +363,8 @@ def _render_items(items) -> str:
     """One block per post: raw source first, then enrich's summary.
 
     The summary is DERIVED, so it is labelled and added alongside the raw content rather than
-    replacing it. It matters for non-English posts: a Tamil chicken fry's transcript was
-    unusable while its summary carried the method and quantities, and omitting it lost the
-    recipe entirely."""
+    replacing it. It matters for non-English posts: a transcript can be unusable
+    while its summary carries the method and quantities, and omitting it loses the recipe."""
     out = []
     for item in items:
         content = item.get("content") or {}
@@ -402,8 +400,8 @@ def _render_axes(axes, effort) -> str:
 
 
 def _render_prompt(template, *, cfg, items, axes) -> str:
-    """Fill the template's slots. A slot the template lacks is left alone, so an owner copy
-    written before `{axes}` existed renders as it always did."""
+    """Fill the template's slots. A slot the template lacks is left alone, so a private
+    override written before `{axes}` existed renders as it always did."""
     families = "\n".join(f"    - {name}: {desc}" for name, desc in cfg.families.items())
     return (
         template.replace("{axes}", _render_axes(axes, cfg.effort))
