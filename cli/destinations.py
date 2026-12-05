@@ -23,7 +23,7 @@ from insta_save.routing.notion import ensure_routing_schema
 
 def _distribute_label(source_id, title) -> str:
     """Display text for an item preview line: the title, or the source_id when there is
-    none (never a placeholder — see data-integrity.md)."""
+    none (never a placeholder)."""
     return title if title is not None else source_id
 
 

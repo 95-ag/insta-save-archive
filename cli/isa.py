@@ -1,4 +1,4 @@
-"""isa — Insta-Save v2 CLI entrypoint. Arg surface only; stages are stubbed until built."""
+"""isa — the Insta-Save CLI: argument parsing and dispatch to the stages."""
 
 import argparse
 import json
