@@ -14,7 +14,6 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 from insta_save.backends.enrich_schema import RESULT_FIELDS
 
@@ -72,14 +71,6 @@ class FillResult:
     filled: int = 0
     failed: int = 0
     unparsed: int = 0
-
-
-class Backend(Protocol):
-    NAME: str
-    AUTOMATED: bool
-    VISION_CAPABLE: bool
-    def batch_budgets(self, run_cfg) -> Budgets: ...
-    def fill(self, env, run_cfg, enrich_dir) -> FillResult: ...
 
 
 def parse_results_object(text: str) -> dict:

@@ -160,13 +160,6 @@ def _shortcode(url):
     return m.group(1) if m else None
 
 
-def shortcodes_on_file(recipe_rows) -> set:
-    """Instagram shortcodes already captured as recipe rows. A second save of the SAME post must
-    not create a second row; a different post of the same dish still gets its own."""
-    found = {_shortcode(row.get("video_link")) for row in recipe_rows}
-    return {code for code in found if code}
-
-
 def content_words(blocks) -> int:
     """Words of real body text, excluding the template's own section headings and dividers.
 

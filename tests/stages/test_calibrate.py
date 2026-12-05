@@ -18,9 +18,6 @@ class _FakeCols:
         entry = self._spec.get(c)
         return entry[0] if entry else None
 
-    def collections_in_group(self, g):
-        return {n for n, (grp, _e) in self._spec.items() if grp == g}
-
     def extract_collections_in_group(self, g):
         return {n for n, (grp, e) in self._spec.items() if grp == g and e}
 

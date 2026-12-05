@@ -27,7 +27,6 @@ AUTH_SELECTOR = "svg[aria-label='Home']"
 # Present on the login page
 LOGIN_SELECTOR = "input[name='username']"
 # Present when Instagram shows a 2FA / verification challenge
-CHALLENGE_SELECTOR = "input[name='verificationCode'], input[name='security_code']"
 
 AUTH_CHECK_TIMEOUT = 8_000    # ms — fast check for already-authed sessions
 LOGIN_WAIT_TIMEOUT = 300_000  # ms — 5 min for manual login + 2FA

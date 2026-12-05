@@ -129,7 +129,6 @@ def query_recipe_rows(env: EnvConfig, link_column: str = DEFAULT_LINK_COLUMN) ->
                 "name": name,
                 "family": name.split(" - ")[0] if " - " in name else None,
                 "video_link": props.get(link_column, {}).get("url"),
-                "web_link": props.get("Web Link", {}).get("url"),
             }
             rows.append(row)
         if not resp.get("has_more"):

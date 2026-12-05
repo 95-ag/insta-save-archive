@@ -274,22 +274,11 @@ class StageProgress:
     # -- bars ---------------------------------------------------------------
 
     def add_bar(self, description: str, total: int | None) -> int:
-        """Add a progress bar. Returns a task id to pass to advance()/update_total()."""
+        """Add a progress bar. Returns a task id to pass to advance()."""
         return self._progress.add_task(description, total=total)
 
     def advance(self, task_id: int, step: int = 1) -> None:
         self._progress.advance(task_id, step)
-
-    def update_total(self, task_id: int, total: int) -> None:
-        """Set a bar's total once it becomes known (e.g. post count after crawl)."""
-        self._progress.update(task_id, total=total)
-
-    def reset_bar(self, task_id: int, total: int, description: str | None = None) -> None:
-        """Reset a bar to 0/total — e.g. the inner 'Posts' bar per collection."""
-        kwargs = {"completed": 0, "total": total}
-        if description is not None:
-            kwargs["description"] = description
-        self._progress.update(task_id, **kwargs)
 
     # -- counters + current item -------------------------------------------
 
@@ -301,10 +290,6 @@ class StageProgress:
         """Show the current stage + item live on the status line under the bars."""
         self._current = f"{stage} · {item}"
         self._refresh()
-
-    def log_line(self, message: str) -> None:
-        """Print a one-off narrator line above the live display."""
-        self._console.print(message)
 
     # -- summary ------------------------------------------------------------
 

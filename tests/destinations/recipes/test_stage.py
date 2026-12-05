@@ -394,15 +394,6 @@ def _env(tmp_path):
     return types.SimpleNamespace(tmp_dir=str(tmp_path), notion_write_delay=0)
 
 
-def test_shortcodes_on_file_collects_every_video_link_shortcode():
-    rows = [
-        {"video_link": "https://www.instagram.com/reel/AAA/?utm_source=x"},
-        {"video_link": "https://youtu.be/BBB"},
-        {"video_link": None},
-    ]
-    assert recipes.shortcodes_on_file(rows) == {"AAA"}
-
-
 def test_content_words_ignores_the_template_scaffolding():
     """A row of headings, dividers and empty paragraphs holds no text at all;
     a word count that credited the headings would call them filled."""
@@ -459,7 +450,6 @@ def test_prepare_skips_an_item_whose_shortcode_is_already_a_row(tmp_path, monkey
             "name": "FamilyOne - Thing",
             "family": "FamilyOne",
             "video_link": "https://www.instagram.com/reel/AAA/",
-            "web_link": None,
         }
     ]
     calls = _stub(

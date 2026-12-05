@@ -107,7 +107,7 @@ class RunControl:
         self._start_listener()
 
     # --- SIGINT handler: first press = graceful stop, second = force ---
-    def _on_sigint(self, signum, frame) -> None:
+    def _on_sigint(self, _signum, frame) -> None:
         self._sigint_count += 1
         if self._sigint_count >= 2:
             self._restore_sigint()

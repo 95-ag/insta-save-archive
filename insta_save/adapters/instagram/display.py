@@ -4,7 +4,6 @@ X display setup for headed Playwright runs on WSL2 + VcXsrv.
 ## Usage
     display = ensure_display()   # call before launching a headed browser
     # ... run browser ...
-    close_display()              # call after browser closes (stops VcXsrv if we launched it)
 
 ## How it works
     WSL2 reaches Windows via a virtual network adapter (vEthernet WSL Hyper-V firewall).
@@ -48,10 +47,6 @@ _X_PORT = 6000 + DISPLAY_NUM  # 6001
 _LAUNCH_TIMEOUT = 15  # seconds to wait for VcXsrv's port to open
 _X_READY_TIMEOUT = 20  # seconds to wait for VcXsrv to actually SERVE X after the port opens
 _PS_EXE = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-
-# Set to True by ensure_display() when we launched VcXsrv ourselves.
-# close_display() uses this to decide whether to stop the process.
-_we_launched = False
 
 
 def _windows_host_ip() -> str:
@@ -134,14 +129,6 @@ def _launch_vcxsrv(host: str) -> None:
     )
 
 
-def _stop_vcxsrv() -> None:
-    subprocess.run(
-        [_PS_EXE, "-Command", "Stop-Process -Name vcxsrv -Force -ErrorAction SilentlyContinue"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-
 def ensure_display() -> str:
     """
     Ensure a headed X display is available. Sets os.environ['DISPLAY'].
@@ -149,36 +136,20 @@ def ensure_display() -> str:
     Detects the Windows host IP via default gateway, reuses a running VcXsrv or launches one,
     then waits for the server to actually SERVE X (xdpyinfo handshake) before returning — an
     open port is not enough, VcXsrv accepts X clients only a few seconds after binding it.
-    Call close_display() when done.
 
     Returns the DISPLAY string (e.g. '172.22.48.1:1.0').
     Raises RuntimeError if VcXsrv cannot be reached or never starts serving.
     """
-    global _we_launched
     host = _windows_host_ip()
     display = f"{host}:{DISPLAY_NUM}.0"
 
-    reused = _x_reachable(host)
-    if not reused:
+    if not _x_reachable(host):
         print(f"display: VcXsrv not reachable at {host}:{_X_PORT} — launching...")
         _launch_vcxsrv(host)
     os.environ["DISPLAY"] = display
-    _we_launched = not reused
 
     # Port-open != X-ready: block until a real handshake succeeds, on both the reuse and the
     # fresh-launch paths, so a client never connects to a not-yet-serving VcXsrv.
     _wait_x_ready(display)
     print(f"display: VcXsrv ready — DISPLAY={display}")
     return display
-
-
-def close_display() -> None:
-    """
-    Stop VcXsrv if we launched it. No-op if VcXsrv was already running before ensure_display().
-    Call this after the browser closes.
-    """
-    global _we_launched
-    if _we_launched:
-        print("display: stopping VcXsrv (launched by this session)")
-        _stop_vcxsrv()
-        _we_launched = False
