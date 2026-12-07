@@ -263,7 +263,7 @@ def select_options(env: EnvConfig, columns) -> dict[str, tuple[str, ...]]:
         if prop is None:
             raise RuntimeError(
                 f"notion: the recipe database has no {name!r} column — run "
-                "`isa run --stage recipe --setup`, or add it in Notion"
+                "`isa run --stage meals --add-columns`, or add it in Notion"
             )
         kind = prop.get("type")
         if kind not in ("select", "multi_select"):

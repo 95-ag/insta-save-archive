@@ -94,7 +94,7 @@ def test_distribute_block_defaults_to_claude_p(tmp_path):
 
 
 def test_distribute_block_rejects_unknown_backend(tmp_path):
-    p = _write(tmp_path, {"mode": "incremental", "distribute": {"backend": "nope"}})
+    p = _write(tmp_path, {"mode": "incremental", "knowledge": {"backend": "nope"}})
     with pytest.raises(ValueError):
         runcfg.load_run_config(p)
 
@@ -105,14 +105,14 @@ def test_distribute_refuse_pages_and_widen_tables_default_to_empty(tmp_path):
 
 
 def test_distribute_reads_refuse_pages_and_widen_tables(tmp_path):
-    body = {"distribute": {"refuse_pages": ["Own Notes"], "widen_tables": ["blk1"]}}
+    body = {"knowledge": {"refuse_pages": ["Own Notes"], "widen_tables": ["blk1"]}}
     cfg = runcfg.load_run_config(_write(tmp_path, {"mode": "incremental", **body}))
     assert cfg.distribute.refuse_pages == ("Own Notes",)
     assert cfg.distribute.widen_tables == ("blk1",)
 
 
 def test_route_section_defaults(tmp_path):
-    cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
+    cfg = runcfg.load_run_config(_write(tmp_path, {"knowledge": {"model": "claude-opus"}}))
     assert cfg.route == runcfg.RouteConfig(model="claude-opus", batch_size=25)
 
 
@@ -131,22 +131,35 @@ def test_an_old_route_boundary_check_key_is_ignored_with_a_warning(tmp_path, cap
 
 
 def test_run_intel_falls_back_to_distribute(tmp_path):
-    cfg = runcfg.load_run_config(_write(tmp_path, {"distribute": {"model": "claude-opus"}}))
+    cfg = runcfg.load_run_config(_write(tmp_path, {"knowledge": {"model": "claude-opus"}}))
     assert cfg.intel.model == cfg.distribute.model == "claude-opus"
 
 
 def test_run_intel_reads_its_block(tmp_path):
-    cfg = runcfg.load_run_config(_write(tmp_path, {"intel": {"model": "claude-haiku"}}))
+    cfg = runcfg.load_run_config(_write(tmp_path, {"research": {"model": "claude-haiku"}}))
     assert cfg.intel.model == "claude-haiku"
 
 
 def test_a_partial_intel_block_inherits_distributes_backend(tmp_path):
     cfg = runcfg.load_run_config(_write(tmp_path, {
-        "distribute": {"backend": "api"}, "intel": {"model": "x"}}))
+        "knowledge": {"backend": "api"}, "research": {"model": "x"}}))
     assert cfg.intel == runcfg.DistributeConfig("api", "x")
 
 
 def test_a_partial_recipe_block_inherits_distributes_backend(tmp_path):
     cfg = runcfg.load_run_config(_write(tmp_path, {
-        "distribute": {"backend": "api"}, "recipe": {"model": "x"}}))
+        "knowledge": {"backend": "api"}, "meals": {"model": "x"}}))
     assert cfg.recipe == runcfg.DistributeConfig("api", "x")
+
+
+@pytest.mark.parametrize(
+    "old,new", [("distribute", "knowledge"), ("recipe", "meals"), ("intel", "research")]
+)
+def test_an_old_run_block_name_is_refused(tmp_path, old, new):
+    with pytest.raises(ValueError, match=f"'{old}' block was renamed '{new}'"):
+        runcfg.load_run_config(_write(tmp_path, {old: {"model": "x"}}))
+
+
+def test_meals_and_research_fall_back_to_the_knowledge_block(tmp_path):
+    cfg = runcfg.load_run_config(_write(tmp_path, {"knowledge": {"model": "m"}}))
+    assert cfg.recipe.model == "m" and cfg.intel.model == "m"

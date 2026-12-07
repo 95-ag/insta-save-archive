@@ -44,7 +44,7 @@ from insta_save.setup.workspace import (
 )
 
 STAGES = ["discover", "ingest", "select", "extract", "calibrate", "enrich", "deterministic",
-          "route", "distribute", "recipe", "intel"]
+          "route", "knowledge", "meals", "research"]
 
 
 def _guard(load, *args, **kwargs):
@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="route: score boundary routing against tag routing on the answer key")
     run.add_argument("--source-id", default=None,
                      help="route: route this one item (e.g. a collection-less item); "
-                          "intel: limit to these source ids, comma-separated")
+                          "research: limit to these source ids, comma-separated")
     run.add_argument("--limit", type=int, default=None)
     run.add_argument("--reextract", action="store_true")
     run.add_argument("--retry-failed", action="store_true")
@@ -136,25 +136,26 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--status", action="store_true")
     run.add_argument("--select-mode", choices=["inline", "editor"], default="inline")
     run.add_argument("--target", default=None,
-                     help="distribute: the route_target page name to ingest into")
+                     help="knowledge: the route_target page name to ingest into")
     run.add_argument("--rebuild", action="store_true",
-                     help="distribute: remove ISA's entries from --target, keep your text, "
+                     help="knowledge: remove ISA's entries from --target, keep your text, "
                           "reset its items to Routed")
     run.add_argument("--tables", action="store_true",
-                     help="distribute: run only the table pass on --target (no new items)")
+                     help="knowledge: run only the table pass on --target (no new items)")
     run.add_argument("--boundary-check", action="store_true",
                      help="route: let each page's Boundary check the tags' page (a --dry-run asks "
                           "the model and saves its moves; the live run replays them)")
     run.add_argument("--reroute", action="store_true",
                      help="route: re-evaluate already-Routed items against the current routes.json")
-    run.add_argument("--setup", action="store_true",
-                     help="distribute, recipe, intel: one-off schema setup")
+    run.add_argument("--add-columns", action="store_true",
+                     help="knowledge, meals, research: add the columns and options the stage "
+                          "writes to your Notion databases")
     run.add_argument("--accept-possible", default=None,
-                     help="intel --apply: comma-separated source ids whose possible match (a "
+                     help="research --apply: comma-separated source ids whose possible match (a "
                           "name, handle or shop-domain key match to one of your rows) is accepted")
     run.add_argument("--yes", action="store_true",
-                     help="skip the confirmation for distribute, recipe and intel --apply, "
-                          "distribute --rebuild, and distribute, recipe and intel --setup")
+                     help="skip the confirmation for knowledge, meals and research --apply, "
+                          "knowledge --rebuild, and knowledge, meals and research --add-columns")
 
     st = sub.add_parser("status", help="Per-group counts: imported/extracted/tagged/failed/left.")
     st.add_argument("--retry-failed", action="store_true",
@@ -473,19 +474,19 @@ def dispatch_run(args) -> None:
         dispatch_route(args)
         return
 
-    if args.stage == "distribute":
+    if args.stage == "knowledge":
         from cli.destinations import dispatch_distribute
 
         dispatch_distribute(args)
         return
 
-    if args.stage == "recipe":
+    if args.stage == "meals":
         from cli.destinations import dispatch_recipe
 
         dispatch_recipe(args)
         return
 
-    if args.stage == "intel":
+    if args.stage == "research":
         from cli.destinations import dispatch_intel
 
         dispatch_intel(args)
@@ -812,8 +813,10 @@ def _dispatch_setup(args) -> None:
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.command == "run":
-        if args.setup and args.stage not in ("distribute", "recipe", "intel"):
-            raise SystemExit("isa run --setup: only with --stage distribute, recipe or intel")
+        if args.add_columns and args.stage not in ("knowledge", "meals", "research"):
+            raise SystemExit(
+                "isa run --add-columns: only with --stage knowledge, meals or research"
+            )
         if args.stage is None:
             _dispatch_mode(args)
             return

@@ -1125,7 +1125,7 @@ def test_rebuild_and_preview_refuse_a_page_with_no_heading_1(tmp_path, monkeypat
         assert "nothing was changed" in message and "no items were reset" in message
         assert "has no heading_1" in message and "could delete your text" in message
         assert "add a heading_1 above the content" in message
-        assert "Normal distribute runs still add entries" in message
+        assert "Normal knowledge runs still add entries" in message
     assert live.writes() == []
     assert all(i["status"] == "Distributed" for i in live.items.values())
     assert not (dist.staging_dir(env, "Page A") / "rebuild-links.json").exists()

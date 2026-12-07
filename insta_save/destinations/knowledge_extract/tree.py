@@ -63,7 +63,7 @@ def content_region(nodes: list) -> list:
             text = plain_text(node)
             if _QUICK_ACCESS_MARKER in text:
                 raise RuntimeError(
-                    f"distribute: the page's first heading_1 is the {text!r} template section — "
+                    f"knowledge: the page's first heading_1 is the {text!r} template section — "
                     "the content anchor cannot be identified; fix the page template first"
                 )
             return list(nodes[index:])

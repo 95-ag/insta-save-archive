@@ -47,7 +47,7 @@ _SUMMARY_LABEL = "summary (English distillation of this post, by an earlier stag
 
 
 def staging_dir(env) -> Path:
-    d = Path(env.tmp_dir) / "intel"
+    d = Path(env.tmp_dir) / "research"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -313,7 +313,7 @@ def fill(
                 model,
                 call=call,
                 sleep=sleep,
-                label=f"intel.fill: chunk {number}/{len(chunks)}",
+                label=f"research.fill: chunk {number}/{len(chunks)}",
                 check=check,
                 keep=d / "failed-reply.txt",
             )
@@ -543,7 +543,7 @@ def apply(
     config = resolve(config)
     replies_file = staging_dir(env) / "replies.json"
     if not replies_file.exists():
-        raise RuntimeError("nothing staged — run isa run --stage intel first")
+        raise RuntimeError("nothing staged — run isa run --stage research first")
     raw = json.loads(replies_file.read_text(encoding="utf-8"))
     known = {obj.get("source_id") for obj in raw}
     items = {item["source_id"]: item for item in idb.query_routed_intel(env, config)}

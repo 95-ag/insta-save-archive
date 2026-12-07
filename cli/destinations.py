@@ -1,4 +1,4 @@
-"""isa run --stage route / distribute / recipe / intel — the tier-2 command handlers."""
+"""isa run --stage route / knowledge / meals / research — the tier-2 command handlers."""
 
 import json
 import sys
@@ -353,16 +353,16 @@ def dispatch_route(args) -> None:
 
 
 def _distribute_setup(args) -> None:
-    """`distribute --setup`: add the archive relation, the page action property and the Boundary
-    columns Knowledge Extract uses. It leaves the routing schema to the first plain run, so every
-    write it makes is one the user confirmed."""
+    """`knowledge --add-columns`: add the archive relation, the page action property and the
+    Boundary columns Knowledge Extract uses. It leaves the routing schema to the first plain run, so
+    every write it makes is one the user confirmed."""
     from insta_save.destinations.knowledge_extract import notion as notion_knowledge
 
     env = _guard(_load_env)
     if not env.notion_knowledge_database_id:
         raise SystemExit(
-            "isa run --stage distribute --setup: NOTION_TOPICS_DATABASE_ID is not set — point it "
-            "at the topic pages database (and share that database with the integration)"
+            "isa run --stage knowledge --add-columns: NOTION_TOPICS_DATABASE_ID is not set — "
+            "point it at the topic pages database (and share that database with the integration)"
         )
     print(f"Logging to {_rel(setup_logging('distribute'))}")
     try:
@@ -373,7 +373,7 @@ def _distribute_setup(args) -> None:
             return
         if not _confirmed(
             args,
-            "isa run --stage distribute --setup",
+            "isa run --stage knowledge --add-columns",
             "Change the archive and topic pages schemas as planned?",
             "Apply the setup",
             "add the archive relation, the page action property and the Boundary columns",
@@ -393,13 +393,13 @@ def dispatch_distribute(args) -> None:
     # Validate before loading anything — a bad invocation must not touch real config.
     if args.rebuild and args.apply:
         raise SystemExit(
-            "isa run --stage distribute: --rebuild and --apply cannot be combined"
+            "isa run --stage knowledge: --rebuild and --apply cannot be combined"
         )
     if args.tables and args.rebuild:
         raise SystemExit(
-            "isa run --stage distribute: --tables and --rebuild cannot be combined"
+            "isa run --stage knowledge: --tables and --rebuild cannot be combined"
         )
-    if args.setup:
+    if args.add_columns:
         clashing = [
             flag
             for flag, given in (
@@ -412,12 +412,13 @@ def dispatch_distribute(args) -> None:
         ]
         if clashing:
             raise SystemExit(
-                f"isa run --stage distribute: --setup cannot be combined with {', '.join(clashing)}"
+                "isa run --stage knowledge: --add-columns cannot be combined with "
+                f"{', '.join(clashing)}"
             )
         _distribute_setup(args)
         return
     if not args.target:
-        raise SystemExit("isa run --stage distribute: --target '<page name>' is required")
+        raise SystemExit("isa run --stage knowledge: --target '<page name>' is required")
     env = _guard(_load_env)
     ensure_schema(env)
     ensure_routing_schema(env)
@@ -439,7 +440,7 @@ def dispatch_distribute(args) -> None:
                 proceed = True
             elif not sys.stdin.isatty():
                 raise SystemExit(
-                    "isa run --stage distribute --rebuild: refusing to change Notion "
+                    "isa run --stage knowledge --rebuild: refusing to change Notion "
                     "without confirmation in a non-interactive run — re-run in a "
                     "terminal or pass --yes"
                 )
@@ -478,7 +479,7 @@ def dispatch_distribute(args) -> None:
             if review.violations:
                 proposal = distribute.staging_dir(env, args.target) / "proposal.json"
                 raise SystemExit(
-                    f"isa run --stage distribute --apply: refusing — "
+                    f"isa run --stage knowledge --apply: refusing — "
                     f"{len(review.violations)} violation(s) in the proposal; fix "
                     f"{_rel(proposal)} or re-run fill"
                 )
@@ -487,7 +488,7 @@ def dispatch_distribute(args) -> None:
                 proceed = True
             elif not sys.stdin.isatty():
                 raise SystemExit(
-                    "isa run --stage distribute --apply: refusing to write without "
+                    "isa run --stage knowledge --apply: refusing to write without "
                     "confirmation in a non-interactive run — re-run in a terminal or "
                     "pass --yes"
                 )
@@ -566,14 +567,14 @@ def dispatch_distribute(args) -> None:
             )
         print(f"Staged {n} items in {result['calls']} call(s) -> {_rel(d)}\n"
               f"  Review {_rel(d / 'review.txt')} and {_rel(d / 'diff.txt')}, then:\n"
-              f"  isa run --stage distribute --target {args.target!r} --apply")
+              f"  isa run --stage knowledge --target {args.target!r} --apply")
         print("Nothing has been written to the page yet.")
         return
     except TerminalBackendError as exc:
         flush_logs()
         print(f"\n⏹  stopped · {exc}")
         print("   This won't resolve by retrying now (usage limit / auth). "
-              f"Resume later with: isa run --stage distribute --target {args.target!r}"
+              f"Resume later with: isa run --stage knowledge --target {args.target!r}"
               f"{' --apply' if args.apply else ''}")
         return
     except (RuntimeError, ValueError) as exc:
@@ -581,7 +582,7 @@ def dispatch_distribute(args) -> None:
 
 
 def _recipe_setup(args, env, cfg) -> None:
-    """`recipe --setup`: add the columns and relations the recipe stage writes. It skips the
+    """`meals --add-columns`: add the columns and relations the recipe stage writes. It skips the
     routing schema, so every write it makes is one the user confirmed."""
     from insta_save.destinations.recipes import notion as notion_recipes
 
@@ -594,7 +595,7 @@ def _recipe_setup(args, env, cfg) -> None:
             return
         if not _confirmed(
             args,
-            "isa run --stage recipe --setup",
+            "isa run --stage meals --add-columns",
             "Change the recipe database and archive schemas as planned?",
             "Apply the setup",
             "add the missing columns, options and relations",
@@ -613,10 +614,10 @@ def dispatch_recipe(args) -> None:
     env = _guard(_load_env)
     if not env.notion_recipe_database_id:
         raise SystemExit(
-            "isa run --stage recipe: NOTION_RECIPE_DATABASE_ID is not set — point it at the "
+            "isa run --stage meals: NOTION_RECIPE_DATABASE_ID is not set — point it at the "
             "recipe database"
         )
-    if args.setup:
+    if args.add_columns:
         clashing = [
             flag
             for flag, given in (
@@ -629,7 +630,8 @@ def dispatch_recipe(args) -> None:
         ]
         if clashing:
             raise SystemExit(
-                f"isa run --stage recipe: --setup cannot be combined with {', '.join(clashing)}"
+                "isa run --stage meals: --add-columns cannot be combined with "
+                f"{', '.join(clashing)}"
             )
         _recipe_setup(args, env, _guard(load_recipes))
         return
@@ -647,7 +649,7 @@ def dispatch_recipe(args) -> None:
                 proceed = True
             elif not sys.stdin.isatty():
                 raise SystemExit(
-                    "isa run --stage recipe --apply: refusing to write without confirmation "
+                    "isa run --stage meals --apply: refusing to write without confirmation "
                     "in a non-interactive run — re-run in a terminal or pass --yes"
                 )
             else:
@@ -698,7 +700,7 @@ def dispatch_recipe(args) -> None:
             print(f"  ⚠ {result['unanswered']} item(s) got no reply and stay Routed.")
         print(
             f"  Review {_rel(d / 'proposals.json')} and {_rel(d / 'rejections.json')}, then:\n"
-            f"  isa run --stage recipe --apply"
+            f"  isa run --stage meals --apply"
         )
         print("Nothing has been written to Notion yet.")
         return
@@ -707,7 +709,7 @@ def dispatch_recipe(args) -> None:
         print(f"\n⏹  stopped · {exc}")
         print(
             "   This won't resolve by retrying now (usage limit / auth). "
-            "Resume later with: isa run --stage recipe"
+            "Resume later with: isa run --stage meals"
         )
         return
     except (RuntimeError, ValueError) as exc:
@@ -743,8 +745,8 @@ def _print_intel_preview(staging: Path) -> None:
 
 
 def _intel_setup(args, env, intel_cfg) -> None:
-    """`intel --setup`: add the columns, options and relation the stage writes. It skips the
-    routing schema, so every write it makes is one the user confirmed."""
+    """`research --add-columns`: add the columns, options and relation the stage writes. It skips
+    the routing schema, so every write it makes is one the user confirmed."""
     from insta_save.destinations.biz_research_log import notion as notion_intel
 
     print(f"Logging to {_rel(setup_logging('intel'))}")
@@ -756,7 +758,7 @@ def _intel_setup(args, env, intel_cfg) -> None:
             return
         if not _confirmed(
             args,
-            "isa run --stage intel --setup",
+            "isa run --stage research --add-columns",
             "Change the Biz Research Log schema as planned?",
             "Apply the setup",
             "rename the title, add the missing columns, options and relation",
@@ -778,11 +780,11 @@ def dispatch_intel(args) -> None:
     env = _guard(_load_env)
     if not env.notion_intel_database_id:
         raise SystemExit(
-            "isa run --stage intel: NOTION_RESEARCH_DATABASE_ID is not set — point it at the "
+            "isa run --stage research: NOTION_RESEARCH_DATABASE_ID is not set — point it at the "
             "Biz Research Log (and share that database with the integration)"
         )
     intel_cfg = _guard(load_intel_config)
-    if args.setup:
+    if args.add_columns:
         clashing = [
             flag
             for flag, given in (
@@ -795,7 +797,8 @@ def dispatch_intel(args) -> None:
         ]
         if clashing:
             raise SystemExit(
-                f"isa run --stage intel: --setup cannot be combined with {', '.join(clashing)}"
+                "isa run --stage research: --add-columns cannot be combined with "
+                f"{', '.join(clashing)}"
             )
         _intel_setup(args, env, intel_cfg)
         return
@@ -807,12 +810,12 @@ def dispatch_intel(args) -> None:
     try:
         if args.apply:
             if not (intel.staging_dir(env) / "replies.json").exists():
-                print("nothing staged — run isa run --stage intel first")
+                print("nothing staged — run isa run --stage research first")
                 return
             _print_intel_preview(intel.staging_dir(env))
             if not _confirmed(
                 args,
-                "isa run --stage intel --apply",
+                "isa run --stage research --apply",
                 "Write the staged saves into the Biz Research Log?",
                 "Apply these saves",
                 "write rows and cells, relate, then verify",
@@ -837,7 +840,7 @@ def dispatch_intel(args) -> None:
             if counts["failed"]:
                 print(
                     f"  ⚠ {counts['failed']} save(s) failed and stay Routed — see the log, "
-                    f"then re-run: isa run --stage intel --apply"
+                    f"then re-run: isa run --stage research --apply"
                 )
             print(f"Handoff for Cowork: {_rel(build_handoff(env, intel_cfg))}")
             return
@@ -868,14 +871,16 @@ def dispatch_intel(args) -> None:
                 f"before --apply"
             )
         _print_intel_preview(d)
-        print(f"  Full preview {_rel(d / 'preview.json')}, then:\n  isa run --stage intel --apply")
+        print(
+            f"  Full preview {_rel(d / 'preview.json')}, then:\n  isa run --stage research --apply"
+        )
         print("Nothing has been written to the Biz Research Log yet.")
     except TerminalBackendError as exc:
         flush_logs()
         print(f"\n⏹  stopped · {exc}")
         print(
             "   This won't resolve by retrying now (usage limit / auth). "
-            "Resume later with: isa run --stage intel"
+            "Resume later with: isa run --stage research"
         )
     except (RuntimeError, ValueError) as exc:
         raise SystemExit(str(exc))

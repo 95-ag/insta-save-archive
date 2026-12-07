@@ -942,10 +942,11 @@ def test_mode_run_ensures_the_schema_but_a_dry_run_does_not(monkeypatch):
     assert "schema" not in calls
 
 
-@pytest.mark.parametrize("argv", [["run", "--setup"], ["run", "--setup", "--stage", "route"],
-                                  ["run", "--setup", "--mode", "first-time"]])
+@pytest.mark.parametrize("argv", [["run", "--add-columns"],
+                                  ["run", "--add-columns", "--stage", "route"],
+                                  ["run", "--add-columns", "--mode", "first-time"]])
 def test_setup_is_refused_outside_the_destination_stages(argv):
-    with pytest.raises(SystemExit, match="--setup: only with"):
+    with pytest.raises(SystemExit, match="--add-columns: only with"):
         isa.main(argv)
 
 
@@ -1374,7 +1375,7 @@ def _run_distribute_cli(monkeypatch, tmp_path, argv, *, preview=None, confirm=No
     isa.main(argv)
 
 
-STAGE = ["run", "--stage", "distribute", "--target", "Page B"]
+STAGE = ["run", "--stage", "knowledge", "--target", "Page B"]
 
 
 def _stub_stage(monkeypatch, seen, *, pending=3):
@@ -1407,7 +1408,7 @@ def _tty(monkeypatch, value=True):
 def test_distribute_requires_a_target(monkeypatch, tmp_path):
     monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(tmp_dir=str(tmp_path)))
     with pytest.raises(SystemExit, match="--target"):
-        isa.main(["run", "--stage", "distribute"])
+        isa.main(["run", "--stage", "knowledge"])
 
 
 def test_distribute_prepare_then_fill_stages_without_applying(monkeypatch, tmp_path, capsys):
@@ -1506,7 +1507,7 @@ def _stub_distribute_setup(monkeypatch, tmp_path, plan, writes):
     monkeypatch.setattr(ke_notion, "setup", lambda env: writes.append(1) or {"relation": "R"})
 
 
-SETUP = ["run", "--stage", "distribute", "--setup"]
+SETUP = ["run", "--stage", "knowledge", "--add-columns"]
 _SETUP_PLAN = {"add_relation": True, "add_action": "create"}
 
 
@@ -1548,7 +1549,7 @@ def test_distribute_setup_with_a_complete_schema_asks_nothing(monkeypatch, tmp_p
 def test_distribute_setup_refuses_a_combined_flag(monkeypatch, tmp_path, flag):
     writes = []
     _stub_distribute_setup(monkeypatch, tmp_path, _SETUP_PLAN, writes)
-    with pytest.raises(SystemExit, match="--setup cannot be combined with"):
+    with pytest.raises(SystemExit, match="--add-columns cannot be combined with"):
         isa.main(SETUP + ["--yes", flag])
     assert writes == []
 
@@ -1586,7 +1587,7 @@ def test_distribute_apply_refuses_on_violations(monkeypatch, tmp_path, capsys):
 def test_distribute_apply_runtime_error_becomes_system_exit(monkeypatch, tmp_path):
     monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.apply",
                         lambda env, **kw: (_ for _ in ()).throw(
-                            RuntimeError("distribute.apply: 'Page B' changed since prepare")))
+                            RuntimeError("knowledge.apply: 'Page B' changed since prepare")))
     with pytest.raises(SystemExit, match="changed since prepare"):
         _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--apply", "--yes"])
 
@@ -1750,7 +1751,7 @@ def test_distribute_rebuild_yes_rebuilds_without_confirm_even_when_not_a_tty(
 
 def test_distribute_rebuild_refusal_surfaces_as_system_exit(monkeypatch, tmp_path):
     def refuse(env, **kw):
-        raise RuntimeError("distribute.rebuild: block b1 is the Quick Access section")
+        raise RuntimeError("knowledge.rebuild: block b1 is the Quick Access section")
 
     with pytest.raises(SystemExit, match="Quick Access"):
         _run_distribute_cli(monkeypatch, tmp_path, STAGE + ["--rebuild"], rebuild_preview=refuse)
@@ -1926,7 +1927,7 @@ def test_recipe_stage_without_apply_writes_nothing(monkeypatch, capsys):
     import cli.isa as isa
 
     seen = _stub_recipe(monkeypatch, staged=3)
-    args = isa.build_parser().parse_args(["run", "--stage", "recipe"])
+    args = isa.build_parser().parse_args(["run", "--stage", "meals"])
     isa.dispatch_run(args)
     assert seen["apply"] == 0 and seen["fill"] == 1
     assert "3" in capsys.readouterr().out
@@ -1937,7 +1938,7 @@ def test_recipe_stage_calls_ensure_schema_before_preparing(monkeypatch):
     import cli.isa as isa
 
     seen = _stub_recipe(monkeypatch)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "meals"]))
     assert seen["order"][:3] == ["ensure_schema", "ensure_routing_schema", "prepare"]
 
 
@@ -1971,7 +1972,7 @@ def test_recipe_setup_shows_its_plan_and_writes_after_yes_without_the_routing_en
 
     seen = _stub_recipe_setup(monkeypatch, _RECIPE_PLAN)
     isa.dispatch_run(
-        isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup", "--yes"])
+        isa.build_parser().parse_args(["run", "--stage", "meals", "--add-columns", "--yes"])
     )
     assert seen["setup"] == 1
     assert seen["order"] == []
@@ -1986,7 +1987,9 @@ def test_recipe_setup_refuses_a_non_interactive_run_without_yes(monkeypatch):
     seen = _stub_recipe_setup(monkeypatch, _RECIPE_PLAN)
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
     with pytest.raises(SystemExit, match="--yes"):
-        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup"]))
+        isa.dispatch_run(
+            isa.build_parser().parse_args(["run", "--stage", "meals", "--add-columns"])
+        )
     assert seen["setup"] == 0
 
 
@@ -2001,7 +2004,7 @@ def test_recipe_setup_writes_nothing_when_the_schema_is_complete(monkeypatch, ca
     }
     seen = _stub_recipe_setup(monkeypatch, plan)
     isa.dispatch_run(
-        isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup", "--yes"])
+        isa.build_parser().parse_args(["run", "--stage", "meals", "--add-columns", "--yes"])
     )
     assert seen["setup"] == 0
     assert "Nothing to set up" in capsys.readouterr().out
@@ -2012,8 +2015,8 @@ def test_recipe_setup_refuses_to_combine_with_another_stage_flag(monkeypatch, fl
     import cli.isa as isa
 
     seen = _stub_recipe_setup(monkeypatch, _RECIPE_PLAN)
-    args = isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup", flag])
-    with pytest.raises(SystemExit, match=f"--setup cannot be combined with {flag}"):
+    args = isa.build_parser().parse_args(["run", "--stage", "meals", "--add-columns", flag])
+    with pytest.raises(SystemExit, match=f"--add-columns cannot be combined with {flag}"):
         isa.dispatch_run(args)
     assert seen["setup"] == 0
 
@@ -2029,14 +2032,16 @@ def test_recipe_setup_turns_a_refusal_into_a_clean_exit(monkeypatch):
 
     monkeypatch.setattr(notion_recipes, "plan_setup", _refuse)
     with pytest.raises(SystemExit, match="'Mood' is a select property"):
-        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe", "--setup"]))
+        isa.dispatch_run(
+            isa.build_parser().parse_args(["run", "--stage", "meals", "--add-columns"])
+        )
 
 
 def test_recipe_stage_stops_when_nothing_is_staged(monkeypatch, capsys):
     import cli.isa as isa
 
     seen = _stub_recipe(monkeypatch, staged=0)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "recipe"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "meals"]))
     assert seen["fill"] == 0
     assert "Nothing" in capsys.readouterr().out
 
@@ -2045,7 +2050,7 @@ def test_recipe_stage_refuses_without_a_configured_recipe_db(monkeypatch):
     import cli.isa as isa
 
     _stub_recipe(monkeypatch, recipe_db="")
-    args = isa.build_parser().parse_args(["run", "--stage", "recipe"])
+    args = isa.build_parser().parse_args(["run", "--stage", "meals"])
     with pytest.raises(SystemExit, match="NOTION_RECIPE_DATABASE_ID"):
         isa.dispatch_run(args)
 
@@ -2057,7 +2062,7 @@ def test_recipe_stage_refuses_a_non_interactive_apply_without_yes(monkeypatch):
 
     _stub_recipe(monkeypatch)
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
-    args = isa.build_parser().parse_args(["run", "--stage", "recipe", "--apply"])
+    args = isa.build_parser().parse_args(["run", "--stage", "meals", "--apply"])
     with pytest.raises(SystemExit, match="--yes"):
         isa.dispatch_run(args)
 
@@ -2066,7 +2071,7 @@ def test_recipe_stage_applies_with_yes(monkeypatch, capsys):
     import cli.isa as isa
 
     seen = _stub_recipe(monkeypatch, counts={"created": 2, "misrouted": 1, "failed": 0})
-    args = isa.build_parser().parse_args(["run", "--stage", "recipe", "--apply", "--yes"])
+    args = isa.build_parser().parse_args(["run", "--stage", "meals", "--apply", "--yes"])
     isa.dispatch_run(args)
     assert seen["apply"] == 1
     out = capsys.readouterr().out
@@ -2282,8 +2287,8 @@ def _stub_intel(
     )
     monkeypatch.setattr(dest, "_load_env", lambda: env)
     if replies:
-        (tmp_path / "tmp" / "intel").mkdir(parents=True, exist_ok=True)
-        (tmp_path / "tmp" / "intel" / "replies.json").write_text("[]", encoding="utf-8")
+        (tmp_path / "tmp" / "research").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "tmp" / "research" / "replies.json").write_text("[]", encoding="utf-8")
     run_cfg = types.SimpleNamespace(intel=types.SimpleNamespace(backend="claude-p", model="m"))
     monkeypatch.setattr(dest, "_load_run", lambda: run_cfg)
     monkeypatch.setattr(dest, "ensure_schema", lambda e: seen["order"].append("ensure_schema"))
@@ -2337,7 +2342,7 @@ def test_intel_stage_without_apply_writes_nothing(monkeypatch, tmp_path, capsys)
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
     assert seen["fill"] == 1 and seen["apply"] == 0 and seen["setup"] == 0
     assert "Nothing has been written" in capsys.readouterr().out
 
@@ -2355,8 +2360,10 @@ def test_intel_loads_its_config_once_and_hands_that_object_to_every_stage(monkey
 
     monkeypatch.setattr(intel_config, "load_intel_config", load)
     seen = _stub_intel(monkeypatch, tmp_path)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply", "--yes"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "research", "--apply", "--yes"])
+    )
     assert len(loads) == 2  # one per command, never per call
     assert len(seen["configs"]) == 4  # prepare, fill, apply, handoff
     assert all(config is sentinel for config in seen["configs"])
@@ -2367,7 +2374,7 @@ def test_intel_stage_refuses_without_intel_db_id(monkeypatch, tmp_path):
 
     _stub_intel(monkeypatch, tmp_path, intel_db="")
     with pytest.raises(SystemExit, match="NOTION_RESEARCH_DATABASE_ID"):
-        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
 
 
 def test_intel_apply_refuses_non_interactive_without_yes(monkeypatch, tmp_path):
@@ -2378,7 +2385,7 @@ def test_intel_apply_refuses_non_interactive_without_yes(monkeypatch, tmp_path):
     seen = _stub_intel(monkeypatch, tmp_path)
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
     with pytest.raises(SystemExit, match="--yes"):
-        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply"]))
+        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research", "--apply"]))
     assert seen["apply"] == 0
 
 
@@ -2389,8 +2396,8 @@ def test_intel_apply_with_nothing_staged_says_so_before_any_prompt(monkeypatch, 
 
     seen = _stub_intel(monkeypatch, tmp_path, replies=False)
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply"]))
-    assert "nothing staged — run isa run --stage intel first" in capsys.readouterr().out
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research", "--apply"]))
+    assert "nothing staged — run isa run --stage research first" in capsys.readouterr().out
     assert seen["apply"] == 0 and seen["handoff"] == 0
 
 
@@ -2402,7 +2409,9 @@ def test_intel_setup_refuses_non_interactive_without_yes(monkeypatch, tmp_path):
     seen = _stub_intel(monkeypatch, tmp_path)
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: False, raising=False)
     with pytest.raises(SystemExit, match="--yes"):
-        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup"]))
+        isa.dispatch_run(
+            isa.build_parser().parse_args(["run", "--stage", "research", "--add-columns"])
+        )
     assert seen["setup"] == 0
 
 
@@ -2410,7 +2419,9 @@ def test_intel_setup_with_yes_applies_the_plan(monkeypatch, tmp_path):
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "research", "--add-columns", "--yes"])
+    )
     assert seen["setup"] == 1
 
 
@@ -2418,7 +2429,9 @@ def test_intel_setup_skips_the_routing_ensures_and_prints_its_plan(monkeypatch, 
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path, plan={"add_columns": {"Kind": "select"}})
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "research", "--add-columns", "--yes"])
+    )
     assert seen["setup"] == 1 and seen["order"] == []
     assert "Kind" in capsys.readouterr().out
 
@@ -2428,7 +2441,9 @@ def test_intel_setup_writes_nothing_when_the_schema_is_complete(monkeypatch, tmp
 
     plan = {"rename_title": False, "add_columns": {}, "add_options": {}, "add_relation": False}
     seen = _stub_intel(monkeypatch, tmp_path, plan=plan)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", "--yes"]))
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "research", "--add-columns", "--yes"])
+    )
     assert seen["setup"] == 0
     assert "Nothing to set up" in capsys.readouterr().out
 
@@ -2438,8 +2453,10 @@ def test_intel_setup_refuses_to_combine_with_another_stage_flag(monkeypatch, tmp
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path)
-    args = isa.build_parser().parse_args(["run", "--stage", "intel", "--setup", flag])
-    with pytest.raises(SystemExit, match=f"--setup cannot be combined with {flag.split('=')[0]}"):
+    args = isa.build_parser().parse_args(["run", "--stage", "research", "--add-columns", flag])
+    with pytest.raises(
+        SystemExit, match=f"--add-columns cannot be combined with {flag.split('=')[0]}"
+    ):
         isa.dispatch_run(args)
     assert seen["setup"] == 0
 
@@ -2455,7 +2472,9 @@ def test_intel_setup_turns_a_refusal_into_a_clean_exit(monkeypatch, tmp_path):
 
     monkeypatch.setattr(notion_intel, "plan_intel_schema", _refuse)
     with pytest.raises(SystemExit, match="'Kind' is a rich_text property"):
-        isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--setup"]))
+        isa.dispatch_run(
+            isa.build_parser().parse_args(["run", "--stage", "research", "--add-columns"])
+        )
 
 
 def test_intel_stage_ensures_both_schemas_before_preparing(monkeypatch, tmp_path):
@@ -2463,7 +2482,7 @@ def test_intel_stage_ensures_both_schemas_before_preparing(monkeypatch, tmp_path
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
     assert seen["order"] == ["ensure_schema", "ensure_routing_schema"]
 
 
@@ -2471,7 +2490,7 @@ def test_intel_prints_the_none_share_warning_above_five_percent(monkeypatch, tmp
     import cli.isa as isa
 
     _stub_intel(monkeypatch, tmp_path, none_share=0.15)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
     assert "above 5%" in capsys.readouterr().out
 
 
@@ -2479,7 +2498,7 @@ def test_intel_no_warning_at_or_below_five_percent(monkeypatch, tmp_path, capsys
     import cli.isa as isa
 
     _stub_intel(monkeypatch, tmp_path, none_share=0.05)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
     assert "above 5%" not in capsys.readouterr().out
 
 
@@ -2487,7 +2506,7 @@ def test_intel_source_id_splits_on_commas(monkeypatch, tmp_path):
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path)
-    args = ["run", "--stage", "intel", "--source-id", "a, b,c"]
+    args = ["run", "--stage", "research", "--source-id", "a, b,c"]
     isa.dispatch_run(isa.build_parser().parse_args(args))
     assert seen["prepare_only"] == {"a", "b", "c"}
 
@@ -2498,7 +2517,7 @@ def test_intel_apply_with_yes_passes_accepted_ids_and_writes_the_handoff(
     import cli.isa as isa
 
     seen = _stub_intel(monkeypatch, tmp_path)
-    args = ["run", "--stage", "intel", "--apply", "--yes", "--accept-possible", "x,y"]
+    args = ["run", "--stage", "research", "--apply", "--yes", "--accept-possible", "x,y"]
     isa.dispatch_run(isa.build_parser().parse_args(args))
     assert seen["apply"] == 1 and seen["accept"] == {"x", "y"} and seen["handoff"] == 1
     assert "cowork-handoff.md" in capsys.readouterr().out
@@ -2514,8 +2533,10 @@ def test_intel_apply_failure_line_says_to_rerun_apply(monkeypatch, tmp_path, cap
         "apply",
         lambda e, **kw: {"created": 1, "updated": 0, "distributed": 0, "none": 0, "failed": 1},
     )
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel", "--apply", "--yes"]))
-    assert "isa run --stage intel --apply" in capsys.readouterr().out
+    isa.dispatch_run(
+        isa.build_parser().parse_args(["run", "--stage", "research", "--apply", "--yes"])
+    )
+    assert "isa run --stage research --apply" in capsys.readouterr().out
 
 
 _PREVIEW = {
@@ -2530,7 +2551,7 @@ _PREVIEW = {
 
 
 def _write_preview(tmp_path):
-    d = tmp_path / "tmp" / "intel"
+    d = tmp_path / "tmp" / "research"
     d.mkdir(parents=True, exist_ok=True)
     (d / "preview.json").write_text(json.dumps(_PREVIEW), encoding="utf-8")
 
@@ -2540,7 +2561,7 @@ def test_intel_dry_run_prints_the_preview_and_the_possible_matches(monkeypatch, 
 
     _stub_intel(monkeypatch, tmp_path)
     _write_preview(tmp_path)
-    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "intel"]))
+    isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
     out = capsys.readouterr().out
     assert "new brand rows 1" in out and "Zorvex" in out and "ZORVEX®" in out
     assert "--accept-possible" in out and "Embroidery" in out and "Country" in out
@@ -2551,7 +2572,7 @@ def test_intel_apply_shows_the_preview_before_it_writes(monkeypatch, tmp_path, c
 
     _stub_intel(monkeypatch, tmp_path)
     _write_preview(tmp_path)
-    args = ["run", "--stage", "intel", "--apply", "--yes"]
+    args = ["run", "--stage", "research", "--apply", "--yes"]
     isa.dispatch_run(isa.build_parser().parse_args(args))
     assert "Zorvex" in capsys.readouterr().out
 
@@ -3020,3 +3041,16 @@ def test_finish_workspace_only_touches_the_named_destinations(monkeypatch, tmp_p
     assert dest.finish_workspace(env, [], tmp_path) == {}
     with pytest.raises(ValueError):
         dest.finish_workspace(env, ["bogus"], tmp_path)
+
+
+def test_old_stage_names_are_not_accepted(capsys):
+    for old in ("distribute", "recipe", "intel"):
+        with pytest.raises(SystemExit):
+            isa.build_parser().parse_args(["run", "--stage", old])
+
+
+def test_add_columns_only_with_a_destination_stage():
+    with pytest.raises(
+        SystemExit, match="--add-columns: only with --stage knowledge, meals or research"
+    ):
+        isa.main(["run", "--stage", "route", "--add-columns"])

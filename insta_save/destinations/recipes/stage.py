@@ -150,7 +150,7 @@ def parse_recipe(obj, *, families, source_id, axes, effort):
 
 
 def staging_dir(env) -> Path:
-    d = Path(env.tmp_dir) / "recipe"
+    d = Path(env.tmp_dir) / "meals"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

@@ -2,7 +2,7 @@
 
 Everything that names the user's own database — its title, columns, constant and derived cells,
 what makes a row a lesson — lives in `config/intel.json`. An absent file is the generic Biz
-Research Log, which `--setup` can create, so the stage never needs the user's names in code.
+Research Log, which `--add-columns` can create, so the stage never needs the user's names in code.
 """
 
 import json

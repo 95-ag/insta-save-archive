@@ -10,7 +10,7 @@
   "deterministic": { "title_mode": "template" },
   "output_language": "english",
   "route": { "batch_size": 25 },
-  "distribute": {
+  "knowledge": {
     "refuse_pages": [
       "Owner Notes",
       "Sample Notebook",

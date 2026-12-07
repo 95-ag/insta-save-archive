@@ -230,7 +230,7 @@ def render_handoff(
     lines = [
         f"# {config.target} — Cowork handoff",
         "",
-        "Written by ISA's `intel` stage and rebuilt after every apply. Each value reads",
+        "Written by ISA's `research` stage and rebuilt after every apply. Each value reads",
         "`column · value · source · trust`; trust is `stated`, `inferred` or `default`.",
         "",
         "## Queue for Cowork",

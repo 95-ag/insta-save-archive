@@ -161,7 +161,7 @@ def _slug(name) -> str:
 
 
 def staging_dir(env, target) -> Path:
-    d = Path(env.tmp_dir) / "distribute" / _slug(target)
+    d = Path(env.tmp_dir) / "knowledge" / _slug(target)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -251,8 +251,8 @@ def prepare(
     a table-only pass."""
     if target in refuse_pages:
         raise RuntimeError(
-            f"distribute: {target!r} holds only your own material and is listed in "
-            "distribute.refuse_pages — nothing is filed into it"
+            f"knowledge: {target!r} holds only your own material and is listed in "
+            "knowledge.refuse_pages — nothing is filed into it"
         )
     page_id = get_knowledge_page(env, target)
     _clear_staging(env, target)
@@ -390,7 +390,7 @@ def fill(
             after = kb_ops.apply_placement(running, new_ops, items)
             problems = kb_ops.ops_violations(current, after, widen_tables=widen, items=items)
             if problems:
-                raise ValueError("distribute reply: " + "; ".join(problems))
+                raise ValueError("knowledge reply: " + "; ".join(problems))
             return new_ops, new_skipped, after
 
         try:
@@ -399,7 +399,7 @@ def fill(
                 model,
                 call=call,
                 sleep=sleep,
-                label=f"distribute.fill: {label}",
+                label=f"knowledge.fill: {label}",
                 check=check,
                 keep=d / "failed-reply.txt",
             )
@@ -441,7 +441,7 @@ def fill(
             after = kb_ops.apply_tables(running, parsed, items)
             problems = kb_ops.ops_violations(current, after, widen_tables=widen, items=items)
             if problems:
-                raise ValueError("distribute table reply: " + "; ".join(problems))
+                raise ValueError("knowledge table reply: " + "; ".join(problems))
             return parsed, after
 
         try:
@@ -450,7 +450,7 @@ def fill(
                 model,
                 call=call,
                 sleep=sleep,
-                label=f"distribute.fill: {target} table pass",
+                label=f"knowledge.fill: {target} table pass",
                 check=check_tables,
                 keep=d / "failed-reply.txt",
             )
@@ -524,10 +524,10 @@ def _load_staged(env, target) -> _Staged:
     different run than apply performs: both rebuild the proposed tree the same way."""
     d = staging_dir(env, target)
     if not (d / "batch.json").exists():
-        raise RuntimeError(f"distribute.apply: nothing staged for {target!r} — run prepare first")
+        raise RuntimeError(f"knowledge.apply: nothing staged for {target!r} — run prepare first")
     if any(not (d / name).exists() for name in ("current.json", "proposal.json")):
         raise RuntimeError(
-            f"distribute.apply: {target!r} is prepared but not filled — "
+            f"knowledge.apply: {target!r} is prepared but not filled — "
             "run the stage without --apply first"
         )
     batch = json.loads((d / "batch.json").read_text(encoding="utf-8"))
@@ -634,7 +634,7 @@ def _append_new(env, parent_id, siblings) -> None:
             run.append(siblings[index])
             index += 1
         if previous_id is None and index < len(siblings):
-            raise RuntimeError("distribute.apply: a block would have to go before the first one")
+            raise RuntimeError("knowledge.apply: a block would have to go before the first one")
         new_ids = append_children(
             env, parent_id, [kb_ops.write_block(n) for n in run], after=previous_id
         )
@@ -722,7 +722,7 @@ def apply(env, *, target, version) -> dict:
     )
     if problems:
         raise RuntimeError(
-            "distribute.apply: the staged proposal breaks a guard — " + "; ".join(problems)
+            "knowledge.apply: the staged proposal breaks a guard — " + "; ".join(problems)
         )
 
     page_id = staged.batch["page_id"]
@@ -737,7 +737,7 @@ def apply(env, *, target, version) -> dict:
         differs = _first_difference(tree.normalise(_without(live, set(removals))), expected)
         if differs:
             raise RuntimeError(
-                f"distribute.apply: verify failed, the page differs from the proposal at "
+                f"knowledge.apply: verify failed, the page differs from the proposal at "
                 f"{differs} — nothing was trashed"
             )
     elif tree.normalise(_without(live, set(removals))) == expected:
@@ -746,7 +746,7 @@ def apply(env, *, target, version) -> dict:
         )
     else:
         raise RuntimeError(
-            f"distribute.apply: {target!r} changed since prepare — re-run prepare to restage"
+            f"knowledge.apply: {target!r} changed since prepare — re-run prepare to restage"
         )
 
     unused_anchor = _unused_template_anchor(live)
@@ -843,7 +843,7 @@ def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
     for node in guard._walk(region):
         if node.type in _HEADING_TYPES and _QUICK_ACCESS_MARKER in tree.plain_text(node):
             raise RuntimeError(
-                f"distribute.rebuild: block {node.id} is the Quick Access section inside the "
+                f"knowledge.rebuild: block {node.id} is the Quick Access section inside the "
                 "content region — edit it in Notion first"
             )
     roots = list(_isa_roots(region))
@@ -878,7 +878,7 @@ def _rebuild_plan(region, page_link_keys) -> _RebuildPlan:
     problems = guard.user_block_violations(region, predicted, widen_tables=set())
     if problems:
         raise RuntimeError(
-            "distribute.rebuild: it would touch the user's text — " + "; ".join(problems)
+            "knowledge.rebuild: it would touch the user's text — " + "; ".join(problems)
         )
     return _RebuildPlan(
         isa_roots=roots,
@@ -921,13 +921,13 @@ def _classified_region(env, target, page_id, urls) -> list:
 
 
 _NO_HEADING_REFUSAL = (
-    "distribute --rebuild did not run for the page {target!r}, and nothing was changed: no items "
+    "knowledge --rebuild did not run for the page {target!r}, and nothing was changed: no items "
     "were reset and no blocks were touched.\n"
     "Why: the page has no heading_1. ISA tells its own entries from your writing by looking "
     "under the page's first heading_1. Without one it cannot tell which blocks are its own, so "
     "a rebuild could delete your text.\n"
     "What to do: either add a heading_1 above the content in Notion and run --rebuild again, "
-    "or leave the page alone. Normal distribute runs still add entries to this page."
+    "or leave the page alone. Normal knowledge runs still add entries to this page."
 )
 
 
@@ -996,7 +996,7 @@ def rebuild(env, *, target) -> dict:
     fresh = _classified_region(env, target, page_id, urls)
     if tree.normalise(fresh) != tree.normalise(region):
         raise RuntimeError(
-            f"distribute.rebuild: {target!r} changed during rebuild — items were already reset "
+            f"knowledge.rebuild: {target!r} changed during rebuild — items were already reset "
             "and nothing on the page was touched; re-running rebuild is safe"
         )
     plan = _rebuild_plan(fresh, _link_keys(urls))

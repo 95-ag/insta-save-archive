@@ -27,7 +27,8 @@ class DistributeConfig:
     backend: str
     model: str
     # Pages that hold only the user's own material, and the ids of user tables the table pass
-    # may widen. Both are distribute-only; the recipe stage shares the dataclass and leaves them empty.
+    # may widen. Both are knowledge-only; the meals stage shares the dataclass and leaves them
+    # empty.
     refuse_pages: tuple = ()
     widen_tables: tuple = ()
 
@@ -61,8 +62,8 @@ class RunConfig:
     output_language: str = "english"
     distribute: DistributeConfig = field(
         default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet"))
-    # Same shape as distribute, so the type is reused rather than cloned. Absent from run.json
-    # means "whatever distribute uses" - both are attended claude-p stages.
+    # Same shape as the knowledge block, so the type is reused rather than cloned. Absent from
+    # run.json means "whatever knowledge uses" - both are attended claude-p stages.
     recipe: DistributeConfig = field(
         default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
     )
@@ -70,6 +71,9 @@ class RunConfig:
         default_factory=lambda: DistributeConfig("claude-p", "claude-sonnet")
     )
     route: RouteConfig = field(default_factory=RouteConfig)
+
+
+RENAMED_RUN_BLOCKS = {"distribute": "knowledge", "recipe": "meals", "intel": "research"}
 
 
 def _require(value, valid, label):
@@ -84,6 +88,9 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
         raise FileNotFoundError(
             f"Run config not found: {p} — run `isa run --mode first-time` to seed it")
     data = json.loads(p.read_text(encoding="utf-8"))
+    for old, new in RENAMED_RUN_BLOCKS.items():
+        if old in data:
+            raise ValueError(f"{p}: the '{old}' block was renamed '{new}' — rename it")
 
     mode = _require(data.get("mode", "incremental"), VALID_MODES, "mode")
     enrich_raw = data.get("enrich", {})
@@ -107,24 +114,24 @@ def load_run_config(path=_DEFAULT_RUN) -> RunConfig:
     title_mode = _require(det_raw.get("title_mode", "template"), VALID_TITLE_MODES,
                           "deterministic.title_mode")
     output_language = data.get("output_language", "english")
-    dist_raw = data.get("distribute", {})
+    dist_raw = data.get("knowledge", {})
     distribute = DistributeConfig(
-        backend=_require(dist_raw.get("backend", "claude-p"), VALID_BACKENDS, "distribute.backend"),
+        backend=_require(dist_raw.get("backend", "claude-p"), VALID_BACKENDS, "knowledge.backend"),
         model=dist_raw.get("model", "claude-sonnet"),
         refuse_pages=tuple(dist_raw.get("refuse_pages", [])),
         widen_tables=tuple(dist_raw.get("widen_tables", [])),
     )
-    rec_raw = data.get("recipe", dist_raw)
+    rec_raw = data.get("meals", dist_raw)
     recipe = DistributeConfig(
         backend=_require(
-            rec_raw.get("backend", distribute.backend), VALID_BACKENDS, "recipe.backend"
+            rec_raw.get("backend", distribute.backend), VALID_BACKENDS, "meals.backend"
         ),
         model=rec_raw.get("model", distribute.model),
     )
-    intel_raw = data.get("intel", dist_raw)
+    intel_raw = data.get("research", dist_raw)
     intel = DistributeConfig(
         backend=_require(
-            intel_raw.get("backend", distribute.backend), VALID_BACKENDS, "intel.backend"
+            intel_raw.get("backend", distribute.backend), VALID_BACKENDS, "research.backend"
         ),
         model=intel_raw.get("model", distribute.model),
     )
