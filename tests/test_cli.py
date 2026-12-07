@@ -1468,7 +1468,7 @@ def test_distribute_reports_nothing_left(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("insta_save.destinations.knowledge_extract.stage.fill",
                         lambda env, **kw: pytest.fail("fill must not run on an empty batch"))
     _run_distribute_cli(monkeypatch, tmp_path, STAGE)
-    assert "Nothing left to distribute" in capsys.readouterr().out
+    assert "Nothing left to file" in capsys.readouterr().out
 
 
 def test_distribute_ensure_schema_runs_before_prepare(monkeypatch, tmp_path):
@@ -2804,8 +2804,16 @@ def test_build_notion_does_not_ask_for_a_page_it_has(monkeypatch, tmp_path):
 def test_build_notion_a_pasted_bad_link_is_a_clean_exit(monkeypatch, tmp_path):
     isa, calls = _setup_world(monkeypatch, tmp_path)
     _terminal(monkeypatch, isa, text="nonsense")
-    with pytest.raises(SystemExit, match="isa build-notion: --page: that is not a Notion page"):
+    with pytest.raises(SystemExit, match="^isa build-notion: that is not a Notion page"):
         _setup(isa)
+    assert calls == []
+
+
+def test_build_notion_a_bad_page_flag_names_the_flag(monkeypatch, tmp_path):
+    isa, calls = _setup_world(monkeypatch, tmp_path)
+    _terminal(monkeypatch, isa)
+    with pytest.raises(SystemExit, match="^isa build-notion: --page: that is not a Notion page"):
+        _setup(isa, "--page", "nonsense")
     assert calls == []
 
 

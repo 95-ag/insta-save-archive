@@ -206,7 +206,7 @@ def apply_intel_schema(
                 },
             )
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: Biz Research Log schema setup failed: {e}") from e
+        raise RuntimeError(f"notion: Biz Research Log column add failed: {e}") from e
 
     idb = client.data_sources.retrieve(data_source_id=idb_ds)["properties"]
     archive = client.data_sources.retrieve(data_source_id=archive_ds)["properties"]

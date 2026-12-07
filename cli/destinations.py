@@ -375,7 +375,7 @@ def _distribute_setup(args) -> None:
             args,
             "isa run --stage knowledge --add-columns",
             "Change the archive and topic pages schemas as planned?",
-            "Apply the setup",
+            "Add the columns",
             "add the archive relation, the page action property and the Boundary columns",
         ):
             print("Cancelled — nothing written.")
@@ -549,7 +549,7 @@ def dispatch_distribute(args) -> None:
             version=version, refuse_pages=run_cfg.distribute.refuse_pages,
             stage_empty=args.tables)
         if n == 0 and not args.tables:
-            print(f"Nothing left to distribute for {args.target!r}.")
+            print(f"Nothing left to file for {args.target!r}.")
             return
         result = distribute.fill(
             env, target=args.target, routes=routes, vocab=vocab, budgets=budgets,
@@ -597,7 +597,7 @@ def _recipe_setup(args, env, cfg) -> None:
             args,
             "isa run --stage meals --add-columns",
             "Change the recipe database and archive schemas as planned?",
-            "Apply the setup",
+            "Add the columns",
             "add the missing columns, options and relations",
         ):
             print("Cancelled — nothing written.")
@@ -760,7 +760,7 @@ def _intel_setup(args, env, intel_cfg) -> None:
             args,
             "isa run --stage research --add-columns",
             "Change the Biz Research Log schema as planned?",
-            "Apply the setup",
+            "Add the columns",
             "rename the title, add the missing columns, options and relation",
         ):
             print("Cancelled — nothing written.")

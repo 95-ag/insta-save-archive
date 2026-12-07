@@ -18,8 +18,8 @@ INTRO_TEXT = (
 
 _NOTION_HOSTS = {"notion.so", "www.notion.so", "notion.com", "www.notion.com", "notion.site"}
 PAGE_LINK_HELP = (
-    "a Notion page link looks like https://www.notion.so/My-Page-<32 letters and numbers>; "
-    "in Notion open the page's ••• menu and choose Copy link"
+    "a Notion page link looks like https://app.notion.com/p/My-Page-<32 letters and numbers>; "
+    "in Notion, open the page's Share menu (or its ••• menu) and choose Copy link"
 )
 _BARE_ID = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _PATH_ID = re.compile(r"(?:^|[-/])([0-9a-fA-F]{32})$")

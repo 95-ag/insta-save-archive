@@ -313,7 +313,7 @@ def test_parse_page_id_accepts_app_notion_com_links():
 def test_parse_page_id_error_shows_what_a_link_looks_like():
     with pytest.raises(ValueError) as exc:
         parse_page_id("https://example.com/x")
-    assert "notion.so/" in str(exc.value) and "Copy link" in str(exc.value)
+    assert "notion.com/p/" in str(exc.value) and "Copy link" in str(exc.value)
 
 
 def test_the_plan_carries_the_page_title_or_untitled(tmp_path):

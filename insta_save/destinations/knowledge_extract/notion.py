@@ -149,7 +149,7 @@ def setup(env: EnvConfig) -> dict:
                 },
             )
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: Knowledge Extract setup failed: {e}") from e
+        raise RuntimeError(f"notion: Knowledge Extract column add failed: {e}") from e
 
     archive = client.data_sources.retrieve(
         data_source_id=_get_data_source_id(client, env.notion_database_id)

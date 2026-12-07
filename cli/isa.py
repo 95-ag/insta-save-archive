@@ -538,7 +538,7 @@ def _dispatch_mode(args) -> None:
     env = _guard(_load_env)
     if args.mode == "first-time":
         ensure_run_json()                      # seed claude-p default if run.json absent
-    run_cfg = _load_run()
+    run_cfg = _guard(_load_run)
     if args.mode == "first-time":
         run_cfg = run_config_gate(run_cfg, select_mode=getattr(args, "select_mode", "inline"))
     # True cold start: a first-time real run with no collections.json yet. The pipeline's
@@ -703,14 +703,16 @@ def _build_notion_parent(
     `--page` or the stored page; two different pages are refused. With neither, a terminal is
     asked for the link and anything else is told to pass `--page`."""
     stored = _stored_parent(env_path)
+    prefix = "isa build-notion: --page: "
     if page is None and stored is None and interactive:
         page = tui.text("Paste the link to your Notion page:")
         if not (page or "").strip():
             return None
+        prefix = "isa build-notion: "
     try:
         given = parse_page_id(page) if page else None
     except ValueError as exc:
-        raise SystemExit(f"isa build-notion: --page: {exc}")
+        raise SystemExit(f"{prefix}{exc}")
     if given and stored and given != stored:
         raise SystemExit(
             f"isa build-notion: --page ({given}) is not the page stored as "
@@ -873,6 +875,8 @@ def _dispatch_build_notion(args) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    if "--setup" in (sys.argv[1:] if argv is None else argv):
+        raise SystemExit("isa run: --setup was renamed --add-columns — use --add-columns")
     args = build_parser().parse_args(argv)
     try:
         refuse_renamed_config(Path("config"))

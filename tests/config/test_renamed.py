@@ -51,3 +51,17 @@ def test_a_mode_run_refuses_an_old_env_key_in_one_line(tmp_path, monkeypatch):
     monkeypatch.setenv("NOTION_TOPICS_DATABASE_ID", "x")
     with pytest.raises(SystemExit, match="in .env was renamed NOTION_KNOWLEDGE_DATABASE_ID"):
         isa.main(["run", "--mode", "incremental"])
+
+
+def test_a_mode_run_refuses_an_old_run_block_in_one_line(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "run.json").write_text('{"distribute": {}}')
+    with pytest.raises(SystemExit, match="'distribute' block was renamed 'knowledge'"):
+        isa.main(["run", "--mode", "incremental"])
+
+
+def test_run_refuses_the_old_setup_flag(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="--setup was renamed --add-columns"):
+        isa.main(["run", "--stage", "knowledge", "--setup"])

@@ -409,5 +409,5 @@ def setup(env: EnvConfig, cfg) -> dict:
                 },
             )
     except _DISTRIBUTE_WRITE_ERRORS as e:
-        raise RuntimeError(f"notion: recipe setup failed: {e}") from e
+        raise RuntimeError(f"notion: recipe column add failed: {e}") from e
     return plan

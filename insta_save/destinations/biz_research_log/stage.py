@@ -150,8 +150,8 @@ def _render_prompt(template: str, options: dict, items, business: str | None = N
     if "{business}" in template:
         if not business:
             raise ValueError(
-                "research.json: set 'business' to a line saying what your business makes or sells "
-                "— the prompt cannot judge what is relevant without it"
+                "config/research.json: set 'business' to a line saying what your business makes "
+                "or sells — the prompt cannot judge what is relevant without it"
             )
         template = template.replace("{business}", business)
     return template.replace("{options}", _render_options(options)).replace(

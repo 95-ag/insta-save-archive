@@ -119,7 +119,7 @@ given it, so this is the one step ISA cannot do for you.
 - Make a new, empty page. Name it anything.
 - Connect your integration to that page. Open the page's `•••` menu, then **More**, then **Add connections**.
   Notion's guide: [add connections to pages](https://www.notion.com/help/add-and-manage-connections-with-the-api).
-- Copy the page's link. **Copy link** is in the page's Share menu.
+- Copy the page's link. Open the page's Share menu (or its `•••` menu) and choose **Copy link**.
 - The page's 32-character id works too.
 - Keep the link for step 6. It does not go into `.env`.
 
@@ -167,7 +167,7 @@ In Notion — inside "<page title>":
       └─ Knowledge Extract    (database, 3 sample topics)
 
 On your computer — in the project folder:
-  .env      2 database ids added
+  .env      your page link and 2 database ids added
   config/   run.json, routes.json   (copied from the examples)
 ```
 
@@ -334,9 +334,11 @@ built (its database id is in `.env`) is shown ticked, and unticking it removes n
   - Separate several with commas.
   - With `--with`, it does not ask which parts.
   - Leave it out in a terminal and it asks.
-- **`--yes`** — skip the question.
+- **`--yes`** — skip the **Build it?** question.
+  - In a terminal, the page and tier questions are still asked.
   - Without it, `isa build-notion` shows its plan and asks first.
   - A run with no terminal and no `--yes` refuses.
+  - With no terminal and no `--with`, only the archive is built.
 
 Which command adds Notion columns, `isa build-notion` or `--add-columns`? See
 [Which command adds Notion columns?](#which-command-adds-notion-columns).
