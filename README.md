@@ -8,21 +8,20 @@ Turn your Instagram saves into a searchable, organized Notion database — each 
 
 ## Contents
 
-**Get started**
+**Start here**
 - [What it is](#what-it-is) — what Insta-Save does, in plain terms
-- [Quickstart](#quickstart) — install, connect one Notion page, run
+- [Getting started](#getting-started) — ten steps, from a fresh clone to a working archive
+- [Words used here](#words-used-here) — every term in one line
 
-**Tier 1 — the archive** (reference)
-- [How it works](#how-it-works) — the pipeline and status flow
-- [Setup](#setup) · [Configuration](#configuration) · [Running](#running) · [Using what's saved](#using-whats-saved) · [Backends](#backends)
+**Reference** (look things up when you need them)
+- [Building the Notion workspace](#building-the-notion-workspace-isa-build-notion) · [Configuration](#configuration) · [Running](#running) · [Using what's saved](#using-whats-saved) · [Backends](#backends)
 - [Calibration](#calibration) · [The enrich loop](#the-enrich-loop-session-backends)
 - [Failures, guardrails, backup](#failures-guardrails-backup) · [Reprocessing](#reprocessing) · [Troubleshooting](#troubleshooting) · [Requirements](#requirements)
+- Tier 2: [Overview](#tier-2--destinations-optional) · [Setup and config](#tier-2-setup-and-config) · [Routing](#routing) · [Using destination databases you already have](#using-destination-databases-you-already-have)
+- [Knowledge Extract](#knowledge-extract-isa-run---stage-knowledge) · [Meal Planning](#meal-planning-isa-run---stage-meals) · [Biz Research Log](#biz-research-log-isa-run---stage-research) · [Tier 2 flags](#tier-2-flags)
 
-**Tier 2 — destinations (optional)**
-- [Overview](#tier-2--destinations-optional) · [Setup and config](#tier-2-setup-and-config) · [Routing](#routing) · [Using destination databases you already have](#using-destination-databases-you-already-have)
-- [Knowledge Extract](#knowledge-extract-isa-run---stage-distribute) · [Recipes](#recipes-isa-run---stage-recipe) · [Biz Research Log](#biz-research-log-isa-run---stage-intel) · [Tier 2 flags](#tier-2-flags)
-
-**Repo**
+**At the end**
+- [How it works](#how-it-works) — the pipeline and the status flow
 - [Repo layout](#repo-layout)
 
 ---
@@ -49,124 +48,294 @@ you care about, and run it. It works through them group by group and writes to N
 and if it's ever interrupted, it picks up right where it left off.
 
 **Two ways to run it:** a **first-time** pass over your whole archive, and an **incremental** pass
-you run later to pick up just the new saves. The [Quickstart](#quickstart) gets you going in a few
-commands; everything past the divider is reference you only reach for when you need it. Once the
-archive works, [Tier 2](#tier-2--destinations-optional) is an optional extra that files saves into
-topic pages, a recipe database or a research log.
+you run later to pick up just the new saves.
 
-## Quickstart
+There are two tiers:
 
-First, two things in Notion:
+- **Tier 1 — the archive.** One Notion row per saved post, with a title, a summary and tags.
+  Everyone needs this.
+- **Tier 2 — destinations (optional).** Files your saves onward: into topic pages (Knowledge Extract),
+  into recipes (Meal Planning), or into a business research log (Biz Research Log).
 
-1. Create an integration (Settings → Integrations) and copy its secret.
-2. Make one empty page. Open its **•••** menu, choose **Connections**, and add your integration.
+Want the full picture of what happens to one post? See [How it works](#how-it-works), at the end.
 
-Then:
+## Getting started
+
+Follow these ten steps in order. Each one starts with where it happens.
+Steps 1 to 9 build the archive (Tier 1). Step 10 is the optional Tier 2.
+Anything you want to look up later is under [Reference](#reference--look-things-up-when-you-need-them).
+
+### Step 1 — What you need
+
+*Before you start.*
+
+- Python 3.12 or newer.
+- `ffmpeg`, a program that handles audio and video. Step 2 installs it.
+- A Notion account.
+- An Instagram account.
+- The `claude` command, installed and logged in. It is the default AI. To log in, run `claude` once and follow what it says.
+- On Windows with WSL: an X server such as VcXsrv running, so the Instagram login window can open (step 7).
+
+### Step 2 — Install the program
+
+*In the terminal, in the project folder.*
 
 ```bash
-# 1. Install
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 playwright install chromium
-sudo apt install ffmpeg              # transcript/OCR media handling
-
-# 2. Add your Notion secret and Instagram username to .env
-cp .env.example .env
-
-# 3. Build your Notion workspace inside the page you made
-isa setup --page "<link to your page>"
-
-# 4. Discover collections + set group / order / extract (interactive, first time)
-#    A browser opens for an Instagram login. Complete it by hand (2FA and captcha too);
-#    the session is saved to session_cookies.json.
-isa discover
-
-# 5. First-time bulk run (group-by-group, with calibration)
-isa run --mode first-time
-
-# 6. Later — pick up new saves
-isa run --mode incremental --fresh
-
-# Anytime
-isa status     # per-group counts, failures, what's left
-isa backup     # snapshot Notion to JSON
+sudo apt install ffmpeg
 ```
 
-Step 3 shows you what it will make and asks first (see [Setup](#setup)). Want the optional
-destinations too? Add `--with knowledge,meals,research` to step 3, or `--with all`.
+You should now be able to run `isa --help` and see a list of commands.
+Run `source .venv/bin/activate` again whenever you open a new terminal in this folder.
+
+### Step 3 — Make a Notion integration
+
+*In your browser, in Notion.*
+
+An integration is the key that lets this program write to your Notion.
+
+- Go to `https://www.notion.so/profile/integrations` and make a new integration for your workspace.
+- Find the integration's secret on its page. It starts with `ntn_`.
+- Keep the secret somewhere you can copy it from in step 5.
+
+Notion changes its screens now and then. If yours look different, follow
+[Notion's own guide](https://developers.notion.com/docs/create-a-notion-integration).
+
+### Step 4 — Make one empty page and connect it
+
+*In Notion.*
+
+ISA builds your workspace inside one page. An integration can only build inside a page you have
+given it, so this is the one step ISA cannot do for you.
+
+- Make a new, empty page. Name it anything.
+- Connect your integration to that page. Look for **Connections** in the page's menu.
+  Notion's guide: [give your integration page permissions](https://developers.notion.com/docs/create-a-notion-integration#give-your-integration-page-permissions).
+- Copy the page's link. The page's 32-character id works too.
+- Keep the link for step 6. It does not go into `.env`.
+
+### Step 5 — Fill in `.env`
+
+*In the terminal, then in an editor.*
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` in an editor. Change two lines and leave every other line as it is:
+
+```
+NOTION_TOKEN=ntn_...           # the secret from step 3
+IG_USERNAME=your_handle        # your Instagram handle, without the @
+```
+
+The page link from step 4 goes to the next step, not into this file.
+`.env` is private and is never committed.
+
+### Step 6 — Build your Notion workspace
+
+*In the terminal.*
+
+```bash
+isa build-notion
+```
+
+It builds your Notion workspace inside the page you connected. It only adds things. Nothing you
+already have is changed. Here is what you will see:
+
+- It asks for the page link from step 4. (Only if `.env` has no page yet.)
+- It asks which parts you want. Tier 1, the archive, is always ticked. Tier 2 is optional.
+  Space ticks a box, enter moves on.
+- It shows a tree of what it will make, and what it will add to your folder. For example:
+
+```text
+In Notion — inside "<page title>":
+  <page title>
+  ├─ ISA Help                 (how-to page)
+  ├─ Archive
+  │   └─ Insta Saves          (database)
+  └─ Knowledge Extract
+      └─ Knowledge Extract    (database, 3 sample topics)
+
+On your computer — in the project folder:
+  .env      2 database ids added
+  config/   run.json, routes.json   (copied from the examples)
+```
+
+- It asks **Build it?** Answer yes to build, or cancel to change nothing.
+
+When it finishes, open the page in Notion. You will see the sections it made, a short `ISA Help` page,
+and an empty `Insta Saves` database. Then it prints what to do next.
+
+To skip the questions, see [Building the Notion workspace](#building-the-notion-workspace-isa-build-notion).
+
+### Step 7 — Find your Instagram collections
+
+*In the terminal, then in a browser window.*
+
+```bash
+isa discover
+```
+
+- A browser window opens on Instagram. Log in yourself, including 2FA or a captcha.
+  ISA never does that part. Your session is saved to `session_cookies.json`.
+- On WSL, the window needs your X server running. If it does not appear, add `--headed`.
+- Back in the terminal, it lists your saved collections. For each one it asks:
+  - which **group** it belongs to;
+  - in what order the groups run;
+  - whether to **extract** it. `yes` means a transcript, slide text and an AI-written title and tags.
+    `no` means the tags come straight from the collection name.
+
+It writes your answers to `config/collections.json`. Run `isa discover` again any time; it only asks
+about new or removed collections.
+
+### Step 8 — First run
+
+*In the terminal.*
+
+```bash
+isa run --mode first-time
+```
+
+It works through one group at a time: extract, then calibrate, then enrich.
+
+- **Calibration** is the one pause. ISA proposes the tags it will use for the group. You review them,
+  edit if you like, and lock them. Nothing is tagged until you lock.
+- After that, ISA reads each post and writes its title, summary and tags.
+- Spot-check the first group, then let it continue.
+
+In Notion, the `Insta Saves` rows fill up. A row marked `Tagged` has its title, summary and tags.
+If the run stops for any reason, run the same command again. It picks up where it stopped.
+The full story is in [How it works](#how-it-works).
+
+### Step 9 — Later runs
+
+*In the terminal.*
+
+```bash
+isa run --mode incremental --fresh   # pick up new saves only
+isa status                           # per-group counts, failures, what's left
+isa backup                           # snapshot Notion to a JSON file
+```
+
+`--fresh` makes ISA look at Instagram again so new saves are found. The tag lists you locked in
+step 8 are reused, so there is no calibration pause.
+
+### Step 10 — Tier 2: file your saves onward (optional)
+
+*Do this only after the archive works.*
+
+Tier 2 files saves into topic pages (Knowledge Extract), recipes (Meal Planning) or a business
+research log (Biz Research Log). Use any one of them, or all three.
+
+- **In the terminal:** build the destinations you want, if step 6 did not.
+
+```bash
+isa build-notion --with knowledge,meals,research   # or: --with all
+```
+
+- **In an editor:** open `config/routes.json`. Add one rule for each of your own tags, saying which
+  page or database it goes to. For research, also open `config/research.json` and write one line
+  about your business in `business`.
+- **In the terminal:** check where saves would go, then route them.
+
+```bash
+isa run --stage route --dry-run
+isa run --stage route
+```
+
+- **In the terminal:** file them, one destination at a time. Each command first stages a proposal and
+  writes nothing. Adding `--apply` asks you to confirm, then writes.
+
+```bash
+isa run --stage knowledge --target "<page name>"
+isa run --stage knowledge --target "<page name>" --apply
+isa run --stage meals
+isa run --stage meals --apply
+isa run --stage research
+isa run --stage research --apply
+```
+
+In Notion, a filed save becomes an entry on a topic page, a row in `Recipes`, or a row in `Biz Research Log`.
+Its archive row changes from `Routed` to `Distributed`.
+
+The details are in the [Tier 2 reference](#tier-2--destinations-optional). For how routing and filing
+fit into the pipeline, see [How it works](#how-it-works).
+
+## Words used here
+
+- **Archive** — the `Insta Saves` database in Notion. One row per saved post.
+- **Tier** — a layer of the program. Tier 1 is the archive. Tier 2 is the optional destinations.
+- **Destination** — a place in Notion where Tier 2 files a save: Knowledge Extract, Meal Planning or Biz Research Log.
+- **`knowledge`, `meals`, `research`** — the three destination names you type. `--stage knowledge` is Knowledge Extract, `--stage meals` is Meal Planning, `--stage research` is Biz Research Log. The same word names its block in `run.json`.
+- **Collection** — one of your saved folders on Instagram.
+- **Group** — a set of collections you treat together. You choose the groups in `isa discover`.
+- **Discover** — `isa discover`. It finds your collections and asks which group each belongs to.
+- **Extract** — read what is inside a post: a transcript of the speech and the text on slides. A collection marked `extract=yes` gets this.
+- **Enrich** — the AI writes a post's title, summary and tags.
+- **Calibrate, calibration** — the one-time check per group where you review and lock the tags the AI may use.
+- **Route** — pick the destination for a tagged post. It only labels the post. It does not file it.
+- **Dry run** — `--dry-run`. Shows what would happen and writes nothing.
+- **`--apply`** — writes a result that an earlier command only staged. It asks you to confirm first.
+- **`--add-columns`** — adds the Notion columns a destination needs to a database you made yourself.
+- **Names kept from older versions.** A few names are stored in Notion or on disk, so they keep their old spelling:
+  - **`Distributed`** — the status of a save that has been filed into a destination.
+  - **`Misrouted`** — the status of a save that could not be filed, for example a post that is not a recipe.
+  - **`route_target`** — the archive column that holds the destination `route` picked.
+  - **`distribute_notes`, `distribute_version`** — archive columns where filing records its notes and its prompt version.
+  - **`stage+action`** — a column on the topic pages database. `inbox` marks a page that has new entries.
+  - **`data/kb-user-blocks.json`** — the guard file that lists text of yours on a topic page, so ISA never removes it.
+  - **`data/idb/`** — where the Biz Research Log keeps its run records and its handoff file.
+  - **`v3.0-distribute`, `v1.0-recipe`, `v1.3-intel`** — the prompt version stamps written onto each filed save.
+  - **`intel: none`** — the note left on a save that Biz Research Log found to be neither a brand nor a lesson.
 
 ---
 
-*Everything below is reference — configuration, the full command surface, and operating recipes.
-Jump to what you need via the [Contents](#contents) above.*
+## Reference — look things up when you need them
 
-## How it works
+Everything below is for looking things up. You do not need to read it to get started.
 
-This section shows how one saved post moves through the pipeline. You do not need it to get started.
+## Building the Notion workspace (`isa build-notion`)
 
-Notion holds all the state. Each post has a `status`. A run reads the status, does the next step
-and writes the new status back. There is no separate queue or database, so a run can always be
-resumed: running it again only picks up posts that still need work.
+[Getting started](#getting-started) steps 3 to 6 walk through this once. This section is the full
+reference for the command.
 
-```mermaid
-flowchart TD
-    A["Imported"] -->|"extract = yes"| B["Queued"]
-    B -->|"transcript and OCR"| C["Extracted"]
-    C -->|"enrich (AI tags it)"| E["Tagged"]
-    A -->|"extract = no: tag from collection"| E
-    E -.->|"route"| F["Routed"]
-    F -.->|"file it"| G["Distributed"]
-    subgraph T2["Tier 2 (optional)"]
-        F
-        G
-    end
-```
-
-Solid arrows are the Tier 1 archive. Dashed arrows are Tier 2, which is optional.
-
-- **Extract path:** posts from collections you mark `extract=yes` get a transcript and OCR, then the AI tags them.
-- **Deterministic path:** posts from collections marked `extract=no` are tagged straight from their collection. There is no transcript and no AI call.
-- **Calibrate:** a one-time check per group. You review and lock the group's tag vocabulary before enrich runs.
-- **Tier 2:** `route` picks a destination for a `Tagged` post. Then you run a stage by hand to file it there: Knowledge Extract, Recipes or Biz Research Log. See [Tier 2](#tier-2--destinations-optional).
-
-`isa run` finds and imports your saves. Then a **sequencer** takes each group through the remaining
-steps, one action at a time. In incremental mode, `--fresh` forces a new crawl so new posts are found.
-
-## Setup
-
-Setup has three small parts: one Notion page, a `.env` file for your secrets, and `isa setup`.
-
-1. **One page.** In Notion, make an empty page. Open its **•••** menu, choose **Connections** and add
-   your integration. This is the only thing ISA cannot do for you, because an integration can only
-   build inside a page it has been given.
-2. **`.env`.** Copy `.env.example` to `.env`, then fill `NOTION_TOKEN` and `IG_USERNAME`.
-3. **`isa setup`.** Run `isa setup --page "<link to your page>"`. It builds the rest.
+`isa build-notion` builds your Notion workspace inside one page you connected. It only adds. It never
+uses a model, so it costs nothing and does the same thing every time.
 
 ```bash
-isa setup --page "<page link or id>"                            # the archive (Tier 1)
-isa setup --page "<page link or id>" --with knowledge,meals     # the archive plus two destinations
-isa setup --with research                                       # add one later; --page is remembered
+isa build-notion                                                        # asks for the page and the parts
+isa build-notion --page "<page link or id>"                             # skips the page question
+isa build-notion --page "<page link or id>" --with knowledge,meals      # the archive plus two destinations
+isa build-notion --with research                                        # add one later; --page is remembered
 ```
+
+In a terminal with no flags it asks which parts to build. Tier 1 is always ticked. A part already
+built (its database id is in `.env`) is shown ticked, and unticking it removes nothing.
 
 | Flag | What it does |
 |---|---|
-| `--page` | The page you connected. A link or an id. You only need it once; ISA stores it as `NOTION_PARENT_PAGE_ID`. A different `--page` later is refused. |
-| `--with` | Which Tier 2 destinations to build: `knowledge`, `meals`, `research`, or `all`. Pick any of them, separated by commas. Leave it out to build only the archive. |
-| `--yes` | Skip the question. Without it, setup shows its plan and asks first. A run with no terminal and no `--yes` refuses. |
+| `--page` | The page you connected. A link or an id. You only need it once; ISA stores it as `NOTION_PARENT_PAGE_ID`. A different `--page` later is refused. Without it, and with no page in `.env`, `isa build-notion` asks for the link. |
+| `--with` | Which Tier 2 destinations to build: `knowledge`, `meals`, `research`, or `all`. Pick any of them, separated by commas. With `--with` it does not ask which parts. Leave it out in a terminal and it asks. |
+| `--yes` | Skip the question. Without it, `isa build-notion` shows its plan and asks first. A run with no terminal and no `--yes` refuses. |
 
-### What `isa setup` builds
+Which command adds Notion columns, `isa build-notion` or `--add-columns`? See
+[Which command adds Notion columns?](#which-command-adds-notion-columns).
 
-Setup shows you the plan, then makes it. It never uses a model, so it costs nothing and does the same
-thing every time.
+### What `isa build-notion` builds
+
+It shows you the plan as a tree, then makes it.
 
 On your page it makes these sections, in this order:
 
 - **Archive (Tier 1)** — the `Insta Saves` database. One row per saved post.
-- **Knowledge Extract (Tier 2)** — a database of topic pages, with the `Boundary`, `Boundary owns` and `Boundary redirects` columns. When that database has no pages yet, setup adds three sample topics: `Tips & How-tos`, `Ideas & Inspiration` and `Tools & Resources`.
+- **Knowledge Extract (Tier 2)** — a database of topic pages, with the `Boundary`, `Boundary owns` and `Boundary redirects` columns. When that database has no pages yet, it adds three sample topics: `Tips & How-tos`, `Ideas & Inspiration` and `Tools & Resources`.
 - **Meal Planning (Tier 2)** — the `Recipes` and `Grocery` databases.
 - **Biz Research Log (Tier 2)** — a database with a row per brand or lesson.
 
-Each database is a full page of its own, and every column setup makes has a short description in
+Each database is a full page of its own, and every column it makes has a short description in
 Notion saying what it holds and whether you may edit it. At the top of the page there is a short intro
 and a sub-page called `ISA Help`, which holds the how-to text for the tiers you chose.
 
@@ -175,29 +344,30 @@ It also tidies up your folder:
 - **`.env`** — it writes each database id into `.env`, but only on a line that is missing or empty. A value
   already there is never changed. Every other line stays as it was.
 - **`config/`** — it copies each template to its real name, but only when that file does not exist yet.
-  Nothing is overwritten. The archive gets `run.json`. Knowledge Extract gets `routes.json`. Meals get
-  `routes.json` and `recipes.json`. Research gets `routes.json` and `intel.json`.
-- **Guard file** — for Knowledge Extract it writes `{}` to `data/kb-user-blocks.json` (or the path in `KB_USER_BLOCKS`) when that file
+  Nothing is overwritten. The archive gets `run.json`. Knowledge Extract gets `routes.json`. Meal Planning
+  gets `routes.json` and `meals.json`. Biz Research Log gets `routes.json` and `research.json`.
+- **Guard file** — for Knowledge Extract it writes `{}` to `data/kb-user-blocks.json` (or the path in `KNOWLEDGE_USER_BLOCKS`) when that file
   is missing, and only when the topics database has no pages yet. A fresh database has none of your writing to protect.
 
 `collections.json` and `tags.json` are not copied. `isa discover` and calibration write them.
 
-Running it again is safe. Setup creates nothing that already exists, and it never replaces a database
-whose id is in `.env`. If an id in `.env` cannot be read, setup stops and names the variable: check
+Running it again is safe. It creates nothing that already exists, and it never replaces a database
+whose id is in `.env`. If an id in `.env` cannot be read, it stops and names the variable: check
 that the database is shared with the integration. If the page cannot be read, connect the
 integration to it.
 
-When it finishes, setup prints what is next: `isa discover`, then `isa run --mode first-time`. After
-research setup, fill `business` in `config/intel.json`. After your first calibration, add a topic rule
-for each of your own tags to `config/routes.json` (see [Routing](#routing)).
+When it finishes, it shows the same tree with a tick against each thing made, then prints what is next:
+`isa discover`, then `isa run --mode first-time`. After Biz Research Log, fill `business` in
+`config/research.json`. After your first calibration, add a topic rule for each of your own tags to
+`config/routes.json` (see [Routing](#routing)).
 
 **`.env`** (secrets — never committed):
 
 | Variable | Meaning |
 |---|---|
 | `NOTION_TOKEN` | Notion integration secret |
-| `NOTION_PARENT_PAGE_ID` | the page you connected; written by `isa setup` |
-| `NOTION_DATABASE_ID` | 32-char archive database ID; written by `isa setup` |
+| `NOTION_PARENT_PAGE_ID` | the page you connected; written by `isa build-notion` |
+| `NOTION_DATABASE_ID` | 32-char archive database ID; written by `isa build-notion` |
 | `IG_USERNAME` | Instagram handle (no `@`) |
 | `ANTHROPIC_API_KEY` | only for the `api` enrich backend |
 | `OLLAMA_HOST` | only for `local`, and only if Ollama is not on the default `localhost:11434`; the Ollama client reads it. The startup check always tries `localhost:11434` |
@@ -208,8 +378,8 @@ The destination variables (Tier 2) are listed under [Tier 2 setup and config](#t
 
 ### Using databases you already have
 
-You do not have to use `isa setup`. If you already have the archive database, set it up by hand:
-create a full-page database, create an integration (Settings → Integrations), connect it to the
+You do not have to use `isa build-notion`. If you already have the archive database, set it up by hand:
+create a full-page database, create an integration (see [Getting started](#getting-started) step 3), connect it to the
 database, then copy the integration secret and the 32-char database ID from the URL into `.env`. The
 database must exist and be shared with the integration. Its title column stays as Notion made it, and
 the tool creates the other columns it needs the first time you run it.
@@ -221,7 +391,7 @@ destination you made by hand, see
 ## Configuration
 
 Config files tell the tool how to run and what your saves are called. They all live in `config/`.
-`isa setup` copies the templates you need, so you edit a file rather than start one.
+`isa build-notion` copies the templates you need, so you edit a file rather than start one.
 Everything there is gitignored except the `*.example.json` templates, so a new file stays private by default.
 
 | File | Tier | What it holds | Template |
@@ -230,8 +400,8 @@ Everything there is gitignored except the `*.example.json` templates, so a new f
 | `collections.json` | 1 | groups, their order, and which collections get extracted | `collections.example.json` |
 | `tags.json` | 1 | the tag vocabulary | `tags.example.json` |
 | `routes.json` | 2 | tag / collection / group → route target | `routes.example.json` |
-| `recipes.json` | 2 | the Recipes destination | `recipes.example.json` |
-| `intel.json` | 2 | the Biz Research Log destination | `intel.example.json` |
+| `meals.json` | 2 | the Meal Planning destination | `meals.example.json` |
+| `research.json` | 2 | the Biz Research Log destination | `research.example.json` |
 | `prompts/` | 1 and 2 | your own copy of a shipped prompt | — |
 
 The Tier 2 files are covered under [Tier 2 setup and config](#tier-2-setup-and-config).
@@ -267,7 +437,7 @@ Template: `run.example.json`.
 - **`batch.max_image_tokens`** — the most image tokens in one vision batch (about 1600 per slide). The text lane uses `max_char_budget` instead.
 - **`guardrails`** — hard caps. A run stops before passing them. Set `max_spend_usd` if you use the `api` backend.
 
-The `route`, `distribute`, `recipe` and `intel` blocks belong to Tier 2 — see Tier 2 setup and config in the README.
+The `route`, `knowledge`, `meals` and `research` blocks belong to Tier 2 — see Tier 2 setup and config in the README.
 
 ### `collections.json` — groups, grouping and extract
 
@@ -334,7 +504,7 @@ vocabulary is already locked.
 **Flag reference (allowed values):**
 ```
 isa run   --mode  {first-time | incremental}        # default: incremental
-          --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | distribute | recipe | intel}   # route…intel are Tier 2
+          --stage {discover | ingest | select | extract | calibrate | enrich | deterministic | route | knowledge | meals | research}   # route…research are Tier 2
           --group <name>        # restrict to one group (e.g. calibrate a single group)
           --limit <N>           # cap items processed this run
           --lane  {text | vision}   # enrich only: limit to one lane (text=Reels/IGTV, vision=Carousels/Posts); omitted = drain text, then vision when the backend can see images
@@ -463,9 +633,9 @@ Common errors and what to do about them.
 
 | Symptom | Fix |
 |---|---|
-| `isa setup` stops and names an id in `.env` | that database cannot be read. First check it is shared with the integration (••• → Connections). Emptying the line makes setup create a new, empty database instead |
-| `isa setup` says the page cannot be read | connect the integration to the page you gave `--page` |
-| `isa setup` refuses a different `--page` | a page is already stored as `NOTION_PARENT_PAGE_ID`. Use that one, or change the line yourself |
+| `isa build-notion` stops and names an id in `.env` | that database cannot be read. First check it is shared with the integration (••• → Connections). Emptying the line makes `isa build-notion` create a new, empty database instead |
+| `isa build-notion` says the page cannot be read | connect the integration to the page you gave `--page` |
+| `isa build-notion` refuses a different `--page` | a page is already stored as `NOTION_PARENT_PAGE_ID`. Use that one, or change the line yourself |
 | `Ollama not reachable` | `sudo systemctl start ollama` (or `ollama serve`); the startup check looks at `localhost:11434` (the Ollama client itself reads `OLLAMA_HOST`) |
 | `ANTHROPIC_API_KEY not set` (api backend) | add it to `.env`, or switch `enrich.backend` |
 | `claude: command not found` (claude-p backend) | install the Claude CLI and ensure it's on PATH |
@@ -490,14 +660,15 @@ Everything above fills your archive database with tagged saves. Tier 2 goes one 
 (ISA from here on) **files each save somewhere you will look**: `route` labels every `Tagged` item with a destination,
 and three attended stages turn a routed item into content there.
 
-| Destination | CLI stage | Files a save as | Database env var |
+| Destination | `--stage` | Files a save as | Database env var |
 |---|---|---|---|
-| **Knowledge Extract** | `distribute` | an entry on a topic page | `NOTION_TOPICS_DATABASE_ID` |
-| **Recipes** | `recipe` | one row per recipe | `NOTION_RECIPE_DATABASE_ID` (+ `NOTION_GROCERY_DATABASE_ID`) |
-| **Biz Research Log** | `intel` | a row per brand or lesson | `NOTION_RESEARCH_DATABASE_ID` |
+| **Knowledge Extract** | `knowledge` | an entry on a topic page | `NOTION_KNOWLEDGE_DATABASE_ID` |
+| **Meal Planning** | `meals` | one row per recipe | `NOTION_RECIPE_DATABASE_ID` (+ `NOTION_GROCERY_DATABASE_ID`) |
+| **Biz Research Log** | `research` | a row per brand or lesson | `NOTION_RESEARCH_DATABASE_ID` |
 
 You can use any one of them, or all three. None needs another. The quickest way to start is
-`isa setup --page "<link>" --with knowledge,meals,research` (see [Setup](#setup)). It builds the
+`isa build-notion --page "<link>" --with knowledge,meals,research` (see
+[Building the Notion workspace](#building-the-notion-workspace-isa-build-notion)). It builds the
 databases, so you do not have to.
 
 - **`route`** also runs by itself inside `isa run --mode first-time|incremental`, once `routes.json`
@@ -506,39 +677,49 @@ databases, so you do not have to.
 - **The three destination stages** are attended only. They never run as part of a mode.
 - **A plain run** stages a proposal and writes no content. It does mark saves that are already filed
   as `Distributed`, with no AI call.
-- **`--apply` and `--setup`** ask you to confirm first. `--yes` skips the question. A
+- **`--apply` and `--add-columns`** ask you to confirm first. `--yes` skips the question. A
   non-interactive run without `--yes` refuses.
 
 The database names above are the ones the examples use. You can title your databases anything in
 Notion. What must match is the route target: the page title for Knowledge Extract, and `target` in
-`recipes.json` or `intel.json` for the other two.
+`meals.json` or `research.json` for the other two.
+
+### Which command adds Notion columns?
+
+Two commands add what a destination needs in Notion. Pick by how you started:
+
+- **`isa build-notion`** — for a fresh start. It builds the databases itself, inside one page you
+  connected, and adds their columns.
+- **`isa run --stage <knowledge|meals|research> --add-columns`** — for databases you made yourself. It only
+  adds the missing columns and relations to the databases named in `.env`. See
+  [Using destination databases you already have](#using-destination-databases-you-already-have).
 
 ### Tier 2 setup and config
 
-This section lists the settings every destination shares. If you ran `isa setup --with ...`, the
+This section lists the settings every destination shares. If you ran `isa build-notion --with ...`, the
 database ids and the config files are already in place.
 
-**`.env`** — one database id per destination you use, plus optional version stamps. `isa setup` writes
+**`.env`** — one database id per destination you use, plus optional version stamps. `isa build-notion` writes
 the ids:
 
 | Variable | Meaning |
 |---|---|
-| `NOTION_TOPICS_DATABASE_ID` | Knowledge Extract: the topic pages database id |
-| `DISTRIBUTE_VERSION` | optional; overrides the default distribute prompt version (`v3.0-distribute`) |
-| `KB_USER_BLOCKS` | optional; the user-block guard file `distribute` requires (default `data/kb-user-blocks.json`) — see [Knowledge Extract](#knowledge-extract-isa-run---stage-distribute) |
+| `NOTION_KNOWLEDGE_DATABASE_ID` | Knowledge Extract: the topic pages database id |
+| `KNOWLEDGE_VERSION` | optional; overrides the default Knowledge Extract prompt version (`v3.0-distribute`) |
+| `KNOWLEDGE_USER_BLOCKS` | optional; the user-block guard file `knowledge` requires (default `data/kb-user-blocks.json`) — see [Knowledge Extract](#knowledge-extract-isa-run---stage-knowledge) |
 | `NOTION_RECIPE_DATABASE_ID` | Recipes: the recipe database id |
 | `NOTION_GROCERY_DATABASE_ID` | Recipes: the grocery database id, to link ingredients |
-| `RECIPE_VERSION` | optional; overrides the default recipe prompt version (`v1.0-recipe`) |
+| `MEALS_VERSION` | optional; overrides the default Meal Planning prompt version (`v1.0-recipe`) |
 | `NOTION_RESEARCH_DATABASE_ID` | Biz Research Log: the research database id |
-| `RESEARCH_VERSION` | optional; overrides the default intel prompt version (`v1.3-intel`) |
+| `RESEARCH_VERSION` | optional; overrides the default Biz Research Log prompt version (`v1.3-intel`) |
 
-**Config files** — `isa setup` copies the template from `config/`. Copy it yourself if you did not use setup:
+**Config files** — `isa build-notion` copies the template from `config/`. Copy it yourself if you did not use `isa build-notion`:
 
 | File | Template | Covered under |
 |---|---|---|
 | `routes.json` | `routes.example.json` | [Routing](#routing) |
-| `recipes.json` | `recipes.example.json` | [Recipes](#recipes-isa-run---stage-recipe) |
-| `intel.json` | `intel.example.json` | [Biz Research Log](#biz-research-log-isa-run---stage-intel) |
+| `meals.json` | `meals.example.json` | [Meal Planning](#meal-planning-isa-run---stage-meals) |
+| `research.json` | `research.example.json` | [Biz Research Log](#biz-research-log-isa-run---stage-research) |
 
 Knowledge Extract has no config file of its own beyond `routes.json`; its other settings are in `run.json`.
 
@@ -547,18 +728,18 @@ Knowledge Extract has no config file of its own beyond `routes.json`; its other 
 ```json
 {
   "route": { "batch_size": 25 },
-  "distribute": { "refuse_pages": ["Personal Notes"], "widen_tables": [] },
-  "recipe": { "model": "claude-sonnet" },
-  "intel": { "model": "claude-sonnet" }
+  "knowledge": { "refuse_pages": ["Personal Notes"], "widen_tables": [] },
+  "meals": { "model": "claude-sonnet" },
+  "research": { "model": "claude-sonnet" }
 }
 ```
 
-- **`route`** — `batch_size` (items per boundary-check call, default 25), `model` (defaults to distribute's). The check itself is the `--boundary-check` flag (see [Boundary check](#boundary-check-optional-a-flag)); an old `boundary_check` key here is ignored with a warning.
-- **`distribute`** — `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
-- **`recipe`**, **`intel`** — `model` for those stages; an absent key uses distribute's.
+- **`route`** — `batch_size` (items per boundary-check call, default 25), `model` (defaults to the `knowledge` model). The check itself is the `--boundary-check` flag (see [Boundary check](#boundary-check-optional-a-flag)); an old `boundary_check` key here is ignored with a warning.
+- **`knowledge`** — `model` (default `claude-sonnet`), `refuse_pages` (pages holding only your own material; nothing is filed into them), `widen_tables` (block ids of your tables a table pass may add columns to).
+- **`meals`**, **`research`** — `model` for those stages; an absent key uses the `knowledge` model.
 
 The three destination stages always run on `claude -p`, whatever `backend` says. A `backend` key in
-these blocks is checked for a valid name, and only `distribute.backend` has any effect: it sets the
+these blocks is checked for a valid name, and only `knowledge.backend` has any effect: it sets the
 size of each batch. Leave it out.
 
 To change a stage's prompt, put your own copy in `config/prompts/` (see [Configuration](#configuration)):
@@ -569,7 +750,7 @@ To change a stage's prompt, put your own copy in `config/prompts/` (see [Configu
 
 Routing decides which destination each `Tagged` post should go to. You need it before any destination stage can find work.
 
-`isa setup` copies `config/routes.example.json` to `config/routes.json`. If you did not use setup, copy
+`isa build-notion` copies `config/routes.example.json` to `config/routes.json`. If you did not use `isa build-notion`, copy
 it yourself. Either way, it holds a rule into each destination. A rule maps a tag (or primary topic, collection or group) to a **route target** — the name of
 a Knowledge Extract page, of the recipe database, or of the research database:
 
@@ -588,7 +769,7 @@ a Knowledge Extract page, of the recipe database, or of the research database:
 }
 ```
 
-The first three `by_tag` rules send the content types to the three sample topics that `isa setup`
+The first three `by_tag` rules send the content types to the three sample topics that `isa build-notion`
 makes in an empty topics database. That way a save reaches a topic with no edits. The last two send recipes and brand research to
 their own databases. A `by_primary_topic`, `by_collection` and `by_group` rule is an example: rename
 the names to your own, or delete them.
@@ -632,7 +813,7 @@ isa run --stage route --reroute --dry-run   # preview before/after counts, write
 moving it to the page that does (or leaving it `Tagged` when none does). It needs `Boundary`, `Boundary
 owns` and `Boundary redirects` text properties on the topic pages describing what each page is for;
 without them, routing is by `routes.json` alone. A proposal that is not a candidate page — it has no
-`Boundary` text, it is in `distribute.refuse_pages`, or it is another stage's target such as the
+`Boundary` text, it is in `knowledge.refuse_pages`, or it is another stage's target such as the
 recipe or research database — stands untouched.
 
 Run it with `--dry-run` first: the dry run calls the model, prints each item it would move with
@@ -661,14 +842,14 @@ routes.
 
 ### Using destination databases you already have
 
-`isa setup --with ...` builds these databases for you. This section is for a destination database you
+`isa build-notion --with ...` builds these databases for you. This section is for a destination database you
 made yourself. The steps are the same for all three destinations:
 
 1. In Notion, create the destination database (for Knowledge Extract, the topic pages database).
    The generic name above is only a suggestion.
 2. Open its **Connections** menu and add the same integration you gave the archive database.
 3. Copy its 32-character id from the URL into `.env` under the variable in the table.
-4. Run `isa run --stage <stage> --setup`. It adds what is missing — the destination's columns where it
+4. Run `isa run --stage <stage> --add-columns`. It adds what is missing — the destination's columns where it
    has any, and the two-way relation to the archive database — and reports what is live.
    - It shows its plan and asks before writing; `--yes` skips the prompt, and a non-interactive run
      refuses without it.
@@ -676,26 +857,26 @@ made yourself. The steps are the same for all three destinations:
    - It never converts or repoints a property of the same name: it stops and says which one to rename
      or remove.
    - Repeating it changes nothing once everything exists.
-   - `--setup` cannot be combined with `--apply`, `--target`, `--rebuild` or `--tables`.
+   - `--add-columns` cannot be combined with `--apply`, `--target`, `--rebuild` or `--tables`.
 5. Add the destination's config file if it has one (below), then run the stage.
 
-**Option values.** In `intel`, a select or multi-select value that is not among the column's live
+**Option values.** In `research`, a select or multi-select value that is not among the column's live
 options is not added by ISA: it is dropped from the row and reported in the staging queue, so add the
-options you want to those columns in Notion before the first run. In `recipe`, the model is given the
-allowed values — the list under `axes` in `recipes.json`, or the column's live options when the entry
+options you want to those columns in Notion before the first run. In `meals`, the model is given the
+allowed values — the list under `axes` in `meals.json`, or the column's live options when the entry
 is `null` — and a reply outside them rejects that save, which `--apply` marks `Misrouted` with the
 reason. Values from `tag_axes` are written as configured and are not checked against the live options.
 
-### Knowledge Extract (`isa run --stage distribute`)
+### Knowledge Extract (`isa run --stage knowledge`)
 
-`route` only **labels** an item's destination (`route_target`); `distribute` files a routed item into
+`route` only **labels** an item's destination (`route_target`); `knowledge` files a routed item into
 its target topic page and sets a two-way relation back to the archive item. It is attended only, and
-every apply goes through a review. A page holds your own writing as well as ISA's, so distribute only
+every apply goes through a review. A page holds your own writing as well as ISA's, so `knowledge` only
 ever **adds after** your blocks and removes only what it wrote itself.
 
-**Notion setup.** `isa setup --with knowledge` makes all of this for you: the database, the relation, `stage+action`, and, when the topics database has no pages yet, the three sample topic pages and the guard file. If you made your own, create a database whose rows are your topic pages (one page per route target, titled
-exactly as the target is named in `routes.json`), share it, set `NOTION_TOPICS_DATABASE_ID`, then run
-`isa run --stage distribute --setup`. Setup creates:
+**Notion setup.** `isa build-notion --with knowledge` makes all of this for you: the database, the relation, `stage+action`, and, when the topics database has no pages yet, the three sample topic pages and the guard file. If you made your own, create a database whose rows are your topic pages (one page per route target, titled
+exactly as the target is named in `routes.json`), share it, set `NOTION_KNOWLEDGE_DATABASE_ID`, then run
+`isa run --stage knowledge --add-columns`. `--add-columns` creates:
 - the two-way relation from the archive to the pages (named `Knowledge Extract`), when no archive
   property already points at that database;
 - the `stage+action` multi-select on the topic pages database, with an `inbox` option, when it is
@@ -711,13 +892,13 @@ property named `Knowledge Extract`.
 appended to the end of the page. A page may also follow the optional template: the first `heading_1`
 is the content anchor, and everything above it (table of contents, a `Quick Access` block) is left
 untouched. `Quick Access`, if you have one, sits above that first heading_1 as a smaller heading
-(H2 or H3). Distribute refuses a page whose first heading_1 is Quick Access, and `--rebuild` refuses a
+(H2 or H3). `knowledge` refuses a page whose first heading_1 is Quick Access, and `--rebuild` refuses a
 page with a Quick Access heading below the first heading_1. `--rebuild` also refuses a page with no
 `heading_1` at all, because without one ISA cannot tell its own entries from your writing; normal
-distribute runs still add entries to such a page.
+`knowledge` runs still add entries to such a page.
 
-**Your text is guarded.** `distribute` and `--rebuild` refuse to run without the file
-`data/kb-user-blocks.json` (or the file named by `KB_USER_BLOCKS`).
+**Your text is guarded.** `isa run --stage knowledge` and `--rebuild` refuse to run without the file
+`data/kb-user-blocks.json` (or the file named by `KNOWLEDGE_USER_BLOCKS`).
 
 - The file lists blocks known to be yours, matched by a hash of their live text. This includes your
   text that an ISA entry was merged onto.
@@ -731,7 +912,7 @@ mkdir -p data && echo '{}' > data/kb-user-blocks.json
 ```
 
 A proposal that removes, rewords, reorders or re-parents a block of yours, drops a link from it, or
-loses or invents a fact is refused, with no override. `run.json` → `distribute.refuse_pages` lists
+loses or invents a fact is refused, with no override. `run.json` → `knowledge.refuse_pages` lists
 pages that hold only your own material; nothing is filed into them.
 
 **What it writes.** The model returns placement operations, not a rewritten page. Python applies them
@@ -745,13 +926,13 @@ There is one link per entry, never a line that gathers several.
 
 - An item that repeats an existing entry **merges** into it, and its link is added.
 - An item that covers your own text merges after your words, which stay untouched.
-- An item too thin for an entry (a cover slide, a promo) becomes a one-line **pointer**. It is filed, never rejected, so distribute never sets `Misrouted`.
+- An item too thin for an entry (a cover slide, a promo) becomes a one-line **pointer**. It is filed, never rejected, so `knowledge` never sets `Misrouted`.
 - New facts come only from the item's title and summary. A number or name the item does not carry is refused and the call is retried.
 
 **Table pass.** `fill` then runs a second call that groups entries which share the same few facts
 (websites, tools, fonts, prompts) into a table, with the IG link as the last column. `--tables`
 runs only that pass, for a page with nothing new to file. A table of your own is never touched —
-except the ones listed in `run.json` → `distribute.widen_tables` (block ids), which may gain
+except the ones listed in `run.json` → `knowledge.widen_tables` (block ids), which may gain
 columns, and only if every cell you wrote comes through byte for byte.
 
 **Commands.**
@@ -763,16 +944,16 @@ Route first (`isa run --stage route`), then file one topic page at a time. It st
 so nothing is written until you apply.
 
 ```bash
-isa run --stage distribute --target "<page name>"             # stage a proposal + diff, no page write
-isa run --stage distribute --target "<page name>" --apply     # confirm, then write
-isa run --stage distribute --target "<page name>" --rebuild   # remove ISA's entries, keep your text
-isa run --stage distribute --target "<page name>" --tables    # run only the table pass
+isa run --stage knowledge --target "<page name>"             # stage a proposal + diff, no page write
+isa run --stage knowledge --target "<page name>" --apply     # confirm, then write
+isa run --stage knowledge --target "<page name>" --rebuild   # remove ISA's entries, keep your text
+isa run --stage knowledge --target "<page name>" --tables    # run only the table pass
 ```
 <!-- /help -->
 
 The first command writes **no page content**. It touches Notion in two small ways: it ensures the
-archive schema has the distribute properties and statuses, and it marks items already linked to
-the page as `Distributed` without a model call. It stages `tmp/distribute/<slug>/` — `review.txt`
+archive schema has the `distribute_*` columns and the `Routed` / `Distributed` / `Misrouted` statuses, and it marks items already linked to
+the page as `Distributed` without a model call. It stages `tmp/knowledge/<slug>/` — `review.txt`
 (the page as it would read) and `diff.txt` (what changes) — and prints a summary: items placed,
 tables, items skipped as already covered, items in no op (they stay `Routed`), and any guard
 violation.
@@ -793,7 +974,7 @@ returns the items to `Routed`, keeping your text. It trashes every block that is
 its children), cuts a block ISA merged onto back to your own words (using the recorded prefix length),
 and trashes a heading only when this removal left it empty. Every other block stays. Every item related
 to the page loses its relation. One that is `Distributed` or `Misrouted` also goes back to `Routed`,
-with its `route_target` kept and the distribute notes cleared; an item in any other status loses only its relation. An item whose link sits
+with its `route_target` kept and its `distribute_notes` cleared; an item in any other status loses only its relation. An item whose link sits
 in a block of yours with no recorded prefix stays related and `Distributed` — that block stays too.
 Items are reset **before** the page is touched, then the page is re-read and the removal re-checked
 against your blocks; a page that changed meanwhile is refused. Trashed blocks are restorable from
@@ -808,10 +989,10 @@ and clears the page's staging directory. After it, run the stage and `--apply` t
 
 - **`config/routes.json`** — says which tag goes to which topic page. A target is a page title in your
   Knowledge Extract database. Add a rule for each of your own tags. See Routing in the README.
-- **`config/run.json`, `distribute`** — `model`, `refuse_pages` (pages of your own writing that nothing
+- **`config/run.json`, `knowledge`** — `model`, `refuse_pages` (pages of your own writing that nothing
   is filed into) and `widen_tables` (your tables a table pass may add columns to).
 - **`data/kb-user-blocks.json`** — the guard file. `{}` is right for a fresh workspace.
-- **`NOTION_TOPICS_DATABASE_ID`** — in `.env`. Written by `isa setup`.
+- **`NOTION_KNOWLEDGE_DATABASE_ID`** — in `.env`. Written by `isa build-notion`.
 <!-- /help -->
 
 <!-- help:use:knowledge -->
@@ -823,7 +1004,7 @@ post (`🔗`, or `🎬 Watch:` for a reel) and a few labelled points such as `Wh
 - **Jump from a post.** On a row in `Insta Saves`, the `Knowledge Extract` column links to the page that holds it.
 - **Write your own.** Add anything you like to a page. ISA only adds after your blocks, and it never
   rewrites or removes them.
-- **Pick the right page.** Setup adds the `Boundary` columns (empty). Fill in what a page owns and
+- **Pick the right page.** `isa build-notion` adds the `Boundary` columns (empty). Fill in what a page owns and
   what it redirects, and the boundary check can place saves by them.
 <!-- /help -->
 
@@ -832,41 +1013,41 @@ post (`🔗`, or `🎬 Watch:` for a reel) and a few labelled points such as `Wh
 
 | Symptom | Fix |
 |---|---|
-| `distribute` refuses without the guard file | create it: `mkdir -p data && echo '{}' > data/kb-user-blocks.json` |
+| `knowledge` refuses without the guard file | create it: `mkdir -p data && echo '{}' > data/kb-user-blocks.json` |
 | A proposal is refused for a lost line, or a changed link | by design, with no override. Restore the line in `proposed.md`, or run `fill` again |
 | `--apply` refuses: the page changed since staging | run the stage again without `--apply`, then apply |
-| Items stay `Routed` | the proposal named them in no operation. Read `review.txt` under `tmp/distribute/` |
+| Items stay `Routed` | the proposal named them in no operation. Read `review.txt` under `tmp/knowledge/` |
 | `--rebuild` refuses a page | the page has no heading level 1, or has a Quick Access heading below the first one |
-| `--setup` stops on a property | a property of that name has another type. Rename or remove it |
+| `--add-columns` stops on a property | a property of that name has another type. Rename or remove it |
 <!-- /help -->
 
-**Advanced — the boundary check.** Setup adds `Boundary`, `Boundary owns` and `Boundary redirects`
+**Advanced — the boundary check.** `isa build-notion` adds `Boundary`, `Boundary owns` and `Boundary redirects`
 text columns to the topic pages. Fill them in to describe what each page is for, and `isa run --stage route --boundary-check` asks a
 model whether the page the tags picked really owns each item. See
 [Boundary check](#boundary-check-optional-a-flag).
 
-### Recipes (`isa run --stage recipe`)
+### Meal Planning (`isa run --stage meals`)
 
-Use this for food saves. It creates **one new row per recipe** in a recipe database you own. Each row has
+Use this for food saves. Meal Planning is the `Recipes` and `Grocery` databases. It creates **one new row per recipe** in a recipe database you own. Each row has
 a title, a body (ingredients, numbered steps, any tips), the post link, and the columns you choose, such
 as cuisine.
 
-It is the sibling of `distribute`, but there is nothing to merge: every recipe is a new row. So the body
+It is the sibling of `knowledge`, but there is nothing to merge: every recipe is a new row. So the body
 is built as Notion blocks directly, not through markdown (markdown cannot make a two-column layout).
-Like `distribute`, it is attended only.
+Like `knowledge`, it is attended only.
 
-**Set it up.** `isa setup --with meals` makes the `Recipes` and `Grocery` databases for you, with the
-relations and the starting options from `recipes.json`. To use databases you already have:
+**Set it up.** `isa build-notion --with meals` makes the `Recipes` and `Grocery` databases for you, with the
+relations and the starting options from `meals.json`. To use databases you already have:
 
 1. Create a database named `Recipes`. Its title column must be `Name`. Share it with your integration.
 2. Create a database named `Grocery`. Its title column must be `Name`. Share it too. The stage matches
    each ingredient line against it, and `--apply` stops with an error without it.
 3. Set `NOTION_RECIPE_DATABASE_ID` and `NOTION_GROCERY_DATABASE_ID`.
-4. Copy `config/recipes.example.json` to `config/recipes.json` and edit it (see
+4. Copy `config/meals.example.json` to `config/meals.json` and edit it (see
    [Recipes config](#recipes-config)).
-5. Run `isa run --stage recipe --setup`.
+5. Run `isa run --stage meals --add-columns`.
 
-Setup adds what is missing:
+`--add-columns` adds what is missing:
 - each configured axis as a multi-select, with its values as options;
 - `Effort` as a select, when `effort` is configured;
 - the link column as a url;
@@ -874,7 +1055,7 @@ Setup adds what is missing:
 - the `Recipes` relation from the archive to the recipe database, when none exists;
 - the `Ingredients` relation from the recipe database to the grocery database, when it is missing.
 
-A column set to `null` in `axes` reads its values from the database's options, and setup creates a new
+A column set to `null` in `axes` reads its values from the database's options, and `--add-columns` creates a new
 column with no options. For those columns, add the options in Notion before the first run. The model is
 shown only each value's name, so pick names that explain themselves.
 
@@ -886,8 +1067,8 @@ shown only each value's name, so pick names that explain themselves.
 Route first (`isa run --stage route`), then stage the rows and apply them. Staging creates nothing.
 
 ```bash
-isa run --stage recipe            # stage rows under tmp/recipe/, creates no rows
-isa run --stage recipe --apply    # confirm, then create the rows
+isa run --stage meals             # stage rows under tmp/meals/, creates no rows
+isa run --stage meals --apply     # confirm, then create the rows
 ```
 <!-- /help -->
 
@@ -899,7 +1080,7 @@ Then, for each item:
 - **A row exists but its body is empty.** The item stays `Routed` and is reported. It is never marked
   done against an empty page.
 - **No row exists.** The item is staged. The backend structures it, and the result goes to
-  `tmp/recipe/proposals.json` plus `rejections.json`.
+  `tmp/meals/proposals.json` plus `rejections.json`.
 
 Two cases are rejected rather than written:
 - A post with no ingredients and no method is **not a recipe**. The model's reason is recorded, and
@@ -917,19 +1098,19 @@ This order means the relation only exists where content landed. If a row write f
 - A post with two distinct dishes gets one row per dish. The item is marked `Distributed` only when every
   row was written.
 - Ingredient lines are matched to existing grocery rows by name. A match **never creates** a grocery row.
-- Anything unmatched is listed in `tmp/recipe/unmatched_ingredients.json`, for you to add by hand.
+- Anything unmatched is listed in `tmp/meals/unmatched_ingredients.json`, for you to add by hand.
 
 <a id="recipes-config"></a>
 <!-- help:config:meals -->
 #### Recipes config
 
-`config/recipes.json`, from `config/recipes.example.json`. Only `target` is required.
+`config/meals.json`, from `config/meals.example.json`. Only `target` is required.
 
 | Key | What it does |
 | --- | --- |
 | `target` | The route target you gave the recipe database. Your `routes.json` rules send recipe saves to this name. |
 | `families` | Maps each dish family to a one-line definition. Rows are titled `Family - Variant`. A family is optional: a dish with no siblings takes a bare title. |
-| `axes` | The multi-select columns the model fills, each with its allowed values. Use `null` to read the values live from the column's options (add those options in Notion first; `--setup` makes such a column with none). Default `{"Cuisine": null}`. Only these columns are asked of the model and written. |
+| `axes` | The multi-select columns the model fills, each with its allowed values. Use `null` to read the values live from the column's options (add those options in Notion first; `--add-columns` makes such a column with none). Default `{"Cuisine": null}`. Only these columns are asked of the model and written. |
 | `effort` | The allowed values of an `Effort` select column. When absent, `Effort` is neither asked nor written. |
 | `link_column` | The url column that holds the post link. Default `Video Link`. |
 | `tag_axes` | Maps an archive tag to values for configured axes. They are combined with what the model states. |
@@ -948,7 +1129,7 @@ Open `Recipes`. Each row is one recipe, with the ingredients, the steps and a li
 - **Find a dish.** Filter by `Cuisine`, `Taste`, `Course` or `Effort`, or search the title.
 - **Plan a shop.** Each ingredient links to a row in `Grocery`. Open a row there to see every recipe
   that uses it.
-- **Fill the gaps.** Ingredients ISA could not match are listed in `tmp/recipe/unmatched_ingredients.json`.
+- **Fill the gaps.** Ingredients ISA could not match are listed in `tmp/meals/unmatched_ingredients.json`.
   Add them to `Grocery` by hand. ISA never adds grocery rows itself.
 <!-- /help -->
 
@@ -957,33 +1138,33 @@ Open `Recipes`. Each row is one recipe, with the ingredients, the steps and a li
 
 | Symptom | Fix |
 |---|---|
-| `--apply` stops with an error about groceries | set `NOTION_GROCERY_DATABASE_ID` and share the `Grocery` database with the integration. `isa setup --with meals` makes it |
+| `--apply` stops with an error about groceries | set `NOTION_GROCERY_DATABASE_ID` and share the `Grocery` database with the integration. `isa build-notion --with meals` makes it |
 | A save became `Misrouted` | the post was not a recipe, or a value fell outside the allowed list. The reason is in its notes |
 | A save stays `Routed` | a row exists for it but the body is empty. Fill the row, or delete it and run again |
 | A value is missing from a column | with `null` under `axes`, the options are read from Notion. Add the option there first |
-| `--setup` stops on a property | a property of that name has another type. Rename or remove it |
+| `--add-columns` stops on a property | a property of that name has another type. Rename or remove it |
 <!-- /help -->
 
-### Biz Research Log (`isa run --stage intel`)
+### Biz Research Log (`isa run --stage research`)
 
 Use this for saves about a business you follow or learn from. It writes rows into a research database:
 - one row per **brand** the save is about (not the poster);
 - one row per **lesson** the save teaches (how-to content).
 
 Rows hold only what the save itself states. Shop research is left to a later pass. Later saves of the
-same brand pile onto its row, and only empty cells are written. Like `distribute` and `recipe`, it is
+same brand pile onto its row, and only empty cells are written. Like `knowledge` and `meals`, it is
 attended only.
 
-**Set it up.** `isa setup --with research` makes the database, its columns and the relation for you.
-After it, fill `business` in `config/intel.json`. To use a database you already have:
+**Set it up.** `isa build-notion --with research` makes the database, its columns and the relation for you.
+After it, fill `business` in `config/research.json`. To use a database you already have:
 
 1. Create a database named `Biz Research Log` and share it with your integration.
 2. Set `NOTION_RESEARCH_DATABASE_ID`.
-3. Copy `config/intel.example.json` to `config/intel.json` and edit it (see
+3. Copy `config/research.example.json` to `config/research.json` and edit it (see
    [Biz Research Log config](#biz-research-log-config)). You must fill `business`.
-4. Run `isa run --stage intel --setup`.
+4. Run `isa run --stage research --add-columns`.
 
-Setup first shows its plan and asks before writing. `--yes` skips the question. A non-interactive run
+`--add-columns` first shows its plan and asks before writing. `--yes` skips the question. A non-interactive run
 refuses without `--yes`. When nothing needs setting up, it says so and stops. Otherwise, once you
 confirm, it saves a copy of the log's schema to `data/idb/idb-schema-<UTC time>.json` and then:
 - renames the title column to `Name`;
@@ -1006,15 +1187,15 @@ listed in the staging queue.
 Route first (`isa run --stage route`), then stage and apply. Staging writes nothing to the log.
 
 ```bash
-isa run --stage intel                         # prepare + fill; writes nothing to the log
-isa run --stage intel --apply                 # confirm, then write
-isa run --stage intel --source-id a,b,c       # limit to given source ids
-isa run --stage intel --apply --yes           # skip the confirm prompt
-isa run --stage intel --apply --accept-possible a,b
+isa run --stage research                         # prepare + fill; writes nothing to the log
+isa run --stage research --apply                 # confirm, then write
+isa run --stage research --source-id a,b,c       # limit to given source ids
+isa run --stage research --apply --yes           # skip the confirm prompt
+isa run --stage research --apply --accept-possible a,b
 ```
 <!-- /help -->
 
-The first command stages everything under `tmp/intel/`. It prints these counts:
+The first command stages everything under `tmp/research/`. It prints these counts:
 - new brand rows;
 - matched rows;
 - *possible matches* (listed);
@@ -1044,9 +1225,9 @@ What a key match does:
 **What `--apply` does.** It writes each row's body, cells and status, then re-reads the row.
 - Only when **every** row of a save verified does it relate the save to all of them in one write and mark
   it `Distributed`.
-- A save with a row that failed stays `Routed` and unrelated. Re-run `isa run --stage intel --apply` with
+- A save with a row that failed stays `Routed` and unrelated. Re-run `isa run --stage research --apply` with
   the same staged replies. A row that already holds the save's link is finished, not duplicated.
-- `isa run --stage intel` clears the previous run's staged replies before it stages new ones.
+- `isa run --stage research` clears the previous run's staged replies before it stages new ones.
 
 **What ISA writes.**
 - `Name`.
@@ -1079,7 +1260,7 @@ A cell you edited since is marked `changed since ISA`. A disagreement the live c
 <!-- help:config:research -->
 #### Biz Research Log config
 
-`config/intel.json`, from `config/intel.example.json`. The one key you must fill is
+`config/research.json`, from `config/research.example.json`. The one key you must fill is
 `business`: a line saying what your business makes or sells, which the model uses to judge what is
 relevant. The shipped prompt is built around it and refuses to run without it. Every other key has a
 generic default.
@@ -1116,11 +1297,11 @@ Open `Biz Research Log`. Each row is a brand a save was about, or a lesson a sav
 
 | Symptom | Fix |
 |---|---|
-| The stage refuses to run | fill `business` in `config/intel.json` |
+| The stage refuses to run | fill `business` in `config/research.json` |
 | A value was dropped and listed in the staging queue | a select value needs a live option. Add the option in Notion, then run again |
 | The dry run warns about `kind = none` | more than 5% of saves were neither brand nor lesson. Stop and decide before applying |
 | A save stays `Routed` with `intel: none` in its notes | it was neither brand nor lesson. Clear the note to try it again |
-| `--setup` stops on a column | a column of that name has another type. Rename or remove it |
+| `--add-columns` stops on a column | a column of that name has another type. Rename or remove it |
 <!-- /help -->
 
 To change the prompt, copy `prompts/intel_v1.3.txt` into `config/prompts/` and edit it (see
@@ -1131,23 +1312,55 @@ To change the prompt, copy `prompts/intel_v1.3.txt` into `config/prompts/` and e
 A reference for every Tier 2 flag.
 
 ```
-isa run   --stage {route | distribute | recipe | intel}
-          --target <page name>  # distribute only: the Knowledge Extract page to fold/rebuild
-          --apply               # apply a staged result: a reviewed distribute proposal, staged recipe rows, or staged intel replies
-          --rebuild             # distribute only: remove ISA's entries from a page, keep your text, reset its items to Routed; mutually exclusive with --apply and --tables
-          --tables              # distribute only: run just the table pass on --target
-          --setup               # distribute, recipe, intel: one-off schema setup for the destination
-          --source-id <id>      # route: route this one item (e.g. a collection-less item); intel: limit to these ids, comma-separated
-          --accept-possible <ids>  # intel --apply: merge these saves' possible matches into your rows
+isa run   --stage {route | knowledge | meals | research}
+          --target <page name>  # knowledge only: the Knowledge Extract page to fold/rebuild
+          --apply               # apply a staged result: a reviewed `knowledge` proposal, staged `meals` rows, or staged `research` replies
+          --rebuild             # knowledge only: remove ISA's entries from a page, keep your text, reset its items to Routed; mutually exclusive with --apply and --tables
+          --tables              # knowledge only: run just the table pass on --target
+          --add-columns         # knowledge, meals, research: add the destination's Notion columns to a database you made
+          --source-id <id>      # route: route this one item (e.g. a collection-less item); research: limit to these ids, comma-separated
+          --accept-possible <ids>  # research --apply: merge these saves' possible matches into your rows
           --reroute             # route only: re-evaluate already-Routed items against the current routes.json
           --boundary-check      # route only: check each item against the pages' Boundary (--dry-run saves the moves, the live run replays them)
           --build-key           # route only: freeze the boundary-check answer key from live Notion (read-only)
           --evaluate            # route only: score the boundary check against the answer key (writes only a report)
-          --yes                 # skip the confirmation: distribute/recipe/intel --apply, distribute --rebuild, distribute/recipe/intel --setup
+          --yes                 # skip the confirmation: knowledge/meals/research --apply, knowledge --rebuild, knowledge/meals/research --add-columns
           --dry-run             # route: compute the plan, no writes (--reroute prints before/after counts, split by primary-topic vs order)
 ```
 
 `route` also takes `--group` and `--limit`, as in [Running](#running).
+
+## How it works
+
+This section shows how one saved post moves through the pipeline. You do not need it to get started.
+
+Notion holds all the state. Each post has a `status`. A run reads the status, does the next step
+and writes the new status back. There is no separate queue or database, so a run can always be
+resumed: running it again only picks up posts that still need work.
+
+```mermaid
+flowchart TD
+    A["Imported"] -->|"extract = yes"| B["Queued"]
+    B -->|"transcript and OCR"| C["Extracted"]
+    C -->|"enrich (AI tags it)"| E["Tagged"]
+    A -->|"extract = no: tag from collection"| E
+    E -.->|"route"| F["Routed"]
+    F -.->|"file it"| G["Distributed"]
+    subgraph T2["Tier 2 (optional)"]
+        F
+        G
+    end
+```
+
+Solid arrows are the Tier 1 archive. Dashed arrows are Tier 2, which is optional.
+
+- **Extract path:** posts from collections you mark `extract=yes` get a transcript and OCR, then the AI tags them.
+- **Deterministic path:** posts from collections marked `extract=no` are tagged straight from their collection. There is no transcript and no AI call.
+- **Calibrate:** a one-time check per group. You review and lock the group's tag vocabulary before enrich runs.
+- **Tier 2:** `route` picks a destination for a `Tagged` post. Then you run a stage by hand to file it there: Knowledge Extract, Recipes or Biz Research Log. See [Tier 2](#tier-2--destinations-optional).
+
+`isa run` finds and imports your saves. Then a **sequencer** takes each group through the remaining
+steps, one action at a time. In incremental mode, `--fresh` forces a new crawl so new posts are found.
 
 ## Repo layout
 
@@ -1156,7 +1369,7 @@ Where things live in the code, for people who want to change it.
 ```
 cli/
   isa.py            parser, dispatch, tier-1 handlers
-  destinations.py   route / distribute / recipe / intel handlers
+  destinations.py   route / knowledge / meals / research handlers
 insta_save/
   config/           env, run, collections, tags
   adapters/         Notion client, Instagram session and crawl
@@ -1168,12 +1381,12 @@ insta_save/
   routing/          route stage, boundary check, evaluation, routes config
   destinations/
     shared.py             helpers every destination uses
-    knowledge_extract/    distribute stage
-    recipes/              recipe stage
-    biz_research_log/     intel stage
+    knowledge_extract/    knowledge stage
+    recipes/              meals stage
+    biz_research_log/     research stage
 prompts/      shipped model prompts (override one in config/prompts/)
 config/       your private config (gitignored): collections.json · tags.json · run.json ·
-              routes.json · recipes.json · intel.json · prompts/ — only *.example.json is tracked
+              routes.json · meals.json · research.json · prompts/ — only *.example.json is tracked
 ```
 
 Tier 1 never imports Tier 2: `tests/test_tier_boundary.py` fails when code outside `routing/`,
@@ -1182,3 +1395,4 @@ sequencer's route step, and the CLI loading the handlers and the routes.
 
 Private data (everything in `config/` except the `*.example.json` templates, `.env`,
 `session_cookies.json`) is gitignored and never committed.
+
