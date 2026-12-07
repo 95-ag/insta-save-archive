@@ -13,6 +13,7 @@ from notion_client import Client
 from notion_client.errors import NotionClientErrorBase
 
 from insta_save.config.env import load_env as _load_env
+from insta_save.config.renamed import refuse_renamed_config
 from insta_save.config.run import load_run_config as _load_run
 from insta_save.config.collections import load_collections as _load_collections
 from insta_save.config.tags import load_vocab, load_vocab_or_empty
@@ -92,7 +93,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 _SETUP_ENV_FIELDS = {
     "NOTION_DATABASE_ID": "notion_database_id",
-    "NOTION_TOPICS_DATABASE_ID": "notion_knowledge_database_id",
+    "NOTION_KNOWLEDGE_DATABASE_ID": "notion_knowledge_database_id",
     "NOTION_RECIPE_DATABASE_ID": "notion_recipe_database_id",
     "NOTION_GROCERY_DATABASE_ID": "notion_grocery_database_id",
     "NOTION_RESEARCH_DATABASE_ID": "notion_intel_database_id",
@@ -523,7 +524,7 @@ def _nested_progress(label: str):
 
 def _dispatch_mode(args) -> None:
     """Run the pipeline in first-time or incremental mode (no --stage given)."""
-    env = _load_env()
+    env = _guard(_load_env)
     if args.mode == "first-time":
         ensure_run_json()                      # seed claude-p default if run.json absent
     run_cfg = _load_run()
@@ -812,6 +813,10 @@ def _dispatch_setup(args) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    try:
+        refuse_renamed_config(Path("config"))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     if args.command == "run":
         if args.add_columns and args.stage not in ("knowledge", "meals", "research"):
             raise SystemExit(

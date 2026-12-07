@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_DEFAULT_RECIPES = Path("config") / "recipes.json"
+_DEFAULT_RECIPES = Path("config") / "meals.json"
 DEFAULT_LINK_COLUMN = "Video Link"
 
 # Reply keys the model already uses; an axis lowercasing to one of them would collide with it.

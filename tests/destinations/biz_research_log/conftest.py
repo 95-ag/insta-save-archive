@@ -30,7 +30,7 @@ LEADS = IntelConfig(
 @pytest.fixture(autouse=True)
 def _leads_config(monkeypatch):
     """Entry points called without a config read the default file; these tests never depend on
-    whatever `config/intel.json` a checkout holds."""
+    whatever `config/research.json` a checkout holds."""
     monkeypatch.setattr(intel_config, "load_intel_config", lambda *args, **kwargs: LEADS)
 
 

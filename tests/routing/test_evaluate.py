@@ -249,7 +249,7 @@ def test_a_missing_recipes_file_contributes_no_target(monkeypatch):
     from insta_save.destinations.biz_research_log.config import IntelConfig
 
     def missing():
-        raise FileNotFoundError("config/recipes.json")
+        raise FileNotFoundError("config/meals.json")
 
     monkeypatch.setattr(
         "insta_save.destinations.biz_research_log.config.load_intel_config",
@@ -263,7 +263,7 @@ def test_a_malformed_recipes_file_exits_cleanly(monkeypatch):
     from insta_save.destinations.biz_research_log.config import IntelConfig
 
     def malformed():
-        raise ValueError("config/recipes.json: 'target' is required")
+        raise ValueError("config/meals.json: 'target' is required")
 
     monkeypatch.setattr(
         "insta_save.destinations.biz_research_log.config.load_intel_config",

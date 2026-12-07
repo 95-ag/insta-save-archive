@@ -14,6 +14,7 @@ import pytest
 
 from insta_save.config import env as _env  # noqa: F401  (loads .env into os.environ)
 from insta_save.config.collections import load_collections
+from insta_save.config.renamed import RENAMED_CONFIG, refuse_renamed_env
 from insta_save.destinations.biz_research_log.config import load_intel_config
 from insta_save.destinations.recipes.config import load_recipes
 from insta_save.routing.config import load_routes
@@ -23,10 +24,10 @@ CONFIG = ROOT / "config"
 ALLOW_LIST = CONFIG / "tests" / "leak-allow.txt"
 MIN_VALUE_LENGTH = 5
 MIN_PROMPT_LINE_LENGTH = 40
-PRIVATE_FILES = ("collections", "routes", "recipes", "intel")
+PRIVATE_FILES = ("collections", "routes", "meals", "research")
 DATABASE_ID_VARS = (
     "NOTION_DATABASE_ID",
-    "NOTION_TOPICS_DATABASE_ID",
+    "NOTION_KNOWLEDGE_DATABASE_ID",
     "NOTION_RECIPE_DATABASE_ID",
     "NOTION_GROCERY_DATABASE_ID",
     "NOTION_RESEARCH_DATABASE_ID",
@@ -98,16 +99,16 @@ def gather_private_values() -> list[tuple[str, str]]:
         for mapping in (routes.by_primary_topic, routes.by_collection, routes.by_group):
             targets += mapping.values()
         found += _listed("routes.targets", targets)
-    if _json_path("recipes").exists():
-        recipes = _load("recipes", load_recipes, _json_path("recipes"))
-        found += _listed("recipes.target", [recipes.target])
-        found += _listed("recipes.families", recipes.families)
-    if _json_path("intel").exists():
-        intel = _load("intel", load_intel_config, _json_path("intel"))
-        found += _listed("intel.target", [intel.target])
-        found += _listed("intel.business", [intel.business or ""])
-        found += _listed("intel.cells", _flat(intel.constant_cells))
-        found += _listed("intel.derived", [cell.then_value for cell in intel.derived_cells])
+    if _json_path("meals").exists():
+        meals = _load("meals", load_recipes, _json_path("meals"))
+        found += _listed("meals.target", [meals.target])
+        found += _listed("meals.families", meals.families)
+    if _json_path("research").exists():
+        research = _load("research", load_intel_config, _json_path("research"))
+        found += _listed("research.target", [research.target])
+        found += _listed("research.business", [research.business or ""])
+        found += _listed("research.cells", _flat(research.constant_cells))
+        found += _listed("research.derived", [cell.then_value for cell in research.derived_cells])
     shipped = _shipped_lines()
     for prompt in sorted((CONFIG / "prompts").glob("*")) if (CONFIG / "prompts").is_dir() else []:
         lines = [ln.strip() for ln in prompt.read_text(encoding="utf-8").splitlines()]
@@ -177,6 +178,13 @@ def scan(paths, values, root: Path = ROOT) -> list[str]:
 
 
 def _private_values_or_skip() -> list[tuple[str, str]]:
+    try:
+        refuse_renamed_env(os.environ)
+    except ValueError as exc:
+        pytest.fail(str(exc))
+    for old in RENAMED_CONFIG:
+        if (CONFIG / old).exists():
+            pytest.fail(f"config/{old} still has its old name — the private scan would miss it")
     if not any(_json_path(name).exists() for name in PRIVATE_FILES):
         pytest.skip("no private config on this machine")
     return usable(gather_private_values())

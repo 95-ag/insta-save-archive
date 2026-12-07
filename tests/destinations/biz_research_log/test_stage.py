@@ -534,7 +534,7 @@ def test_the_shipped_prompt_renders_with_the_business_and_leaves_no_slot():
 
 @pytest.mark.parametrize("business", [None, ""])
 def test_a_prompt_with_the_business_slot_is_refused_when_business_is_unset(business):
-    with pytest.raises(ValueError, match="intel.json: set 'business'"):
+    with pytest.raises(ValueError, match="research.json: set 'business'"):
         intel._render_prompt("for {business}\n{items}", {}, [], business=business)
 
 

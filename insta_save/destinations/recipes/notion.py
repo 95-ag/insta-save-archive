@@ -48,7 +48,7 @@ def describe_recipe_column(name: str) -> str:
     it gets one built from its name."""
     return RECIPE_DESCRIPTIONS.get(name) or (
         f"{name} for this recipe, picked by the recipe step from the options listed here. "
-        "Edit freely; add options in Notion or in config/recipes.json."
+        "Edit freely; add options in Notion or in config/meals.json."
     )
 
 
@@ -275,7 +275,7 @@ def select_options(env: EnvConfig, columns) -> dict[str, tuple[str, ...]]:
         if not names:
             raise RuntimeError(
                 f"notion: the recipe database's {name!r} column has no options — add some in "
-                "Notion, or list the values under 'axes' in config/recipes.json"
+                "Notion, or list the values under 'axes' in config/meals.json"
             )
         options[name] = names
     return options

@@ -16,7 +16,7 @@ def test_sections_in_order():
             "knowledge",
             "Knowledge Extract",
             "(Tier 2)",
-            [("NOTION_TOPICS_DATABASE_ID", "Knowledge Extract")],
+            [("NOTION_KNOWLEDGE_DATABASE_ID", "Knowledge Extract")],
         ),
         (
             "meals",
@@ -36,8 +36,8 @@ def test_sections_in_order():
 def test_config_examples():
     assert workspace.CONFIG_EXAMPLES == {
         "knowledge": ["routes"],
-        "meals": ["routes", "recipes"],
-        "research": ["routes", "intel"],
+        "meals": ["routes", "meals"],
+        "research": ["routes", "research"],
     }
 
 

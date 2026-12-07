@@ -6,7 +6,7 @@ from insta_save.destinations.recipes.config import load_recipes
 
 
 def _write(tmp_path, data):
-    p = tmp_path / "recipes.json"
+    p = tmp_path / "meals.json"
     p.write_text(json.dumps(data), encoding="utf-8")
     return p
 
@@ -88,7 +88,7 @@ def test_load_recipes_fails_loud_on_a_non_object_families_block(tmp_path):
 
 
 def test_load_recipes_fails_loud_when_the_file_is_missing(tmp_path):
-    """Unlike routes.json, an absent recipes.json is not 'disabled' - the stage cannot run
+    """Unlike routes.json, an absent meals.json is not 'disabled' - the stage cannot run
     without a target, so it must say so rather than write nowhere."""
     with pytest.raises(FileNotFoundError):
         load_recipes(tmp_path / "nope.json")
@@ -97,7 +97,7 @@ def test_load_recipes_fails_loud_when_the_file_is_missing(tmp_path):
 def test_the_example_config_loads():
     """Every config template must load through its own loader. config/routes.example.json
     drifted into an unloadable shape precisely because nothing asserted this."""
-    cfg = load_recipes("config/recipes.example.json")
+    cfg = load_recipes("config/meals.example.json")
     assert cfg.target and cfg.families and cfg.tag_axes
 
 
@@ -191,5 +191,5 @@ def test_a_malformed_axes_effort_or_link_column_names_the_file_and_key(tmp_path,
 
 
 def test_the_example_config_documents_the_new_keys():
-    cfg = load_recipes("config/recipes.example.json")
+    cfg = load_recipes("config/meals.example.json")
     assert cfg.axes and cfg.effort and cfg.link_column

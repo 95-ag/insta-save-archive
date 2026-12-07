@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
+from insta_save.config.renamed import refuse_renamed_env
+
 load_dotenv()
 
 VALID_DISPLAY_MODES = {"auto", "native", "wsl-vcxsrv", "none"}
@@ -48,6 +50,7 @@ def _env_float(key: str, default: float) -> float:
 
 
 def load_env() -> EnvConfig:
+    refuse_renamed_env(os.environ)
     display_mode = os.getenv("DISPLAY_MODE", "auto").strip()
     if display_mode not in VALID_DISPLAY_MODES:
         raise ValueError(
@@ -73,15 +76,15 @@ def load_env() -> EnvConfig:
         cookies_file=os.getenv("COOKIES_FILE", "session_cookies.json").strip(),
         ig_username=os.getenv("IG_USERNAME", "").strip(),
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
-        notion_knowledge_database_id=os.getenv("NOTION_TOPICS_DATABASE_ID", "").strip(),
+        notion_knowledge_database_id=os.getenv("NOTION_KNOWLEDGE_DATABASE_ID", "").strip(),
         notion_recipe_database_id=os.getenv("NOTION_RECIPE_DATABASE_ID", "").strip(),
         notion_grocery_database_id=os.getenv("NOTION_GROCERY_DATABASE_ID", "").strip(),
-        recipe_version=os.getenv("RECIPE_VERSION", "v1.0-recipe").strip(),
+        recipe_version=os.getenv("MEALS_VERSION", "v1.0-recipe").strip(),
         notion_intel_database_id=os.getenv("NOTION_RESEARCH_DATABASE_ID", "").strip(),
         intel_version=os.getenv("RESEARCH_VERSION", "v1.3-intel").strip(),
-        distribute_version=os.getenv("DISTRIBUTE_VERSION", "v3.0-distribute").strip(),
+        distribute_version=os.getenv("KNOWLEDGE_VERSION", "v3.0-distribute").strip(),
         data_dir=os.getenv("DATA_DIR", "data").strip(),
-        kb_user_blocks=os.getenv("KB_USER_BLOCKS", "data/kb-user-blocks.json").strip(),
+        kb_user_blocks=os.getenv("KNOWLEDGE_USER_BLOCKS", "data/kb-user-blocks.json").strip(),
     )
 
 

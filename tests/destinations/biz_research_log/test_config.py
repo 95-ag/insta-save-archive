@@ -37,7 +37,7 @@ MINIMAL = IntelConfig(
 
 
 def _write(tmp_path, data):
-    path = tmp_path / "intel.json"
+    path = tmp_path / "research.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
@@ -108,7 +108,7 @@ def test_an_unknown_key_is_refused_naming_the_file_and_key(tmp_path):
     path = _write(tmp_path, {"targt": "Leads"})
     with pytest.raises(ValueError) as exc:
         load_intel_config(path)
-    assert "intel.json" in str(exc.value) and "targt" in str(exc.value)
+    assert "research.json" in str(exc.value) and "targt" in str(exc.value)
 
 
 def test_an_unknown_key_inside_a_rule_is_refused(tmp_path):
@@ -121,7 +121,7 @@ def test_a_column_type_outside_the_five_is_refused(tmp_path):
     path = _write(tmp_path, {"columns": {"Name": "title", "Size": "number"}})
     with pytest.raises(ValueError) as exc:
         load_intel_config(path)
-    assert "intel.json" in str(exc.value) and "Size" in str(exc.value)
+    assert "research.json" in str(exc.value) and "Size" in str(exc.value)
 
 
 def test_a_derived_cell_must_read_the_type_column(tmp_path):
@@ -283,7 +283,7 @@ BAD_REFERENCES = [
 def test_a_column_the_file_names_but_does_not_declare_is_refused_at_load(tmp_path, raw, key):
     with pytest.raises(ValueError) as exc:
         load_intel_config(_write(tmp_path, raw))
-    assert "intel.json" in str(exc.value) and key in str(exc.value)
+    assert "research.json" in str(exc.value) and key in str(exc.value)
 
 
 def test_a_teach_rule_on_a_column_that_is_not_declared_is_refused(tmp_path):
@@ -313,14 +313,14 @@ def test_rules_on_a_type_column_that_is_not_a_multi_select_are_refused(tmp_path)
 
 
 def test_a_file_that_is_not_json_is_refused_naming_the_file(tmp_path):
-    path = tmp_path / "intel.json"
+    path = tmp_path / "research.json"
     path.write_text("{not json", encoding="utf-8")
-    with pytest.raises(ValueError, match="intel.json: not valid JSON"):
+    with pytest.raises(ValueError, match="research.json: not valid JSON"):
         load_intel_config(path)
 
 
 def test_columns_that_are_not_an_object_are_refused_naming_the_file(tmp_path):
-    with pytest.raises(ValueError, match="intel.json: columns must be an object"):
+    with pytest.raises(ValueError, match="research.json: columns must be an object"):
         load_intel_config(_write(tmp_path, {"columns": ["Name"]}))
 
 
@@ -400,7 +400,7 @@ BAD_SHAPES = [
 def test_a_wrong_shaped_section_is_refused_naming_the_file_and_key(tmp_path, raw, key):
     with pytest.raises(ValueError) as exc:
         load_intel_config(_write(tmp_path, raw))
-    assert "intel.json" in str(exc.value) and key in str(exc.value)
+    assert "research.json" in str(exc.value) and key in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -421,7 +421,7 @@ def test_a_type_column_that_is_neither_select_nor_multi_select_is_refused(tmp_pa
     path = _write(tmp_path, {"kind_column": None, "type_column": "Sells"})
     with pytest.raises(ValueError) as exc:
         load_intel_config(path)
-    assert "intel.json" in str(exc.value) and "type_column" in str(exc.value)
+    assert "research.json" in str(exc.value) and "type_column" in str(exc.value)
 
 
 def test_a_priority_value_matches_a_select_type_whole_not_as_a_substring():

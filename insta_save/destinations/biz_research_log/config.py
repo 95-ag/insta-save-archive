@@ -1,7 +1,7 @@
 """The research database's shape and rules, read from gitignored config.
 
 Everything that names the user's own database — its title, columns, constant and derived cells,
-what makes a row a lesson — lives in `config/intel.json`. An absent file is the generic Biz
+what makes a row a lesson — lives in `config/research.json`. An absent file is the generic Biz
 Research Log, which `--add-columns` can create, so the stage never needs the user's names in code.
 """
 
@@ -23,7 +23,7 @@ GENERIC_COLUMNS = {
 KIND_VALUES = {"brand": "Brand", "lesson": "Lesson"}
 
 _COLUMN_TYPES = frozenset({"select", "multi_select", "title", "rich_text", "url"})
-_DEFAULT_INTEL = Path("config") / "intel.json"
+_DEFAULT_INTEL = Path("config") / "research.json"
 
 
 @dataclass(frozen=True)

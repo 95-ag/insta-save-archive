@@ -480,7 +480,7 @@ def test_setup_requires_the_topics_database(monkeypatch):
     env = _Env()
     env.notion_knowledge_database_id = None
     monkeypatch.setattr(ke_notion, "validate_notion", lambda e: None)
-    with pytest.raises(RuntimeError, match="NOTION_TOPICS_DATABASE_ID"):
+    with pytest.raises(RuntimeError, match="NOTION_KNOWLEDGE_DATABASE_ID"):
         ke_notion.plan_setup(env)
 
 

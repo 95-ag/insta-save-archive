@@ -29,8 +29,8 @@ def load_user_blocks(path: str, page_title: str) -> dict:
     file = Path(path)
     if not file.exists():
         raise RuntimeError(
-            f"kb_guard: no user-block guard file at {path} — set KB_USER_BLOCKS to it, or write "
-            f"{{}} there to run without one"
+            f"kb_guard: no user-block guard file at {path} — set KNOWLEDGE_USER_BLOCKS to it, "
+            f"or write {{}} there to run without one"
         )
     page = json.loads(file.read_text(encoding="utf-8")).get(page_title)
     if page is None:

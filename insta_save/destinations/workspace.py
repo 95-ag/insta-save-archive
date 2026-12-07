@@ -8,7 +8,7 @@ TIER_TWO_SECTIONS: dict[str, Section] = {
         heading="Knowledge Extract",
         tier_label="(Tier 2)",
         line="One page per topic; each save is filed onto the page it belongs to.",
-        databases=(DatabaseSpec("NOTION_TOPICS_DATABASE_ID", "Knowledge Extract"),),
+        databases=(DatabaseSpec("NOTION_KNOWLEDGE_DATABASE_ID", "Knowledge Extract"),),
     ),
     "meals": Section(
         key="meals",
@@ -31,8 +31,8 @@ TIER_TWO_SECTIONS: dict[str, Section] = {
 
 CONFIG_EXAMPLES = {
     "knowledge": ["routes"],
-    "meals": ["routes", "recipes"],
-    "research": ["routes", "intel"],
+    "meals": ["routes", "meals"],
+    "research": ["routes", "research"],
 }
 
 SAMPLE_TOPICS = ("Tips & How-tos", "Ideas & Inspiration", "Tools & Resources")

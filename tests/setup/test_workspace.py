@@ -18,7 +18,7 @@ KNOWLEDGE = Section(
     "Knowledge Extract",
     "(Tier 2)",
     "Topic pages.",
-    (DatabaseSpec("NOTION_TOPICS_DATABASE_ID", "Knowledge Extract"),),
+    (DatabaseSpec("NOTION_KNOWLEDGE_DATABASE_ID", "Knowledge Extract"),),
 )
 SECTIONS = [ARCHIVE_SECTION, KNOWLEDGE]
 
@@ -136,7 +136,7 @@ def test_fresh_parent_builds_in_order_and_records_ids(tmp_path):
     assert plan == {
         "intro": True,
         "sections": ["archive", "knowledge"],
-        "databases": ["NOTION_DATABASE_ID", "NOTION_TOPICS_DATABASE_ID"],
+        "databases": ["NOTION_DATABASE_ID", "NOTION_KNOWLEDGE_DATABASE_ID"],
     }
     created, help_page_id = apply_workspace(client, PAGE, plan, SECTIONS, env)
     assert help_page_id == "page-id"
@@ -193,19 +193,19 @@ def test_crash_then_rerun_creates_only_what_is_missing(tmp_path):
     with pytest.raises(RuntimeError, match="boom"):
         apply_workspace(client, PAGE, plan, SECTIONS, env)
     assert "NOTION_DATABASE_ID=" in env.read_text()
-    assert "NOTION_TOPICS_DATABASE_ID" not in env.read_text()
+    assert "NOTION_KNOWLEDGE_DATABASE_ID" not in env.read_text()
 
     client.fail_on_create = None
     replan = plan_workspace(client, PAGE, SECTIONS, env)
     assert replan == {
         "intro": False,
         "sections": [],
-        "databases": ["NOTION_TOPICS_DATABASE_ID"],
+        "databases": ["NOTION_KNOWLEDGE_DATABASE_ID"],
     }
     before = client.created
     created, help_page_id = apply_workspace(client, PAGE, replan, SECTIONS, env)
     assert help_page_id is None
-    assert list(created) == ["NOTION_TOPICS_DATABASE_ID"]
+    assert list(created) == ["NOTION_KNOWLEDGE_DATABASE_ID"]
     assert client.created == before + 1
 
 
@@ -214,7 +214,7 @@ def test_set_key_is_not_created_again(tmp_path):
     env.write_text(f"NOTION_DATABASE_ID={PAGE}\n")
     client = FakeClient()
     plan = plan_workspace(client, PAGE, SECTIONS, env)
-    assert plan["databases"] == ["NOTION_TOPICS_DATABASE_ID"]
+    assert plan["databases"] == ["NOTION_KNOWLEDGE_DATABASE_ID"]
     apply_workspace(client, PAGE, plan, SECTIONS, env)
     assert all(call[1] != "Insta Saves" for call in client.calls if call[0] == "database")
 
@@ -277,7 +277,7 @@ def test_trashed_parent_is_refused(tmp_path):
 
 def test_heading_is_planned_only_when_one_of_its_databases_is_created(tmp_path):
     env = tmp_path / ".env"
-    env.write_text(f"NOTION_TOPICS_DATABASE_ID={PAGE}\n")
+    env.write_text(f"NOTION_KNOWLEDGE_DATABASE_ID={PAGE}\n")
     client = FakeClient()
     plan = plan_workspace(client, "f" * 32, SECTIONS, env)
     assert plan["sections"] == ["archive"]
@@ -291,7 +291,7 @@ def test_missing_database_under_present_heading_adds_no_second_heading(tmp_path)
     client = FakeClient(blocks=[_h1("Archive"), _h1("Knowledge Extract")])
     plan = plan_workspace(client, PAGE, SECTIONS, env)
     assert plan["sections"] == []
-    assert plan["databases"] == ["NOTION_DATABASE_ID", "NOTION_TOPICS_DATABASE_ID"]
+    assert plan["databases"] == ["NOTION_DATABASE_ID", "NOTION_KNOWLEDGE_DATABASE_ID"]
 
 
 @pytest.mark.parametrize("host", ["notion.com", "www.notion.com"])

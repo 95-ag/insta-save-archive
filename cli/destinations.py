@@ -85,19 +85,19 @@ def finish_workspace(env, names: list[str], config_dir: Path) -> dict:
                     "note"
                 ] = "topics database already has pages — no samples or guard file written"
         elif name == "meals":
-            cfg = load_recipes(config_dir / "recipes.json")
+            cfg = load_recipes(config_dir / "meals.json")
             plan = notion_recipes.plan_setup(env, cfg)
             schema = notion_recipes.setup(env, cfg) if any(plan.values()) else None
             summary[name] = {"schema": schema}
         else:
-            cfg = load_intel_config(config_dir / "intel.json")
+            cfg = load_intel_config(config_dir / "research.json")
             plan = notion_intel.plan_intel_schema(env, cfg)
             schema = None
             if any(plan.values()):
                 schema = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb", cfg)
             summary[name] = {"schema": schema}
             if not cfg.business:
-                summary[name]["note"] = "fill business in config/intel.json"
+                summary[name]["note"] = "fill business in config/research.json"
     return summary
 
 
@@ -361,7 +361,7 @@ def _distribute_setup(args) -> None:
     env = _guard(_load_env)
     if not env.notion_knowledge_database_id:
         raise SystemExit(
-            "isa run --stage knowledge --add-columns: NOTION_TOPICS_DATABASE_ID is not set — "
+            "isa run --stage knowledge --add-columns: NOTION_KNOWLEDGE_DATABASE_ID is not set — "
             "point it at the topic pages database (and share that database with the integration)"
         )
     print(f"Logging to {_rel(setup_logging('distribute'))}")

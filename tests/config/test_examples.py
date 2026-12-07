@@ -22,8 +22,8 @@ from insta_save.config.tags import load_vocab
 
 CASES = [
     ("config/collections.example.json", load_collections),
-    ("config/intel.example.json", load_intel_config),
-    ("config/recipes.example.json", load_recipes),
+    ("config/research.example.json", load_intel_config),
+    ("config/meals.example.json", load_recipes),
     ("config/routes.example.json", load_routes),
     ("config/run.example.json", load_run_config),
     ("config/tags.example.json", load_vocab),
@@ -76,7 +76,7 @@ def test_tags_example_has_inspo():
 
 
 def test_recipes_example_cuisines_are_real():
-    raw = json.loads(Path("config/recipes.example.json").read_text())
+    raw = json.loads(Path("config/meals.example.json").read_text())
     assert raw["axes"]["Cuisine"] == ["Indian", "Italian", "Mexican", "East Asian"]
     values = list(raw["axes"].values()) + [
         v for axes in raw["tag_axes"].values() for v in axes.values()
@@ -111,5 +111,5 @@ def test_readme_help_passages_hold_no_anchor_links():
 def test_the_destination_examples_name_targets_the_routes_example_routes_to():
     """A stranger copying every example must have each destination read the target route writes."""
     targets = {target for _tag, target in load_routes("config/routes.example.json").by_tag}
-    assert load_recipes("config/recipes.example.json").target in targets
-    assert load_intel_config("config/intel.example.json").target in targets
+    assert load_recipes("config/meals.example.json").target in targets
+    assert load_intel_config("config/research.example.json").target in targets

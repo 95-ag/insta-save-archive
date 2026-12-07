@@ -1557,7 +1557,7 @@ def test_distribute_setup_refuses_a_combined_flag(monkeypatch, tmp_path, flag):
 def test_distribute_setup_requires_the_topics_database(monkeypatch, tmp_path):
     monkeypatch.setattr(dest, "_load_env", lambda: types.SimpleNamespace(
         notion_knowledge_database_id=None))
-    with pytest.raises(SystemExit, match="NOTION_TOPICS_DATABASE_ID"):
+    with pytest.raises(SystemExit, match="NOTION_KNOWLEDGE_DATABASE_ID"):
         isa.main(SETUP)
 
 
@@ -2591,7 +2591,7 @@ def _setup_world(monkeypatch, tmp_path, *, plan=None, help_gaps=None, token="tok
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config").mkdir()
-    for name in ("run", "routes", "recipes", "intel"):
+    for name in ("run", "routes", "meals", "research"):
         (tmp_path / "config" / f"{name}.example.json").write_text("{}", encoding="utf-8")
     (tmp_path / "README.md").write_text("readme text", encoding="utf-8")
     (tmp_path / ".env").write_text(env_text, encoding="utf-8")
@@ -2675,7 +2675,7 @@ def test_setup_happy_path_runs_in_order(monkeypatch, tmp_path, capsys):
     ]
     by_name = dict(calls)
     assert by_name["parent"] == {"NOTION_PARENT_PAGE_ID": _PAGE}
-    assert by_name["copies"] == ["run", "routes", "intel"]
+    assert by_name["copies"] == ["run", "routes", "research"]
     assert by_name["workspace"] == ["archive", "knowledge", "research"]
     assert by_name["schema"] == "d" * 32
     assert by_name["finish"] == ["knowledge", "research"]
@@ -2903,7 +2903,7 @@ def test_setup_puts_every_created_id_on_its_env_field(monkeypatch, tmp_path):
 def test_setup_with_names_still_finishes_when_the_workspace_is_complete(monkeypatch, tmp_path):
     empty = {"intro": False, "sections": [], "databases": []}
     isa, calls = _setup_world(monkeypatch, tmp_path, plan=empty)
-    for name in ("run", "routes", "recipes"):
+    for name in ("run", "routes", "meals"):
         (tmp_path / "config" / f"{name}.json").write_text("{}", encoding="utf-8")
     _setup(isa, "--page", _PAGE, "--with", "meals", "--yes")
     assert ("finish", ["meals"]) in calls
@@ -2925,7 +2925,7 @@ def test_workspace_sections_and_examples_use_the_canonical_order():
         "knowledge",
         "research",
     ]
-    assert dest.workspace_examples(["research", "meals"]) == ["routes", "recipes", "intel"]
+    assert dest.workspace_examples(["research", "meals"]) == ["routes", "meals", "research"]
     assert dest.workspace_examples([]) == []
     with pytest.raises(ValueError, match="bogus"):
         dest.workspace_sections(["bogus"])
@@ -2986,7 +2986,7 @@ def test_finish_workspace_skips_setups_with_nothing_to_do(monkeypatch, tmp_path)
         "routing",
         ("topics", ("Tips & How-tos", "Ideas & Inspiration", "Tools & Resources")),
     ]
-    assert summary["research"]["note"] == "fill business in config/intel.json"
+    assert summary["research"]["note"] == "fill business in config/research.json"
 
 
 def test_finish_workspace_writes_the_guard_file_before_the_samples(monkeypatch, tmp_path):
