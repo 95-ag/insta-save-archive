@@ -17,6 +17,10 @@ INTRO_TEXT = (
 )
 
 _NOTION_HOSTS = {"notion.so", "www.notion.so", "notion.com", "www.notion.com", "notion.site"}
+PAGE_LINK_HELP = (
+    "a Notion page link looks like https://www.notion.so/My-Page-<32 letters and numbers>; "
+    "in Notion open the page's ••• menu and choose Copy link"
+)
 _BARE_ID = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _PATH_ID = re.compile(r"(?:^|[-/])([0-9a-fA-F]{32})$")
 
@@ -52,12 +56,12 @@ def parse_page_id(link_or_id: str) -> str:
     parsed = urlparse(text)
     host = (parsed.hostname or "").lower()
     if parsed.scheme in ("http", "https") and (
-        host in _NOTION_HOSTS or host.endswith(".notion.site") or host.endswith(".notion.so")
+        host in _NOTION_HOSTS or host.endswith((".notion.site", ".notion.so", ".notion.com"))
     ):
         match = _PATH_ID.search(parsed.path.rstrip("/"))
         if match:
             return match.group(1).lower()
-    raise ValueError("that is not a Notion page link or id")
+    raise ValueError(f"that is not a Notion page link or id — {PAGE_LINK_HELP}")
 
 
 def _rich_text(text: str) -> list[dict]:

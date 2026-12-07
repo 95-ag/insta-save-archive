@@ -297,3 +297,14 @@ def test_missing_database_under_present_heading_adds_no_second_heading(tmp_path)
 @pytest.mark.parametrize("host", ["notion.com", "www.notion.com"])
 def test_parse_page_id_accepts_notion_com(host):
     assert parse_page_id(f"https://{host}/Setup-{PAGE}") == PAGE
+
+
+def test_parse_page_id_accepts_app_notion_com_links():
+    link = "https://app.notion.com/p/ISA-Test-0123456789abcdef0123456789abcdef?source=copy_link"
+    assert parse_page_id(link) == "0123456789abcdef0123456789abcdef"
+
+
+def test_parse_page_id_error_shows_what_a_link_looks_like():
+    with pytest.raises(ValueError) as exc:
+        parse_page_id("https://example.com/x")
+    assert "notion.so/" in str(exc.value) and "Copy link" in str(exc.value)
