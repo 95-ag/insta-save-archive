@@ -1,4 +1,4 @@
-"""Build the parent page's sections and full-page databases for `isa setup`."""
+"""Build the parent page's sections and full-page databases for `isa build-notion`."""
 
 import re
 from dataclasses import dataclass
@@ -121,8 +121,17 @@ def _check_readable(client, env_key: str, database_id: str) -> None:
         )
 
 
+def _page_title(page: dict) -> str:
+    for prop in page.get("properties", {}).values():
+        if prop.get("type") == "title":
+            return "".join(part.get("plain_text", "") for part in prop["title"]) or "Untitled"
+    return "Untitled"
+
+
 def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Path) -> dict:
-    """What is missing under the parent: the intro, section headings, and databases without an id."""
+    """What is missing under the parent: the intro, section headings, and databases without an id.
+
+    Also carries the parent page's title, for the plan tree."""
     try:
         parent = client.pages.retrieve(page_id=parent_id)
     except APIResponseError as error:
@@ -131,7 +140,7 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
             raise
         raise RuntimeError(
             "Notion cannot read that page; connect the integration to this page "
-            "(page menu, Connections) and run setup again"
+            "(page menu, Connections) and run isa build-notion again"
         ) from error
     if _in_trash(parent):
         raise RuntimeError(
@@ -154,6 +163,7 @@ def plan_workspace(client, parent_id: str, sections: list[Section], env_path: Pa
             else:
                 databases.append(spec.env_key)
     return {
+        "page_title": _page_title(parent),
         "intro": not has_help,
         "sections": [
             section.key

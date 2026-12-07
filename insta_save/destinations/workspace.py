@@ -1,4 +1,4 @@
-"""Tier 2 sections, config examples and sample topics for `isa setup`."""
+"""Tier 2 sections, config examples and sample topics for `isa build-notion`."""
 
 from insta_save.setup.workspace import DatabaseSpec, Section
 

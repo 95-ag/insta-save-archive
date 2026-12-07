@@ -37,7 +37,7 @@ def _canonical(names: list[str]) -> list[str]:
 
 
 def workspace_sections(names: list[str]) -> list[Section]:
-    """The tier 2 sections for `isa setup --with`, in the order they appear on the page."""
+    """The tier 2 sections for `isa build-notion --with`, in the order they appear on the page."""
     return [TIER_TWO_SECTIONS[name] for name in _canonical(names)]
 
 
@@ -83,7 +83,7 @@ def finish_workspace(env, names: list[str], config_dir: Path) -> dict:
             else:
                 summary[name][
                     "note"
-                ] = "topics database already has pages — no samples or guard file written"
+                ] = "Knowledge Extract already has pages, so no sample topics were added."
         elif name == "meals":
             cfg = load_recipes(config_dir / "meals.json")
             plan = notion_recipes.plan_setup(env, cfg)
@@ -97,7 +97,7 @@ def finish_workspace(env, names: list[str], config_dir: Path) -> dict:
                 schema = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb", cfg)
             summary[name] = {"schema": schema}
             if not cfg.business:
-                summary[name]["note"] = "fill business in config/research.json"
+                summary[name]["business_empty"] = True
     return summary
 
 
@@ -367,9 +367,9 @@ def _distribute_setup(args) -> None:
     print(f"Logging to {_rel(setup_logging('distribute'))}")
     try:
         plan = notion_knowledge.plan_setup(env)
-        print(f"Setup plan: {plan}")
+        print(f"Columns to add: {plan}")
         if not any(plan.values()):
-            print("Nothing to set up — the schema is already in place.")
+            print("Nothing to add — every column is already in place.")
             return
         if not _confirmed(
             args,
@@ -380,7 +380,7 @@ def _distribute_setup(args) -> None:
         ):
             print("Cancelled — nothing written.")
             return
-        print(f"Setup done: {notion_knowledge.setup(env)}")
+        print(f"Columns added: {notion_knowledge.setup(env)}")
     except RuntimeError as exc:
         raise SystemExit(str(exc))
 
@@ -589,9 +589,9 @@ def _recipe_setup(args, env, cfg) -> None:
     print(f"Logging to {_rel(setup_logging('recipe'))}")
     try:
         plan = notion_recipes.plan_setup(env, cfg)
-        print(f"Setup plan: {plan}")
+        print(f"Columns to add: {plan}")
         if not any(plan.values()):
-            print("Nothing to set up — the schema is already in place.")
+            print("Nothing to add — every column is already in place.")
             return
         if not _confirmed(
             args,
@@ -602,7 +602,7 @@ def _recipe_setup(args, env, cfg) -> None:
         ):
             print("Cancelled — nothing written.")
             return
-        print(f"Setup done: {notion_recipes.setup(env, cfg)}")
+        print(f"Columns added: {notion_recipes.setup(env, cfg)}")
     except RuntimeError as exc:
         raise SystemExit(str(exc))
 
@@ -752,9 +752,9 @@ def _intel_setup(args, env, intel_cfg) -> None:
     print(f"Logging to {_rel(setup_logging('intel'))}")
     try:
         plan = notion_intel.plan_intel_schema(env, intel_cfg)
-        print(f"Schema setup plan: {plan}")
+        print(f"Columns to add: {plan}")
         if not any(plan.values()):
-            print("Nothing to set up — the schema is already in place.")
+            print("Nothing to add — every column is already in place.")
             return
         if not _confirmed(
             args,
@@ -766,7 +766,7 @@ def _intel_setup(args, env, intel_cfg) -> None:
             print("Cancelled — nothing written.")
             return
         result = notion_intel.apply_intel_schema(env, plan, Path(env.data_dir) / "idb", intel_cfg)
-        print(f"Schema setup done: {result}")
+        print(f"Columns added: {result}")
     except RuntimeError as exc:
         raise SystemExit(str(exc))
 

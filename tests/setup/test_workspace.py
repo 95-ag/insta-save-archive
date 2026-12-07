@@ -55,7 +55,11 @@ class FakeClient:
     def _retrieve(self, page_id):
         if self.parent_code:
             raise _NotFound(self.parent_code)
-        return {"id": page_id, "in_trash": page_id in self.trashed}
+        return {
+            "id": page_id,
+            "in_trash": page_id in self.trashed,
+            "properties": {"title": {"type": "title", "title": [{"plain_text": "ISA Test"}]}},
+        }
 
     def _list(self, **kwargs):
         return {"results": self.blocks_on_page, "has_more": False}
@@ -134,6 +138,7 @@ def test_fresh_parent_builds_in_order_and_records_ids(tmp_path):
     client = FakeClient()
     plan = plan_workspace(client, PAGE, SECTIONS, env)
     assert plan == {
+        "page_title": "ISA Test",
         "intro": True,
         "sections": ["archive", "knowledge"],
         "databases": ["NOTION_DATABASE_ID", "NOTION_KNOWLEDGE_DATABASE_ID"],
@@ -198,6 +203,7 @@ def test_crash_then_rerun_creates_only_what_is_missing(tmp_path):
     client.fail_on_create = None
     replan = plan_workspace(client, PAGE, SECTIONS, env)
     assert replan == {
+        "page_title": "ISA Test",
         "intro": False,
         "sections": [],
         "databases": ["NOTION_KNOWLEDGE_DATABASE_ID"],
@@ -308,3 +314,14 @@ def test_parse_page_id_error_shows_what_a_link_looks_like():
     with pytest.raises(ValueError) as exc:
         parse_page_id("https://example.com/x")
     assert "notion.so/" in str(exc.value) and "Copy link" in str(exc.value)
+
+
+def test_the_plan_carries_the_page_title_or_untitled(tmp_path):
+    client = FakeClient()
+    assert plan_workspace(client, PAGE, [ARCHIVE_SECTION], tmp_path / ".env")["page_title"] == (
+        "ISA Test"
+    )
+    client.pages.retrieve = lambda page_id: {"id": page_id, "properties": {}}
+    assert plan_workspace(client, PAGE, [ARCHIVE_SECTION], tmp_path / ".env")["page_title"] == (
+        "Untitled"
+    )

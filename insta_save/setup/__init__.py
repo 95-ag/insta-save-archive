@@ -1,1 +1,1 @@
-"""`isa setup`: builds the Notion workspace from one shared page."""
+"""`isa build-notion`: builds the Notion workspace from one shared page."""

@@ -1,4 +1,4 @@
-"""The `ISA Help` page of `isa setup`: README passages turned into Notion blocks, grown tier by tier."""
+"""The `ISA Help` page of `isa build-notion`: README passages as Notion blocks, grown by tier."""
 
 import re
 

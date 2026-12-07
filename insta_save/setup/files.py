@@ -1,4 +1,4 @@
-"""Local-file helpers for `isa setup`: `.env` ids, example configs, the guard file."""
+"""Local-file helpers for `isa build-notion`: `.env` ids, example configs, the guard file."""
 
 import io
 import os
