@@ -87,6 +87,8 @@ playwright install chromium
 sudo apt install ffmpeg
 ```
 
+The `sudo apt` line is for Debian, Ubuntu and WSL. On a Mac, use `brew install ffmpeg` instead.
+
 You should now be able to run `isa --help` and see a list of commands.
 Run `source .venv/bin/activate` again whenever you open a new terminal in this folder.
 
@@ -95,13 +97,17 @@ Run `source .venv/bin/activate` again whenever you open a new terminal in this f
 *In your browser, in Notion.*
 
 An integration is the key that lets this program write to your Notion.
+Notion's help calls integrations "connections".
 
-- Go to `https://www.notion.so/profile/integrations` and make a new integration for your workspace.
-- Find the integration's secret on its page. It starts with `ntn_`.
+- Make a new connection for your workspace. Notion keeps them under its **Settings**, in the **Connections** tab.
+- If you don't see a Connections tab, turn on Developer Mode (see Notion's guide).
+- Give it every content option Notion lists: "Read content only", "Write content only" and "Insert content".
+  ISA reads your pages, writes to them and adds new ones.
+- Copy the connection's secret (its API token) from the `•••` menu next to it.
 - Keep the secret somewhere you can copy it from in step 5.
 
 Notion changes its screens now and then. If yours look different, follow
-[Notion's own guide](https://developers.notion.com/docs/create-a-notion-integration).
+[Notion's own guide](https://www.notion.com/help/create-integrations-with-the-notion-api).
 
 ### Step 4 — Make one empty page and connect it
 
@@ -111,9 +117,10 @@ ISA builds your workspace inside one page. An integration can only build inside 
 given it, so this is the one step ISA cannot do for you.
 
 - Make a new, empty page. Name it anything.
-- Connect your integration to that page. Look for **Connections** in the page's menu.
-  Notion's guide: [give your integration page permissions](https://developers.notion.com/docs/create-a-notion-integration#give-your-integration-page-permissions).
-- Copy the page's link. The page's 32-character id works too.
+- Connect your integration to that page. Open the page's `•••` menu, then **More**, then **Add connections**.
+  Notion's guide: [add connections to pages](https://www.notion.com/help/add-and-manage-connections-with-the-api).
+- Copy the page's link. **Copy link** is in the page's Share menu.
+- The page's 32-character id works too.
 - Keep the link for step 6. It does not go into `.env`.
 
 ### Step 5 — Fill in `.env`
@@ -127,7 +134,7 @@ cp .env.example .env
 Open `.env` in an editor. Change two lines and leave every other line as it is:
 
 ```
-NOTION_TOKEN=ntn_...           # the secret from step 3
+NOTION_TOKEN=            # paste the secret from step 3
 IG_USERNAME=your_handle        # your Instagram handle, without the @
 ```
 
@@ -269,7 +276,11 @@ fit into the pipeline, see [How it works](#how-it-works).
 - **Archive** — the `Insta Saves` database in Notion. One row per saved post.
 - **Tier** — a layer of the program. Tier 1 is the archive. Tier 2 is the optional destinations.
 - **Destination** — a place in Notion where Tier 2 files a save: Knowledge Extract, Meal Planning or Biz Research Log.
-- **`knowledge`, `meals`, `research`** — the three destination names you type. `--stage knowledge` is Knowledge Extract, `--stage meals` is Meal Planning, `--stage research` is Biz Research Log. The same word names its block in `run.json`.
+- **`knowledge`, `meals`, `research`** — the three destination names you type.
+  - `--stage knowledge` is Knowledge Extract.
+  - `--stage meals` is Meal Planning.
+  - `--stage research` is Biz Research Log.
+  - The same word names its block in `run.json`.
 - **Collection** — one of your saved folders on Instagram.
 - **Group** — a set of collections you treat together. You choose the groups in `isa discover`.
 - **Discover** — `isa discover`. It finds your collections and asks which group each belongs to.
@@ -315,11 +326,17 @@ isa build-notion --with research                                        # add on
 In a terminal with no flags it asks which parts to build. Tier 1 is always ticked. A part already
 built (its database id is in `.env`) is shown ticked, and unticking it removes nothing.
 
-| Flag | What it does |
-|---|---|
-| `--page` | The page you connected. A link or an id. You only need it once; ISA stores it as `NOTION_PARENT_PAGE_ID`. A different `--page` later is refused. Without it, and with no page in `.env`, `isa build-notion` asks for the link. |
-| `--with` | Which Tier 2 destinations to build: `knowledge`, `meals`, `research`, or `all`. Pick any of them, separated by commas. With `--with` it does not ask which parts. Leave it out in a terminal and it asks. |
-| `--yes` | Skip the question. Without it, `isa build-notion` shows its plan and asks first. A run with no terminal and no `--yes` refuses. |
+- **`--page`** — the page you connected. A link or an id.
+  - You only need it once. ISA stores it as `NOTION_PARENT_PAGE_ID`.
+  - A different `--page` later is refused.
+  - Without it, and with no page in `.env`, `isa build-notion` asks for the link.
+- **`--with`** — which Tier 2 destinations to build: `knowledge`, `meals`, `research`, or `all`.
+  - Separate several with commas.
+  - With `--with`, it does not ask which parts.
+  - Leave it out in a terminal and it asks.
+- **`--yes`** — skip the question.
+  - Without it, `isa build-notion` shows its plan and asks first.
+  - A run with no terminal and no `--yes` refuses.
 
 Which command adds Notion columns, `isa build-notion` or `--add-columns`? See
 [Which command adds Notion columns?](#which-command-adds-notion-columns).
@@ -707,8 +724,8 @@ the ids:
 | `NOTION_KNOWLEDGE_DATABASE_ID` | Knowledge Extract: the topic pages database id |
 | `KNOWLEDGE_VERSION` | optional; overrides the default Knowledge Extract prompt version (`v3.0-distribute`) |
 | `KNOWLEDGE_USER_BLOCKS` | optional; the user-block guard file `knowledge` requires (default `data/kb-user-blocks.json`) — see [Knowledge Extract](#knowledge-extract-isa-run---stage-knowledge) |
-| `NOTION_RECIPE_DATABASE_ID` | Recipes: the recipe database id |
-| `NOTION_GROCERY_DATABASE_ID` | Recipes: the grocery database id, to link ingredients |
+| `NOTION_RECIPE_DATABASE_ID` | Meal Planning: the recipe database id |
+| `NOTION_GROCERY_DATABASE_ID` | Meal Planning: the grocery database id, to link ingredients |
 | `MEALS_VERSION` | optional; overrides the default Meal Planning prompt version (`v1.0-recipe`) |
 | `NOTION_RESEARCH_DATABASE_ID` | Biz Research Log: the research database id |
 | `RESEARCH_VERSION` | optional; overrides the default Biz Research Log prompt version (`v1.3-intel`) |
@@ -809,22 +826,32 @@ isa run --stage route --reroute --dry-run   # preview before/after counts, write
 #### Boundary check (optional, a flag)
 
 `isa run --stage route [--reroute] --boundary-check` asks a model, in batches of `batch_size`
-(default 25), whether the page the tags propose actually owns each item by its live `Boundary` text,
-moving it to the page that does (or leaving it `Tagged` when none does). It needs `Boundary`, `Boundary
-owns` and `Boundary redirects` text properties on the topic pages describing what each page is for;
-without them, routing is by `routes.json` alone. A proposal that is not a candidate page — it has no
-`Boundary` text, it is in `knowledge.refuse_pages`, or it is another stage's target such as the
-recipe or research database — stands untouched.
+(default 25), whether the page the tags propose actually owns each item by its live `Boundary` text.
 
-Run it with `--dry-run` first: the dry run calls the model, prints each item it would move with
-the model's reason, writes nothing to Notion and saves its decisions to
-`data/route-eval/boundary-decisions.json`. The live run (the same command without `--dry-run`) never
-calls the model — it writes exactly those saved moves, and refuses when there is no saved dry run, when
-its `--reroute` / `--group` / `--source-id` / `--limit` differ from the dry run's, or when it selects an
-item the dry run never decided. A live run with no failure deletes the file, so each dry run is applied
-once. Only the CLI runs the check: a sequencer `isa run` never does. `isa run --stage route
---build-key` freezes the hand-placement answer key and `--evaluate` scores the check against it; neither
-writes to Notion.
+- It moves the item to the page that does own it.
+- It leaves the item `Tagged` when none does.
+- It needs `Boundary`, `Boundary owns` and `Boundary redirects` text properties on the topic pages,
+  describing what each page is for. Without them, routing is by `routes.json` alone.
+- A proposal that is not a candidate page stands untouched. That means a page with no `Boundary` text,
+  a page in `knowledge.refuse_pages`, or another stage's target such as the recipe or research database.
+
+Run it with `--dry-run` first.
+
+- The dry run calls the model and prints each item it would move, with the model's reason.
+- It writes nothing to Notion.
+- It saves its decisions to `data/route-eval/boundary-decisions.json`.
+
+The live run is the same command without `--dry-run`.
+
+- It never calls the model. It writes exactly those saved moves.
+- It refuses when there is no saved dry run.
+- It refuses when its `--reroute` / `--group` / `--source-id` / `--limit` differ from the dry run's.
+- It refuses when it selects an item the dry run never decided.
+- A live run with no failure deletes the file, so each dry run is applied once.
+
+Only the CLI runs the check. A sequencer `isa run` never does.
+`isa run --stage route --build-key` freezes the hand-placement answer key.
+`--evaluate` scores the check against it. Neither writes to Notion.
 
 `--group <name>` selects items by the group they are enriched under (not by every collection they
 sit in), falling back to the collections' group for items that went the deterministic branch.
@@ -1044,7 +1071,7 @@ relations and the starting options from `meals.json`. To use databases you alrea
    each ingredient line against it, and `--apply` stops with an error without it.
 3. Set `NOTION_RECIPE_DATABASE_ID` and `NOTION_GROCERY_DATABASE_ID`.
 4. Copy `config/meals.example.json` to `config/meals.json` and edit it (see
-   [Recipes config](#recipes-config)).
+   [Meal Planning config](#meal-planning-config)).
 5. Run `isa run --stage meals --add-columns`.
 
 `--add-columns` adds what is missing:
@@ -1062,7 +1089,7 @@ shown only each value's name, so pick names that explain themselves.
 **Run it**
 
 <!-- help:run:meals -->
-#### Run Recipes
+#### Run Meal Planning
 
 Route first (`isa run --stage route`), then stage the rows and apply them. Staging creates nothing.
 
@@ -1100,9 +1127,9 @@ This order means the relation only exists where content landed. If a row write f
 - Ingredient lines are matched to existing grocery rows by name. A match **never creates** a grocery row.
 - Anything unmatched is listed in `tmp/meals/unmatched_ingredients.json`, for you to add by hand.
 
-<a id="recipes-config"></a>
+<a id="meal-planning-config"></a>
 <!-- help:config:meals -->
-#### Recipes config
+#### Meal Planning config
 
 `config/meals.json`, from `config/meals.example.json`. Only `target` is required.
 
@@ -1134,7 +1161,7 @@ Open `Recipes`. Each row is one recipe, with the ingredients, the steps and a li
 <!-- /help -->
 
 <!-- help:errors:meals -->
-#### Recipes errors
+#### Meal Planning errors
 
 | Symptom | Fix |
 |---|---|
@@ -1357,7 +1384,7 @@ Solid arrows are the Tier 1 archive. Dashed arrows are Tier 2, which is optional
 - **Extract path:** posts from collections you mark `extract=yes` get a transcript and OCR, then the AI tags them.
 - **Deterministic path:** posts from collections marked `extract=no` are tagged straight from their collection. There is no transcript and no AI call.
 - **Calibrate:** a one-time check per group. You review and lock the group's tag vocabulary before enrich runs.
-- **Tier 2:** `route` picks a destination for a `Tagged` post. Then you run a stage by hand to file it there: Knowledge Extract, Recipes or Biz Research Log. See [Tier 2](#tier-2--destinations-optional).
+- **Tier 2:** `route` picks a destination for a `Tagged` post. Then you run a stage by hand to file it there: Knowledge Extract, Meal Planning or Biz Research Log. See [Tier 2](#tier-2--destinations-optional).
 
 `isa run` finds and imports your saves. Then a **sequencer** takes each group through the remaining
 steps, one action at a time. In incremental mode, `--fresh` forces a new crawl so new posts are found.
