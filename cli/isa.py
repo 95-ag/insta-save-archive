@@ -496,7 +496,7 @@ def dispatch_run(args) -> None:
 
         dispatch_intel(args)
         return
-    raise SystemExit(f"isa run --stage {args.stage}: not implemented yet (v2 — see ARCHITECTURE.md)")
+    raise SystemExit(f"isa run --stage {args.stage}: not a run stage — use isa {args.stage}")
 
 
 def _confirmed(
@@ -948,7 +948,7 @@ def main(argv: list[str] | None = None) -> None:
         rows = build_status(env, collections_cfg)
         _print_status_table(rows)
         return
-    raise SystemExit(f"isa {args.command}: not implemented yet (v2 scaffold — see ARCHITECTURE.md)")
+    raise SystemExit(f"isa {args.command}: not a command; run isa --help for the list")
 
 
 if __name__ == "__main__":

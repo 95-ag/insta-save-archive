@@ -72,13 +72,13 @@ def test_queue_lists_competitors_before_inspo():
 
 def test_handoff_lists_missing_options_disagreements_reviewed_and_none():
     queue = {
-        "missing_options": [{"source_id": "S1", "column": "Method", "value": "Embroidery"}],
+        "missing_options": [{"source_id": "S1", "column": "Method", "value": "Craft"}],
         "disagreements": [{"source_id": "S2", "row": "Mime", "column": "Region", "value": "UK"}],
         "on_reviewed": [{"source_id": "S3", "row": "Zorvex"}],
         "none": [{"source_id": "S4", "reason": "a meme"}],
     }
     text = render_handoff([], {}, queue, live_options={}, none_ids={"S4"})
-    assert "Method · Embroidery · S1" in text
+    assert "Method · Craft · S1" in text
     assert "Mime · Region · UK · S2" in text
     assert "Zorvex · S3" in text
     assert "S4 · a meme" in text
@@ -193,7 +193,7 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
                 **EMPTY_QUEUE,
                 "none": [{"source_id": "S1", "reason": "a"}, {"source_id": "S2", "reason": "b"}],
                 "missing_options": [
-                    {"source_id": "S1", "column": "Method", "value": "Embroidery"}
+                    {"source_id": "S1", "column": "Method", "value": "Craft"}
                 ],
             }
         ),
@@ -201,7 +201,7 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
     )
     monkeypatch.setattr(
         "insta_save.destinations.biz_research_log.handoff.read_live_values",
-        lambda e, config=None: ({"p1": {"City": "Delhi"}}, {"Method": {"Embroidery"}}),
+        lambda e, config=None: ({"p1": {"City": "Delhi"}}, {"Method": {"Craft"}}),
     )
     monkeypatch.setattr(
         "insta_save.destinations.biz_research_log.handoff.idb.query_routed_intel",
@@ -213,7 +213,7 @@ def test_build_handoff_reads_records_queue_and_live_values(tmp_path, monkeypatch
     text = build_handoff(env).read_text(encoding="utf-8")
     assert "City · Delhi · caption · stated" in text
     assert "S2 · b" in text and "S1 · a" not in text
-    assert "Embroidery" not in text
+    assert "Craft" not in text
 
 
 def test_load_queue_merges_every_run_without_repeats(tmp_path):
@@ -221,7 +221,7 @@ def test_load_queue_merges_every_run_without_repeats(tmp_path):
     second = {
         **EMPTY_QUEUE,
         "none": [{"source_id": "S1", "reason": "a meme"}],
-        "missing_options": [{"source_id": "S2", "column": "Method", "value": "Embroidery"}],
+        "missing_options": [{"source_id": "S2", "column": "Method", "value": "Craft"}],
     }
     (tmp_path / "a.json").write_text(json.dumps(first), encoding="utf-8")
     (tmp_path / "b.json").write_text(json.dumps(second), encoding="utf-8")
@@ -242,13 +242,13 @@ def test_a_missing_option_now_live_is_dropped():
     queue = {
         **EMPTY_QUEUE,
         "missing_options": [
-            {"source_id": "S1", "column": "Method", "value": "Embroidery"},
+            {"source_id": "S1", "column": "Method", "value": "Craft"},
             {"source_id": "S2", "column": "Method", "value": "Quilting"},
         ],
     }
-    text = render_handoff([], {}, queue, live_options={"Method": {"Embroidery"}}, none_ids=set())
-    section = _between(text, "### Options the IDB lacks")
-    assert "Quilting · S2" in section and "Embroidery" not in section
+    text = render_handoff([], {}, queue, live_options={"Method": {"Craft"}}, none_ids=set())
+    section = _between(text, "### Options the research log lacks")
+    assert "Quilting · S2" in section and "Craft" not in section
 
 
 def test_a_default_competitor_mark_the_user_changed_is_dropped():

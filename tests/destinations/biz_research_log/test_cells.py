@@ -134,7 +134,7 @@ def test_none_kind_keeps_its_reason():
 
 def test_unknown_option_is_dropped_and_reported():
     fields = (
-        FieldValue("Method", ["Lino Block", "Embroidery"], "caption", "stated"),
+        FieldValue("Method", ["Lino Block", "Craft"], "caption", "stated"),
         FieldValue("City", "Jaipur", "caption", "stated"),
     )
     kept, missing = validate_options(fields, {"Method": {"Lino Block", "Sewn"}})
@@ -142,7 +142,7 @@ def test_unknown_option_is_dropped_and_reported():
         ("Method", ["Lino Block"]),
         ("City", "Jaipur"),
     ]
-    assert missing == [("Method", "Embroidery")]
+    assert missing == [("Method", "Craft")]
 
 
 def test_select_with_no_live_option_is_dropped():

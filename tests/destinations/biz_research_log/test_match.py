@@ -25,10 +25,10 @@ def _row(page_id, name=None, handle=None, domain=None, brand_type=("Rival",), is
 
 def test_handle_match_beats_name():
     rows = [
-        _row("other", name="Kalinto", isa_made=True),
-        _row("mk", name="Something Else", handle="instagram.com/kalinto/?g=5"),
+        _row("other", name="Brand A", isa_made=True),
+        _row("mk", name="Something Else", handle="instagram.com/branda/?g=5"),
     ]
-    assert match_brand("Kalinto", "@KaLinto", None, rows, {}) == Match("row", "mk")
+    assert match_brand("Brand A", "@BrandA", None, rows, {}) == Match("row", "mk")
 
 
 def test_domain_match_when_no_handle():
@@ -37,7 +37,7 @@ def test_domain_match_when_no_handle():
 
 
 def test_instagram_url_is_not_a_shop_domain():
-    assert normalise_domain("https://www.instagram.com/kalinto/") is None
+    assert normalise_domain("https://www.instagram.com/branda/") is None
     rows = [_row("a", name="A", domain="https://instagram.com/foo")]
     assert match_brand("Zed", None, "https://instagram.com/foo", rows, {}) == Match("new", None)
 

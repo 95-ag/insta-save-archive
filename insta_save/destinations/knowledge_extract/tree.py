@@ -237,7 +237,9 @@ def _classify_one(node: Node, page_keys: set, user_blocks: dict) -> None:
             node.user_prefix = entry.user_prefix_chars
         if not _matches_entry(node, entry):
             log.warning(
-                "kb_guard: block %s (%s) drifted from its guard-file hash", node.id, node.type
+                "knowledge guard: block %s (%s) drifted from its guard-file hash",
+                node.id,
+                node.type,
             )
         _classify_children(node, page_keys, user_blocks)
         return

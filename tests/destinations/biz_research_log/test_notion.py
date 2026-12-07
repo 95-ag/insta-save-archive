@@ -122,7 +122,7 @@ def _text(value):
 
 def _idb_page(page_id="r1", **over):
     props = {
-        "Name": {"title": _text("Kalinto")},
+        "Name": {"title": _text("Brand A")},
         "Category": {"multi_select": []},
         "Region": {"select": None},
         "Instagram URL": {"url": None},
@@ -216,7 +216,7 @@ def test_read_idb_marks_filled_cells(monkeypatch):
             "r1",
             props={
                 "Category": {"multi_select": [{"name": "Inspo"}]},
-                "Instagram URL": {"url": "https://www.instagram.com/kalinto/?x=1"},
+                "Instagram URL": {"url": "https://www.instagram.com/branda/?x=1"},
             },
         ),
         _idb_page("r2"),
@@ -225,7 +225,7 @@ def test_read_idb_marks_filled_cells(monkeypatch):
     rows, options = notion_intel.read_idb(_Env())
     filled = rows[0]
     assert filled.filled == {"Name", "Category", "Instagram URL"}
-    assert filled.handle == "kalinto" and filled.brand_type == ("Inspo",)
+    assert filled.handle == "branda" and filled.brand_type == ("Inspo",)
     assert rows[1].filled == {"Name"}
     assert options["Category"] == {"Rival", "Inspo"} and options["Region"] == {"Narnia"}
 

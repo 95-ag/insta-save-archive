@@ -2542,12 +2542,12 @@ def test_intel_apply_failure_line_says_to_rerun_apply(monkeypatch, tmp_path, cap
 
 _PREVIEW = {
     "new_brand": [{"source_id": "N1", "name": "Fresh Label", "merged": False}],
-    "matched": [{"source_id": "M1", "name": "Kalinto", "row": "Kalinto"}],
+    "matched": [{"source_id": "M1", "name": "Brand A", "row": "Brand A"}],
     "possible": [{"source_id": "P1", "name": "Zorvex", "row": "ZORVEX®"}],
     "lessons": [{"source_id": "L1", "title": "Block basics"}],
     "none": [{"source_id": "X1", "reason": "a meme"}],
-    "missing_options": [["Technique", "Embroidery"]],
-    "disagreements": [{"source_id": "M1", "row": "Kalinto", "column": "Country", "value": "UK"}],
+    "missing_options": [["Method", "Craft"]],
+    "disagreements": [{"source_id": "M1", "row": "Brand A", "column": "Region", "value": "UK"}],
 }
 
 
@@ -2565,7 +2565,7 @@ def test_intel_dry_run_prints_the_preview_and_the_possible_matches(monkeypatch, 
     isa.dispatch_run(isa.build_parser().parse_args(["run", "--stage", "research"]))
     out = capsys.readouterr().out
     assert "new brand rows 1" in out and "Zorvex" in out and "ZORVEX®" in out
-    assert "--accept-possible" in out and "Embroidery" in out and "Country" in out
+    assert "--accept-possible" in out and "Craft" in out and "Region" in out
 
 
 def test_intel_apply_shows_the_preview_before_it_writes(monkeypatch, tmp_path, capsys):
@@ -3312,3 +3312,12 @@ def test_add_columns_only_with_a_destination_stage():
         SystemExit, match="--add-columns: only with --stage knowledge, meals or research"
     ):
         isa.main(["run", "--stage", "route", "--add-columns"])
+
+
+def test_run_stage_discover_points_to_the_discover_command():
+    import cli.isa as isa
+
+    args = isa.build_parser().parse_args(["run", "--stage", "discover"])
+    with pytest.raises(SystemExit) as exc:
+        isa.dispatch_run(args)
+    assert str(exc.value) == "isa run --stage discover: not a run stage — use isa discover"

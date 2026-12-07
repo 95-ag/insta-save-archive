@@ -237,7 +237,7 @@ def render_handoff(
         "",
         *_section(f"Rows needing the shop pass{priority_note}", shop),
         *(_section(f"{' and '.join(marks)} marks set by default", defaults) if marks else []),
-        *_section("Options the IDB lacks (values ISA dropped)", missing),
+        *_section("Options the research log lacks (values ISA dropped)", missing),
         *_section(
             "Values that disagree with a filled cell (row · column · proposed · save)",
             disagreements,

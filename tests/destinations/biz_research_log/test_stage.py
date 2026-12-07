@@ -209,7 +209,7 @@ def _apply(env, **kw):
 
 # --- prepare ---------------------------------------------------------------
 def test_prepare_skips_an_item_already_on_its_row(env, idb):
-    row = idb.add_row("Kalinto", links={LINK_A}, isa_made=True)
+    row = idb.add_row("Brand A", links={LINK_A}, isa_made=True)
     idb.relations["pg-A"] = [row]
     idb.items = [_item("A", LINK_A, intel=[row])]
     counts = intel.prepare(env)
@@ -219,7 +219,7 @@ def test_prepare_skips_an_item_already_on_its_row(env, idb):
 
 def test_prepare_stages_a_save_whose_link_sits_on_an_unrelated_row(env, idb):
     """Not done: the row may never have read back, so apply must re-verify it, not prepare."""
-    idb.add_row("Kalinto", links={LINK_A}, isa_made=False)
+    idb.add_row("Brand A", links={LINK_A}, isa_made=False)
     idb.items = [_item("A", LINK_A)]
     counts = intel.prepare(env)
     assert counts == {"staged": 1, "done": 0, "skipped_none": 0}
@@ -297,11 +297,11 @@ def test_fill_preview_lists_possible_matches_and_missing_options(env, idb):
     idb.add_row("ZORVEX®", cells={"Category": ["Inspo"]})
     idb.items = [_item("A", LINK_A)]
     intel.prepare(env)
-    reply = json.dumps(_brand_reply("A", "Zorvex", fields=[_field("Method", ["Embroidery"])]))
+    reply = json.dumps(_brand_reply("A", "Zorvex", fields=[_field("Method", ["Craft"])]))
     intel.fill(env, model="m", template=_template(), call=lambda p, m: reply, sleep=lambda s: None)
     preview = json.loads((intel.staging_dir(env) / "preview.json").read_text())
     assert [p["source_id"] for p in preview["possible"]] == ["A"]
-    assert ["Method", "Embroidery"] in preview["missing_options"]
+    assert ["Method", "Craft"] in preview["missing_options"]
 
 
 def test_fill_preview_puts_two_spellings_of_one_handle_on_one_new_row(env, idb):
@@ -324,9 +324,9 @@ def test_fill_preview_puts_two_spellings_of_one_handle_on_one_new_row(env, idb):
 # --- apply -------------------------------------------------------------------
 def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
     row = idb.add_row(
-        "Kalinto",
+        "Brand A",
         cells={
-            "Instagram URL": "https://www.instagram.com/kalinto/",
+            "Instagram URL": "https://www.instagram.com/branda/",
             "Region": "Narnia",
             "Category": ["Inspo"],
         },
@@ -334,8 +334,8 @@ def test_apply_never_changes_a_filled_cell_on_a_user_row(env, idb):
     )
     reply = _brand_reply(
         "A",
-        "Kalinto",
-        handle="@kalinto",
+        "Brand A",
+        handle="@branda",
         fields=[
             _field("Region", "US"),
             _field("Category", ["Rival"]),
@@ -626,12 +626,12 @@ def test_apply_never_takes_the_kind_from_the_model(env, idb):
 
 def test_apply_fills_an_empty_kind_on_a_row_but_never_changes_a_filled_one(env, idb):
     idb.options = KINDED_OPTIONS
-    empty = idb.add_row("Kalinto", cells={"Instagram URL": "https://www.instagram.com/kalinto/"})
+    empty = idb.add_row("Brand A", cells={"Instagram URL": "https://www.instagram.com/branda/"})
     filled = idb.add_row(
         "Fenn", cells={"Instagram URL": "https://www.instagram.com/fenn/", "Kind": "Lesson"}
     )
     replies = [
-        _brand_reply("A", "Kalinto", handle="@kalinto"),
+        _brand_reply("A", "Brand A", handle="@branda"),
         _brand_reply("B", "Fenn", handle="@fenn"),
     ]
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
@@ -676,9 +676,9 @@ def test_fill_preview_reports_a_missing_kind_and_status_option_for_a_new_row(env
 
 def test_apply_name_only_save_after_a_handle_match_does_not_merge_into_a_user_row(env, idb):
     user = idb.add_row(
-        "Kalinto", cells={"Instagram URL": "https://www.instagram.com/kalinto/"}, status=None
+        "Brand A", cells={"Instagram URL": "https://www.instagram.com/branda/"}, status=None
     )
-    replies = [_brand_reply("A", "Kalinto", handle="@kalinto"), _brand_reply("B", "Kalinto")]
+    replies = [_brand_reply("A", "Brand A", handle="@branda"), _brand_reply("B", "Brand A")]
     _stage(env, idb, replies, [_item("A", LINK_A), _item("B", LINK_B)])
     counts = _apply(env)
     assert counts["updated"] == 1 and counts["created"] == 1
@@ -1031,12 +1031,12 @@ def test_fill_preview_needs_no_research_status_column(env, idb):
 def test_fill_preview_does_not_report_a_missing_kind_on_a_matched_row_with_kind_filled(env, idb):
     idb.options = {"Kind": {"Lesson"}, "Research Status": {"Imported"}}
     idb.add_row(
-        "Kalinto",
-        cells={"Instagram URL": "https://www.instagram.com/kalinto/", "Kind": "Lesson"},
+        "Brand A",
+        cells={"Instagram URL": "https://www.instagram.com/branda/", "Kind": "Lesson"},
     )
     idb.items = [_item("A", LINK_A)]
     intel.prepare(env)
-    reply = json.dumps(_brand_reply("A", "Kalinto", handle="@kalinto"))
+    reply = json.dumps(_brand_reply("A", "Brand A", handle="@branda"))
     intel.fill(
         env,
         model="m",
@@ -1046,5 +1046,5 @@ def test_fill_preview_does_not_report_a_missing_kind_on_a_matched_row_with_kind_
         config=KINDED,
     )
     preview = json.loads((intel.staging_dir(env) / "preview.json").read_text(encoding="utf-8"))
-    assert [p["name"] for p in preview["matched"]] == ["Kalinto"]
+    assert [p["name"] for p in preview["matched"]] == ["Brand A"]
     assert ["Kind", "Brand"] not in preview["missing_options"]
